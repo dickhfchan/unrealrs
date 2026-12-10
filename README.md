@@ -1,0 +1,152 @@
+# unrealrs
+
+An exploration of how much of Unreal Engine can be rebuilt as a **headless, pure-Rust runtime**:
+no renderer, no editor, one small binary that loads a scene, simulates it, and reports state.
+
+Status: feasibility spike. The gameplay-framework core, collision, projectile and character movement,
+scene save/load and an agent interface work and are tested. It has not yet been compared against a real
+Unreal install.
+
+## Try it
+
+```sh
+cargo test
+cargo run --release -p unrealrs-cli -- run examples/lob.ues
+cargo run --release -p unrealrs-cli -- run examples/walk.ues
+cargo run --release -p unrealrs-cli -- classes
+cargo run --release -p unrealrs-cli            # usage and the script reference
+```
+
+`examples/lob.ues` lobs a ball through a capsule trigger, bounces it on a floor, and lets it come to rest.
+The run prints a timestamped event log (possess, overlaps, hits, EndPlay), a trace result and a JSON dump.
+`examples/walk.ues` drops a capsule character onto a floor, walks it into a wall, slides it along the wall,
+then jumps it off a ledge.
+
+### Recording and comparing runs
+
+```sh
+unrealrs run examples/walk.ues --frames a.jsonl   # every actor's location and rotation, each frame
+unrealrs compare a.jsonl b.jsonl 0.01             # tolerance in cm and degrees; exits 1 on mismatch
+```
+
+`compare` reports the largest location and rotation error, the first frame beyond the tolerance, and actors
+or frames present in only one recording. It is the checking half of a conformance harness: the other half is
+a recording of the same scene from real Unreal, in the same one-JSON-object-per-line format
+(`{"frame":1,"time":0.0167,"actors":{"Hero":{"loc":[x,y,z],"rot":[pitch,yaw,roll]}}}`).
+
+### As an MCP server
+
+```sh
+unrealrs mcp              # save/load disabled
+unrealrs mcp --allow-fs   # scripts may read and write scene files
+```
+
+Newline-delimited JSON-RPC 2.0 on stdio, with three tools: `exec` (run script commands; the world persists
+between calls), `inspect` (world state as JSON) and `reset`.
+
+## What exists
+
+| Crate | Contents |
+|---|---|
+| `unrealrs-core` | `Vector`, `Rotator`, `Quat`, `Transform` in Unreal's conventions (left-handed, Z-up, cm, degrees, f64); `Value` and `PropertyType` for reflected properties; a JSON parser and writer |
+| `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups, timers, attachment, `KillZ`, life span, the GameMode → PlayerStart → Pawn → PlayerController startup flow, collision, scene save/load, and the scene script |
+| `unrealrs-cli` | the `unrealrs` binary: script runner and MCP server |
+
+**No external crates**, by design: std only, including the JSON parser, the MCP server and the reflection
+macro. The release binary is about 0.5 MB.
+
+### Collision
+
+- Sphere, box and capsule shape components, each with its own transform relative to the owning actor.
+- A response per shape (`Ignore`, `Overlap`, `Block`); a pair interacts by the weaker of the two.
+- Begin/end overlap events between any shape pair.
+- `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
+  location, normal and distance. Sphere sweeps use closed forms; box and capsule sweeps use GJK distance
+  with conservative advancement.
+- `move_actor` offsets an actor, optionally sweeping its first blocking shape so it stops at obstacles.
+- A sort-and-sweep broad phase on bounding boxes, so only nearby actors are tested shape by shape.
+- `ProjectileMovementComponent` sweeps its owner's blocking shape: it stops at the first blocking shape or
+  bounces (bounciness, friction), raises a hit event on both actors, and comes to rest when slow enough.
+- `CharacterMovementComponent` (much reduced): walking at a set speed, sliding along walls, climbing and
+  descending walkable slopes, falling off ledges, landing, and jumping.
+
+### Game logic in Rust
+
+Implement `Behavior` (the overridable actor events) and register it as a class. The `properties!` macro
+exposes fields to the script, the JSON dump and save/load:
+
+```rust
+struct Turret { range: f64, label: String }
+
+impl Behavior for Turret {
+    fn tick(&mut self, me: ActorId, world: &mut World, dt: f64) { /* ... */ }
+    properties! { "Range" => range, "Label" => label }
+}
+
+world.register_class("Turret", Some("Actor"), || Box::new(Turret { range: 100.0, label: String::new() }));
+```
+
+See `crates/unrealrs-engine/tests/` for worked examples.
+
+## Feasibility
+
+The reference project, [sculta](https://github.com/wrong-nebula/sculta), is a useful guide mostly for what it
+does *not* do: it does not reimplement Blender's data model, `bpy`, or `.blend`. It replaces one headless
+workflow (mesh modelling for agents) with a small engine and its own script language, and uses real Blender
+only as a benchmark baseline. The same strategy is what makes an Unreal counterpart tractable.
+
+**Practical in Rust**
+
+- Gameplay framework: actors, components, world, tick, timers, game mode and controllers (done here).
+- Math and transform conventions, matched to the documented behaviour (done here).
+- Collision queries on primitive shapes (done here); full rigid-body dynamics is a larger, well-understood job.
+- Navigation, AI (behaviour trees), the replication *model* (roles, RPCs, relevancy).
+- Deterministic, fast, embeddable simulation: the main thing real Unreal cannot offer headless.
+
+**Possible but expensive**
+
+- Reading `.uasset` / `.umap`: the format is undocumented and changes per engine version.
+- Blueprints: the logic lives in assets as bytecode, so running existing Blueprint projects needs both the
+  asset reader and a VM.
+- Behavioural parity for character movement, Chaos physics, animation, and the Gameplay Ability System.
+- Wire compatibility with real Unreal clients or servers.
+
+**Out of reach or out of scope**
+
+- Rendering (Nanite, Lumen), the editor, and loading C++ game modules or plugins.
+- Running an existing Unreal game unmodified. Real projects are C++ and Blueprint code against Unreal's
+  exact API; a Rust runtime can mirror the concepts, not host that code.
+
+So the honest target is "a headless Unreal-style simulation runtime with Unreal's concepts and conventions",
+not "a drop-in replacement for Unreal".
+
+## Constraints
+
+- **Clean-room.** Unreal's source is available but licensed under Epic's EULA, which does not allow reusing
+  it in another engine. This code is written from the public documentation and observable behaviour only.
+- **Conformance is not yet checked against real Unreal.** The tests assert documented conventions,
+  closed-form geometry and physics, and agreement between independent methods on random cases. The missing
+  step is a recording of the same scenes from a real install (`UnrealEditor-Cmd -nullrhi` with a commandlet
+  or automation test) to feed to `unrealrs compare`. That needs Unreal Engine installed.
+
+## Known simplifications
+
+- Shape components have a transform relative to the actor, but components cannot be attached to each other.
+- An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
+  inside each other are not pushed apart.
+- Character movement has no acceleration or braking, step-up, air control, crouching or swimming, and does
+  not ride moving floors.
+- Bounces use one restitution and one friction factor; there is no rolling, sliding or angular motion.
+- Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`; tick prerequisites are not
+  modelled, and actors spawned mid-frame first tick on the next frame.
+- Class and actor names are case-insensitive strings rather than interned `FName`s.
+- Saved scenes round numbers to 1e-4, leave out timers and transient framework actors, and can only be
+  loaded before play begins. A property must be settable to survive a round trip.
+
+## Suggested next steps
+
+1. Record the example scenes in a real Unreal install and run `unrealrs compare` against them.
+2. Character movement closer to Unreal's: acceleration and braking, step-up, air control.
+3. Component-to-component attachment.
+4. Rigid-body dynamics (rotation, resting contact, stacking).
+5. Only then: decide whether `.uasset` import is worth its cost.

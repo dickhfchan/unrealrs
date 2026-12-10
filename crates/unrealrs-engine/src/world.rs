@@ -1,0 +1,1269 @@
+use std::any::Any;
+use std::collections::{BTreeSet, HashMap};
+
+use unrealrs_core::{json_str, num, Json, Rotator, Transform, Value, Vector};
+
+use crate::collision::{overlapping_pairs, Aabb, CollisionResponse, Shape, Solid};
+use crate::gameplay::{self, ShapeComponent};
+
+/// A generational handle to an actor (the role `TWeakObjectPtr<AActor>` plays
+/// in Unreal): it becomes invalid when the actor is destroyed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ActorId {
+    index: u32,
+    gen: u32,
+}
+
+/// The subset of `ETickingGroup` this runtime schedules, in execution order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TickGroup {
+    PrePhysics,
+    DuringPhysics,
+    PostPhysics,
+    PostUpdateWork,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndPlayReason {
+    Destroyed,
+    Quit,
+}
+
+/// Per-class gameplay logic: the overridable `AActor` events.
+/// Every hook has an empty default, like an actor that overrides nothing.
+pub trait Behavior: Any {
+    /// Runs once at spawn, before BeginPlay (`OnConstruction`). Add default components here.
+    fn construct(&mut self, _me: ActorId, _world: &mut World) {}
+    fn begin_play(&mut self, _me: ActorId, _world: &mut World) {}
+    fn tick(&mut self, _me: ActorId, _world: &mut World, _dt: f64) {}
+    fn end_play(&mut self, _me: ActorId, _world: &mut World, _reason: EndPlayReason) {}
+    fn begin_overlap(&mut self, _me: ActorId, _other: ActorId, _world: &mut World) {}
+    fn end_overlap(&mut self, _me: ActorId, _other: ActorId, _world: &mut World) {}
+    /// A blocking collision with `hit.actor`. For the actor that was struck,
+    /// `hit.actor` is the one that moved into it.
+    fn hit(&mut self, _me: ActorId, _hit: &Hit, _world: &mut World) {}
+    /// Reflected properties, for inspection and serialization.
+    fn properties(&self) -> Vec<(&'static str, Value)> {
+        Vec::new()
+    }
+    /// Sets a reflected property by name; returns false if there is no such property.
+    fn set_property(&mut self, _name: &str, _value: &Value) -> bool {
+        false
+    }
+}
+
+/// An `UActorComponent`.
+///
+/// While a component ticks it is checked out of its owner, so a
+/// `World::component` lookup for that same component returns `None` during the call.
+pub trait Component: Any {
+    fn type_name(&self) -> &'static str;
+    fn tick_group(&self) -> TickGroup {
+        TickGroup::PrePhysics
+    }
+    fn tick(&mut self, _owner: ActorId, _world: &mut World, _dt: f64) {}
+    fn properties(&self) -> Vec<(&'static str, Value)> {
+        Vec::new()
+    }
+    /// Sets a reflected property by name; returns false if it is unknown or the value is invalid.
+    fn set_property(&mut self, _name: &str, _value: &Value) -> bool {
+        false
+    }
+}
+
+/// Implements `properties` and `set_property` from a list of fields. Use it
+/// inside an `impl Behavior` or `impl Component` block; each field's type must
+/// implement [`PropertyType`](unrealrs_core::PropertyType).
+///
+/// ```
+/// use unrealrs_engine::{properties, Behavior};
+/// struct Turret { range: f64, label: String }
+/// impl Behavior for Turret {
+///     properties! { "Range" => range, "Label" => label }
+/// }
+/// ```
+#[macro_export]
+macro_rules! properties {
+    ($($name:literal => $field:ident),* $(,)?) => {
+        fn properties(&self) -> Vec<(&'static str, $crate::Value)> {
+            vec![$(($name, $crate::PropertyType::to_value(&self.$field))),*]
+        }
+        fn set_property(&mut self, name: &str, value: &$crate::Value) -> bool {
+            $(if name.eq_ignore_ascii_case($name) {
+                return match $crate::PropertyType::from_value(value) {
+                    Some(v) => {
+                        self.$field = v;
+                        true
+                    }
+                    None => false,
+                };
+            })*
+            let _ = (name, value);
+            false
+        }
+    };
+}
+
+/// The result of a line trace or sweep (`FHitResult`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// The actor that was hit.
+    pub actor: ActorId,
+    /// Fraction of the cast travelled before the hit, 0..=1.
+    pub time: f64,
+    /// Where the trace point or swept sphere's centre was at the hit.
+    pub location: Vector,
+    /// Surface normal at the contact, pointing away from the hit shape.
+    pub normal: Vector,
+    /// Distance travelled before the hit, in cm.
+    pub distance: f64,
+    /// The cast began already inside the shape.
+    pub start_penetrating: bool,
+}
+
+pub struct Actor {
+    pub name: String,
+    pub class: String,
+    /// Relative to `parent` when attached, otherwise the world transform.
+    pub relative: Transform,
+    pub parent: Option<ActorId>,
+    pub tags: Vec<String>,
+    pub can_tick: bool,
+    pub tick_group: TickGroup,
+    /// Seconds until automatic destruction; 0 means live forever (`InitialLifeSpan`).
+    pub life_span: f64,
+    /// Spawned by the game framework at startup; left out of `World::save_json`.
+    pub transient: bool,
+    components: Vec<Option<Box<dyn Component>>>,
+    behavior: Option<Box<dyn Behavior>>,
+    begun: bool,
+    pending_kill: bool,
+}
+
+impl Actor {
+    pub fn has_begun_play(&self) -> bool {
+        self.begun
+    }
+}
+
+struct Slot {
+    gen: u32,
+    actor: Option<Actor>,
+}
+
+struct ClassInfo {
+    name: String,
+    parent: Option<String>,
+    factory: fn() -> Box<dyn Behavior>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimerHandle(u64);
+
+type TimerFn = Box<dyn FnMut(&mut World)>;
+
+struct Timer {
+    handle: TimerHandle,
+    owner: Option<ActorId>,
+    remaining: f64,
+    rate: f64,
+    looping: bool,
+    callback: Option<TimerFn>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorldSettings {
+    /// cm/s², Unreal's default is -980.
+    pub gravity_z: f64,
+    /// Actors below this Z are destroyed (`KillZ`).
+    pub kill_z: f64,
+    pub game_mode_class: Option<String>,
+    pub default_pawn_class: String,
+}
+
+impl Default for WorldSettings {
+    fn default() -> Self {
+        Self {
+            gravity_z: -980.0,
+            kill_z: -1_048_575.0,
+            game_mode_class: None,
+            default_pawn_class: "Pawn".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Event {
+    pub frame: u64,
+    pub time: f64,
+    pub message: String,
+}
+
+/// `UWorld`: owns every actor and drives the frame.
+pub struct World {
+    slots: Vec<Slot>,
+    free: Vec<u32>,
+    classes: HashMap<String, ClassInfo>,
+    component_types: HashMap<String, fn() -> Box<dyn Component>>,
+    name_counters: HashMap<String, u32>,
+    timers: Vec<Timer>,
+    next_timer: u64,
+    overlaps: BTreeSet<(ActorId, ActorId)>,
+    time: f64,
+    frame: u64,
+    begun: bool,
+    pub settings: WorldSettings,
+    pub events: Vec<Event>,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl World {
+    pub fn new() -> Self {
+        let mut world = World {
+            slots: Vec::new(),
+            free: Vec::new(),
+            classes: HashMap::new(),
+            component_types: HashMap::new(),
+            name_counters: HashMap::new(),
+            timers: Vec::new(),
+            next_timer: 1,
+            overlaps: BTreeSet::new(),
+            time: 0.0,
+            frame: 0,
+            begun: false,
+            settings: WorldSettings::default(),
+            events: Vec::new(),
+        };
+        gameplay::register_builtins(&mut world);
+        world
+    }
+
+    pub fn time_seconds(&self) -> f64 {
+        self.time
+    }
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+    pub fn has_begun_play(&self) -> bool {
+        self.begun
+    }
+    pub fn log(&mut self, message: impl Into<String>) {
+        self.events.push(Event {
+            frame: self.frame,
+            time: self.time,
+            message: message.into(),
+        });
+    }
+
+    // ---- classes (reflection-lite) ------------------------------------
+
+    /// Registers a spawnable class. Names are case-insensitive, like `FName`.
+    pub fn register_class(
+        &mut self,
+        name: &str,
+        parent: Option<&str>,
+        factory: fn() -> Box<dyn Behavior>,
+    ) {
+        self.classes.insert(
+            name.to_ascii_lowercase(),
+            ClassInfo {
+                name: name.to_string(),
+                parent: parent.map(str::to_string),
+                factory,
+            },
+        );
+    }
+
+    /// Registers a component type so `load_json` can create it by its `type_name`.
+    pub fn register_component(&mut self, type_name: &str, factory: fn() -> Box<dyn Component>) {
+        self.component_types.insert(type_name.to_string(), factory);
+    }
+
+    /// Registered classes as `(name, parent)`, sorted by name.
+    pub fn classes(&self) -> Vec<(String, Option<String>)> {
+        let mut v: Vec<_> = self
+            .classes
+            .values()
+            .map(|c| (c.name.clone(), c.parent.clone()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// `UClass::IsChildOf`.
+    pub fn class_is_a(&self, class: &str, ancestor: &str) -> bool {
+        let mut cur = Some(class.to_ascii_lowercase());
+        let target = ancestor.to_ascii_lowercase();
+        while let Some(c) = cur {
+            if c == target {
+                return true;
+            }
+            cur = self
+                .classes
+                .get(&c)
+                .and_then(|i| i.parent.as_ref())
+                .map(|p| p.to_ascii_lowercase());
+        }
+        false
+    }
+
+    // ---- actor access --------------------------------------------------
+
+    fn raw(&self, id: ActorId) -> Option<&Actor> {
+        let slot = self.slots.get(id.index as usize)?;
+        if slot.gen == id.gen {
+            slot.actor.as_ref()
+        } else {
+            None
+        }
+    }
+    fn raw_mut(&mut self, id: ActorId) -> Option<&mut Actor> {
+        let slot = self.slots.get_mut(id.index as usize)?;
+        if slot.gen == id.gen {
+            slot.actor.as_mut()
+        } else {
+            None
+        }
+    }
+
+    /// The actor, unless it is destroyed or pending destruction (`IsValid`).
+    pub fn actor(&self, id: ActorId) -> Option<&Actor> {
+        self.raw(id).filter(|a| !a.pending_kill)
+    }
+    pub fn actor_mut(&mut self, id: ActorId) -> Option<&mut Actor> {
+        self.raw_mut(id).filter(|a| !a.pending_kill)
+    }
+    pub fn is_valid(&self, id: ActorId) -> bool {
+        self.actor(id).is_some()
+    }
+
+    /// All live actors in spawn-slot order.
+    pub fn actor_ids(&self) -> Vec<ActorId> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.actor.as_ref().is_some_and(|a| !a.pending_kill))
+            .map(|(i, s)| ActorId {
+                index: i as u32,
+                gen: s.gen,
+            })
+            .collect()
+    }
+
+    pub fn find_actor(&self, name: &str) -> Option<ActorId> {
+        self.actor_ids().into_iter().find(|&id| {
+            self.raw(id)
+                .is_some_and(|a| a.name.eq_ignore_ascii_case(name))
+        })
+    }
+
+    /// `GetAllActorsOfClass`, including subclasses.
+    pub fn actors_of_class(&self, class: &str) -> Vec<ActorId> {
+        self.actor_ids()
+            .into_iter()
+            .filter(|&id| {
+                self.raw(id)
+                    .is_some_and(|a| self.class_is_a(&a.class, class))
+            })
+            .collect()
+    }
+
+    pub fn actor_name(&self, id: ActorId) -> String {
+        self.raw(id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| "None".to_string())
+    }
+
+    // ---- spawning and destruction --------------------------------------
+
+    fn unique_name(&mut self, class: &str, requested: Option<&str>) -> String {
+        if let Some(name) = requested {
+            if self.find_actor(name).is_none() {
+                return name.to_string();
+            }
+        }
+        let base = requested.unwrap_or(class).to_string();
+        loop {
+            let n = self
+                .name_counters
+                .entry(base.to_ascii_lowercase())
+                .or_insert(0);
+            let candidate = format!("{base}_{n}");
+            *n += 1;
+            if self.find_actor(&candidate).is_none() {
+                return candidate;
+            }
+        }
+    }
+
+    /// `UWorld::SpawnActor`. Runs construction, and BeginPlay if the world is already playing.
+    pub fn spawn(
+        &mut self,
+        class: &str,
+        transform: Transform,
+        name: Option<&str>,
+    ) -> Result<ActorId, String> {
+        let info = self
+            .classes
+            .get(&class.to_ascii_lowercase())
+            .ok_or_else(|| format!("unknown class '{class}'"))?;
+        let class_name = info.name.clone();
+        let behavior = (info.factory)();
+        let name = self.unique_name(&class_name, name);
+        let actor = Actor {
+            name,
+            class: class_name,
+            relative: transform,
+            parent: None,
+            tags: Vec::new(),
+            can_tick: true,
+            tick_group: TickGroup::PrePhysics,
+            life_span: 0.0,
+            transient: false,
+            components: Vec::new(),
+            behavior: Some(behavior),
+            begun: false,
+            pending_kill: false,
+        };
+        let id = match self.free.pop() {
+            Some(index) => {
+                let slot = &mut self.slots[index as usize];
+                slot.actor = Some(actor);
+                ActorId {
+                    index,
+                    gen: slot.gen,
+                }
+            }
+            None => {
+                self.slots.push(Slot {
+                    gen: 0,
+                    actor: Some(actor),
+                });
+                ActorId {
+                    index: (self.slots.len() - 1) as u32,
+                    gen: 0,
+                }
+            }
+        };
+        self.with_behavior(id, |b, w| b.construct(id, w));
+        if self.begun {
+            self.begin_play_actor(id);
+        }
+        Ok(id)
+    }
+
+    /// `AActor::Destroy`: EndPlay runs now; the slot is reclaimed at end of frame.
+    pub fn destroy(&mut self, id: ActorId) -> bool {
+        self.destroy_with_reason(id, EndPlayReason::Destroyed, "Destroyed")
+    }
+
+    fn destroy_with_reason(&mut self, id: ActorId, reason: EndPlayReason, why: &str) -> bool {
+        let Some(actor) = self.actor_mut(id) else {
+            return false;
+        };
+        actor.pending_kill = true;
+        let begun = actor.begun;
+        let name = actor.name.clone();
+        if begun {
+            self.with_behavior(id, |b, w| b.end_play(id, w, reason));
+        }
+        self.log(format!("EndPlay {name} ({why})"));
+        // Attached children are detached in place, keeping their world transform.
+        let children: Vec<ActorId> = self
+            .actor_ids()
+            .into_iter()
+            .filter(|&c| self.raw(c).is_some_and(|a| a.parent == Some(id)))
+            .collect();
+        for child in children {
+            self.detach(child);
+        }
+        self.timers.retain(|t| t.owner != Some(id));
+        true
+    }
+
+    fn collect_garbage(&mut self) {
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if slot.actor.as_ref().is_some_and(|a| a.pending_kill) {
+                slot.actor = None;
+                slot.gen += 1;
+                self.free.push(index as u32);
+            }
+        }
+        let slots = &self.slots;
+        let alive = |id: ActorId| {
+            slots
+                .get(id.index as usize)
+                .is_some_and(|s| s.gen == id.gen && s.actor.is_some())
+        };
+        self.overlaps.retain(|&(a, b)| alive(a) && alive(b));
+    }
+
+    // ---- behaviours and components -------------------------------------
+
+    /// Runs `f` with the actor's behaviour checked out, so it can freely mutate the world.
+    fn with_behavior(&mut self, id: ActorId, f: impl FnOnce(&mut dyn Behavior, &mut World)) {
+        let Some(mut behavior) = self.raw_mut(id).and_then(|a| a.behavior.take()) else {
+            return;
+        };
+        f(behavior.as_mut(), self);
+        if let Some(actor) = self.raw_mut(id) {
+            actor.behavior = Some(behavior);
+        }
+    }
+
+    /// The actor's behaviour downcast to `T` (like `Cast<T>`). `None` while it is executing.
+    pub fn behavior<T: Behavior>(&self, id: ActorId) -> Option<&T> {
+        let b: &dyn Any = self.actor(id)?.behavior.as_deref()?;
+        b.downcast_ref()
+    }
+    pub fn behavior_mut<T: Behavior>(&mut self, id: ActorId) -> Option<&mut T> {
+        let b: &mut dyn Any = self.actor_mut(id)?.behavior.as_deref_mut()?;
+        b.downcast_mut()
+    }
+
+    pub fn set_property(&mut self, id: ActorId, name: &str, value: &Value) -> bool {
+        self.actor_mut(id)
+            .and_then(|a| a.behavior.as_mut())
+            .is_some_and(|b| b.set_property(name, value))
+    }
+
+    pub fn add_component(&mut self, id: ActorId, component: impl Component) -> bool {
+        match self.actor_mut(id) {
+            Some(actor) => {
+                actor.components.push(Some(Box::new(component)));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `FindComponentByClass`: the first component of type `T`.
+    pub fn component<T: Component>(&self, id: ActorId) -> Option<&T> {
+        self.actor(id)?.components.iter().flatten().find_map(|c| {
+            let any: &dyn Any = c.as_ref();
+            any.downcast_ref()
+        })
+    }
+    pub fn component_mut<T: Component>(&mut self, id: ActorId) -> Option<&mut T> {
+        self.actor_mut(id)?
+            .components
+            .iter_mut()
+            .flatten()
+            .find_map(|c| {
+                let any: &mut dyn Any = c.as_mut();
+                any.downcast_mut()
+            })
+    }
+
+    // ---- collision queries ---------------------------------------------
+
+    /// The actor's collision shapes placed in world space.
+    fn solids(&self, id: ActorId) -> Vec<(Solid, CollisionResponse)> {
+        let Some(actor) = self.raw(id) else {
+            return Vec::new();
+        };
+        let world = self.world_transform(id);
+        actor
+            .components
+            .iter()
+            .flatten()
+            .filter_map(|c| {
+                let any: &dyn Any = c.as_ref();
+                let shape = any.downcast_ref::<ShapeComponent>()?;
+                let placed = shape.relative.compose(&world);
+                Some((Solid::new(&shape.shape, &placed), shape.response))
+            })
+            .collect()
+    }
+
+    /// The actor's first blocking shape, in world space: the one swept when it moves.
+    fn blocking_solid(&self, id: ActorId) -> Option<Solid> {
+        self.solids(id)
+            .into_iter()
+            .find(|(_, response)| *response == CollisionResponse::Block)
+            .map(|(solid, _)| solid)
+    }
+
+    /// `LineTraceSingle`: the first blocking shape between `start` and `end`.
+    pub fn line_trace(&self, start: Vector, end: Vector, ignore: &[ActorId]) -> Option<Hit> {
+        self.sweep_sphere(start, end, 0.0, ignore)
+    }
+
+    /// `SweepSingle` with a sphere: the first blocking shape a sphere of `radius`
+    /// touches while its centre moves from `start` to `end`.
+    pub fn sweep_sphere(
+        &self,
+        start: Vector,
+        end: Vector,
+        radius: f64,
+        ignore: &[ActorId],
+    ) -> Option<Hit> {
+        let mover = Solid::Round {
+            a: start,
+            b: start,
+            radius,
+        };
+        self.cast(&mover, start, end - start, ignore)
+    }
+
+    /// `SweepSingle` with any shape: the first blocking shape that `shape`,
+    /// placed at `start`, touches while it slides (without rotating) to `end`.
+    pub fn sweep_shape(
+        &self,
+        shape: &Shape,
+        start: &Transform,
+        end: Vector,
+        ignore: &[ActorId],
+    ) -> Option<Hit> {
+        let mover = Solid::new(shape, start);
+        self.cast(&mover, start.translation, end - start.translation, ignore)
+    }
+
+    /// Sweeps `mover` by `delta`; `origin` is the point whose position `Hit::location` reports.
+    fn cast(
+        &self,
+        mover: &Solid,
+        origin: Vector,
+        delta: Vector,
+        ignore: &[ActorId],
+    ) -> Option<Hit> {
+        let swept = mover.aabb().union(&mover.translated(delta).aabb());
+        let mut best: Option<Hit> = None;
+        for id in self.actor_ids() {
+            if ignore.contains(&id) {
+                continue;
+            }
+            for (solid, response) in self.solids(id) {
+                if response != CollisionResponse::Block || !swept.overlaps(&solid.aabb()) {
+                    continue;
+                }
+                let Some((time, normal)) = solid.sweep(mover, delta) else {
+                    continue;
+                };
+                if best.is_none_or(|b| time < b.time) {
+                    best = Some(Hit {
+                        actor: id,
+                        time,
+                        location: origin + delta * time,
+                        normal,
+                        distance: delta.size() * time,
+                        start_penetrating: time == 0.0,
+                    });
+                }
+            }
+        }
+        best
+    }
+
+    /// `AddActorWorldOffset`. With `sweep`, the actor's first blocking shape is
+    /// swept along `delta` and the actor stops just short of the first blocking
+    /// shape in the way, which is returned. Without it the actor teleports.
+    pub fn move_actor(&mut self, id: ActorId, delta: Vector, sweep: bool) -> Option<Hit> {
+        /// Gap (cm) left between a swept shape and what it hit, so the next sweep starts clear.
+        const SKIN: f64 = 0.01;
+        let start = self.location(id);
+        let hit = match self.blocking_solid(id) {
+            Some(solid) if sweep => self.cast(&solid, start, delta, &[id]),
+            _ => None,
+        };
+        let travelled = match &hit {
+            Some(hit) => {
+                let length = delta.size();
+                let skin = if length > 1e-9 {
+                    (SKIN / length).min(hit.time)
+                } else {
+                    0.0
+                };
+                hit.time - skin
+            }
+            None => 1.0,
+        };
+        self.set_location(id, start + delta * travelled);
+        hit
+    }
+
+    /// Logs a blocking hit and dispatches `Behavior::hit` to both actors.
+    pub(crate) fn notify_hit(&mut self, mover: ActorId, hit: &Hit) {
+        let other = hit.actor;
+        self.log(format!(
+            "Hit {} {}",
+            self.actor_name(mover),
+            self.actor_name(other)
+        ));
+        self.with_behavior(mover, |b, w| b.hit(mover, hit, w));
+        let reverse = Hit {
+            actor: mover,
+            normal: -hit.normal,
+            ..*hit
+        };
+        self.with_behavior(other, |b, w| b.hit(other, &reverse, w));
+    }
+
+    // ---- transforms and attachment -------------------------------------
+
+    /// `GetActorTransform`: world space, following the attachment chain.
+    pub fn world_transform(&self, id: ActorId) -> Transform {
+        match self.raw(id) {
+            None => Transform::IDENTITY,
+            Some(a) => match a.parent.filter(|&p| self.raw(p).is_some()) {
+                Some(p) => a.relative.compose(&self.world_transform(p)),
+                None => a.relative,
+            },
+        }
+    }
+
+    pub fn set_world_transform(&mut self, id: ActorId, transform: Transform) {
+        let parent = self
+            .raw(id)
+            .and_then(|a| a.parent)
+            .filter(|&p| self.raw(p).is_some());
+        let relative = match parent {
+            Some(p) => transform.relative_to(&self.world_transform(p)),
+            None => transform,
+        };
+        if let Some(actor) = self.raw_mut(id) {
+            actor.relative = relative;
+        }
+    }
+
+    pub fn location(&self, id: ActorId) -> Vector {
+        self.world_transform(id).translation
+    }
+    pub fn set_location(&mut self, id: ActorId, location: Vector) {
+        let mut t = self.world_transform(id);
+        t.translation = location;
+        self.set_world_transform(id, t);
+    }
+
+    /// `AttachToActor` with the KeepWorld rule. Refuses to create a cycle.
+    pub fn attach(&mut self, child: ActorId, parent: ActorId) -> bool {
+        if !self.is_valid(child) || !self.is_valid(parent) {
+            return false;
+        }
+        let mut cur = Some(parent);
+        while let Some(c) = cur {
+            if c == child {
+                return false;
+            }
+            cur = self.raw(c).and_then(|a| a.parent);
+        }
+        let world = self.world_transform(child);
+        let relative = world.relative_to(&self.world_transform(parent));
+        if let Some(actor) = self.raw_mut(child) {
+            actor.parent = Some(parent);
+            actor.relative = relative;
+        }
+        true
+    }
+
+    /// `DetachFromActor` with the KeepWorld rule.
+    pub fn detach(&mut self, child: ActorId) {
+        let world = self.world_transform(child);
+        if let Some(actor) = self.raw_mut(child) {
+            actor.parent = None;
+            actor.relative = world;
+        }
+    }
+
+    // ---- timers --------------------------------------------------------
+
+    /// `FTimerManager::SetTimer`. A timer with an owner is cleared when the owner is destroyed.
+    pub fn set_timer(
+        &mut self,
+        owner: Option<ActorId>,
+        rate: f64,
+        looping: bool,
+        callback: impl FnMut(&mut World) + 'static,
+    ) -> TimerHandle {
+        let handle = TimerHandle(self.next_timer);
+        self.next_timer += 1;
+        self.timers.push(Timer {
+            handle,
+            owner,
+            remaining: rate,
+            rate,
+            looping,
+            callback: Some(Box::new(callback)),
+        });
+        handle
+    }
+
+    pub fn clear_timer(&mut self, handle: TimerHandle) {
+        self.timers.retain(|t| t.handle != handle);
+    }
+
+    pub fn is_timer_active(&self, handle: TimerHandle) -> bool {
+        self.timers.iter().any(|t| t.handle == handle)
+    }
+
+    fn tick_timers(&mut self, dt: f64) {
+        let handles: Vec<TimerHandle> = self.timers.iter().map(|t| t.handle).collect();
+        for handle in handles {
+            let Some(timer) = self.timers.iter_mut().find(|t| t.handle == handle) else {
+                continue;
+            };
+            timer.remaining -= dt;
+            // A looping timer fires once per elapsed period, even several times in one frame.
+            let mut fires = 0;
+            while let Some(timer) = self.timers.iter_mut().find(|t| t.handle == handle) {
+                if timer.remaining > 1e-9 || fires >= 1024 {
+                    break;
+                }
+                let Some(mut callback) = timer.callback.take() else {
+                    break;
+                };
+                let looping = timer.looping && timer.rate > 0.0;
+                callback(self);
+                fires += 1;
+                // The callback may have cleared this timer.
+                let Some(timer) = self.timers.iter_mut().find(|t| t.handle == handle) else {
+                    break;
+                };
+                if looping {
+                    timer.remaining += timer.rate;
+                    timer.callback = Some(callback);
+                } else {
+                    self.timers.retain(|t| t.handle != handle);
+                    break;
+                }
+            }
+        }
+    }
+
+    // ---- frame ---------------------------------------------------------
+
+    fn begin_play_actor(&mut self, id: ActorId) {
+        let Some(actor) = self.actor_mut(id) else {
+            return;
+        };
+        if actor.begun {
+            return;
+        }
+        actor.begun = true;
+        self.with_behavior(id, |b, w| b.begin_play(id, w));
+    }
+
+    /// Starts play: spawns the GameMode (if configured), then dispatches BeginPlay to every actor.
+    pub fn begin_play(&mut self) {
+        if self.begun {
+            return;
+        }
+        if let Some(class) = self.settings.game_mode_class.clone() {
+            match self.spawn(&class, Transform::IDENTITY, None) {
+                Ok(id) => {
+                    if let Some(actor) = self.actor_mut(id) {
+                        actor.transient = true;
+                    }
+                }
+                Err(e) => self.log(format!("GameMode not spawned: {e}")),
+            }
+        }
+        self.begun = true;
+        for id in self.actor_ids() {
+            self.begin_play_actor(id);
+        }
+    }
+
+    /// Ends play for every actor (`EEndPlayReason::Quit`).
+    pub fn end_play(&mut self) {
+        for id in self.actor_ids() {
+            self.destroy_with_reason(id, EndPlayReason::Quit, "Quit");
+        }
+        self.collect_garbage();
+        self.timers.clear();
+        self.begun = false;
+    }
+
+    fn run_tick_group(&mut self, ids: &[ActorId], group: TickGroup, dt: f64) {
+        for &id in ids {
+            let Some(actor) = self.actor(id) else {
+                continue;
+            };
+            if !actor.begun {
+                continue;
+            }
+            if actor.can_tick && actor.tick_group == group {
+                self.with_behavior(id, |b, w| b.tick(id, w, dt));
+            }
+            let count = self.actor(id).map_or(0, |a| a.components.len());
+            for index in 0..count {
+                // Check the component out while it runs so it can mutate the world.
+                let Some(slot) = self.actor_mut(id).and_then(|a| a.components.get_mut(index))
+                else {
+                    break;
+                };
+                if !slot.as_ref().is_some_and(|c| c.tick_group() == group) {
+                    continue;
+                }
+                let Some(mut component) = slot.take() else {
+                    continue;
+                };
+                component.tick(id, self, dt);
+                if let Some(slot) = self.raw_mut(id).and_then(|a| a.components.get_mut(index)) {
+                    *slot = Some(component);
+                }
+            }
+        }
+    }
+
+    fn update_overlaps(&mut self) {
+        let shapes: Vec<(ActorId, Vec<(Solid, CollisionResponse)>)> = self
+            .actor_ids()
+            .into_iter()
+            .filter(|&id| self.raw(id).is_some_and(|a| a.begun))
+            .map(|id| (id, self.solids(id)))
+            .filter(|(_, solids)| !solids.is_empty())
+            .collect();
+        // Broad phase: only actors whose bounding boxes overlap are tested shape by shape.
+        let bounds: Vec<Aabb> = shapes
+            .iter()
+            .map(|(_, solids)| {
+                let first = solids[0].0.aabb();
+                solids[1..]
+                    .iter()
+                    .fold(first, |all, (solid, _)| all.union(&solid.aabb()))
+            })
+            .collect();
+        // A pair overlaps when the weaker of two shapes' responses is Overlap and they touch.
+        let touching = |a: &[(Solid, CollisionResponse)], b: &[(Solid, CollisionResponse)]| {
+            a.iter().any(|(sa, ra)| {
+                b.iter()
+                    .any(|(sb, rb)| (*ra).min(*rb) == CollisionResponse::Overlap && sa.overlaps(sb))
+            })
+        };
+        let mut current = BTreeSet::new();
+        for (i, j) in overlapping_pairs(&bounds) {
+            if touching(&shapes[i].1, &shapes[j].1) {
+                current.insert((shapes[i].0, shapes[j].0));
+            }
+        }
+        let began: Vec<_> = current.difference(&self.overlaps).copied().collect();
+        let ended: Vec<_> = self.overlaps.difference(&current).copied().collect();
+        self.overlaps = current;
+        for (a, b) in ended {
+            if self.is_valid(a) && self.is_valid(b) {
+                self.log(format!(
+                    "EndOverlap {} {}",
+                    self.actor_name(a),
+                    self.actor_name(b)
+                ));
+                self.with_behavior(a, |x, w| x.end_overlap(a, b, w));
+                self.with_behavior(b, |x, w| x.end_overlap(b, a, w));
+            }
+        }
+        for (a, b) in began {
+            if self.is_valid(a) && self.is_valid(b) {
+                self.log(format!(
+                    "BeginOverlap {} {}",
+                    self.actor_name(a),
+                    self.actor_name(b)
+                ));
+                self.with_behavior(a, |x, w| x.begin_overlap(a, b, w));
+                self.with_behavior(b, |x, w| x.begin_overlap(b, a, w));
+            }
+        }
+    }
+
+    /// Whether two actors are currently overlapping (`IsOverlappingActor`).
+    pub fn are_overlapping(&self, a: ActorId, b: ActorId) -> bool {
+        self.overlaps.contains(&(a.min(b), a.max(b)))
+    }
+
+    /// Advances one frame. Actors spawned during a frame start ticking on the next one.
+    pub fn tick(&mut self, dt: f64) {
+        if !self.begun {
+            self.begin_play();
+        }
+        self.frame += 1;
+        self.time += dt;
+        let ids = self.actor_ids();
+        self.run_tick_group(&ids, TickGroup::PrePhysics, dt);
+        self.update_overlaps();
+        self.run_tick_group(&ids, TickGroup::DuringPhysics, dt);
+        self.run_tick_group(&ids, TickGroup::PostPhysics, dt);
+        self.tick_timers(dt);
+        self.run_tick_group(&ids, TickGroup::PostUpdateWork, dt);
+        for &id in &ids {
+            let expired = match self.actor_mut(id) {
+                Some(a) if a.life_span > 0.0 => {
+                    a.life_span -= dt;
+                    a.life_span <= 1e-9
+                }
+                Some(_) => false,
+                None => continue,
+            };
+            if expired {
+                self.destroy_with_reason(id, EndPlayReason::Destroyed, "LifeSpanExpired");
+            } else if self.location(id).z < self.settings.kill_z {
+                self.destroy_with_reason(id, EndPlayReason::Destroyed, "FellOutOfWorld");
+            }
+        }
+        self.collect_garbage();
+    }
+
+    // ---- inspection ----------------------------------------------------
+
+    /// One compact JSON line with every actor's world location and rotation,
+    /// for recording a run frame by frame and comparing it with another.
+    pub fn frame_json(&self) -> String {
+        let actors: Vec<String> = self
+            .actor_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let actor = self.raw(id)?;
+                let t = self.world_transform(id);
+                let r = t.rotation.rotator();
+                Some(format!(
+                    "{}:{{\"loc\":{},\"rot\":[{},{},{}]}}",
+                    json_str(&actor.name),
+                    t.translation.to_json(),
+                    num(r.pitch),
+                    num(r.yaw),
+                    num(r.roll)
+                ))
+            })
+            .collect();
+        format!(
+            "{{\"frame\":{},\"time\":{},\"actors\":{{{}}}}}",
+            self.frame,
+            num(self.time),
+            actors.join(",")
+        )
+    }
+
+    /// The whole world state as JSON (world-space transforms, rotation as pitch/yaw/roll).
+    /// Numbers are rounded to 1e-4.
+    pub fn to_json(&self) -> String {
+        self.serialize(true)
+    }
+
+    /// Like `to_json`, but without transient actors, for `load_json` to read back.
+    pub fn save_json(&self) -> String {
+        self.serialize(false)
+    }
+
+    fn serialize(&self, include_transient: bool) -> String {
+        let props = |list: Vec<(&'static str, Value)>| -> String {
+            let items: Vec<String> = list
+                .iter()
+                .map(|(k, v)| format!("{}:{}", json_str(k), v.to_json()))
+                .collect();
+            format!("{{{}}}", items.join(","))
+        };
+        let saved = |a: &Actor| include_transient || !a.transient;
+        let mut actors = Vec::new();
+        for id in self.actor_ids() {
+            let Some(a) = self.raw(id).filter(|a| saved(a)) else {
+                continue;
+            };
+            let t = self.world_transform(id);
+            let r = t.rotation.rotator();
+            let components: Vec<String> = a
+                .components
+                .iter()
+                .flatten()
+                .map(|c| {
+                    format!(
+                        "{{\"type\":{},\"properties\":{}}}",
+                        json_str(c.type_name()),
+                        props(c.properties())
+                    )
+                })
+                .collect();
+            let parent = match a.parent.and_then(|p| self.raw(p)).filter(|p| saved(p)) {
+                Some(p) => json_str(&p.name),
+                None => "null".to_string(),
+            };
+            let tags: Vec<String> = a.tags.iter().map(|t| json_str(t)).collect();
+            actors.push(format!(
+                "    {{\"name\":{},\"class\":{},\"location\":{},\"rotation\":[{},{},{}],\"scale\":{},\"parent\":{},\"tags\":[{}],\"life_span\":{},\"properties\":{},\"components\":[{}]}}",
+                json_str(&a.name),
+                json_str(&a.class),
+                t.translation.to_json(),
+                num(r.pitch),
+                num(r.yaw),
+                num(r.roll),
+                t.scale.to_json(),
+                parent,
+                tags.join(","),
+                num(a.life_span),
+                props(a.behavior.as_ref().map(|b| b.properties()).unwrap_or_default()),
+                components.join(",")
+            ));
+        }
+        let game_mode = match &self.settings.game_mode_class {
+            Some(class) => json_str(class),
+            None => "null".to_string(),
+        };
+        format!(
+            "{{\n  \"frame\":{},\n  \"time\":{},\n  \"settings\":{{\"gravity_z\":{},\"kill_z\":{},\"game_mode\":{},\"default_pawn_class\":{}}},\n  \"actors\":[\n{}\n  ]\n}}",
+            self.frame,
+            num(self.time),
+            num(self.settings.gravity_z),
+            num(self.settings.kill_z),
+            game_mode,
+            json_str(&self.settings.default_pawn_class),
+            actors.join(",\n")
+        )
+    }
+
+    /// Adds the actors of a `save_json` document to this world and adopts its
+    /// settings. Only allowed before play begins. Nothing is added on error.
+    /// Returns the number of actors loaded.
+    pub fn load_json(&mut self, text: &str) -> Result<usize, String> {
+        if self.begun {
+            return Err("a scene can only be loaded before play begins".to_string());
+        }
+        let doc = Json::parse(text)?;
+        let actors = doc
+            .get("actors")
+            .and_then(Json::as_array)
+            .ok_or("scene has no 'actors' array")?;
+        let mut settings = self.settings.clone();
+        if let Some(s) = doc.get("settings") {
+            if let Some(g) = s.get("gravity_z").and_then(Json::as_f64) {
+                settings.gravity_z = g;
+            }
+            if let Some(k) = s.get("kill_z").and_then(Json::as_f64) {
+                settings.kill_z = k;
+            }
+            if let Some(class) = s.get("game_mode").and_then(Json::as_str) {
+                if !self.class_is_a(class, "GameModeBase") {
+                    return Err(format!("'{class}' is not a GameModeBase class"));
+                }
+                settings.game_mode_class = Some(class.to_string());
+            }
+            if let Some(class) = s.get("default_pawn_class").and_then(Json::as_str) {
+                if !self.class_is_a(class, "Actor") {
+                    return Err(format!("unknown class '{class}'"));
+                }
+                settings.default_pawn_class = class.to_string();
+            }
+        }
+        let mut spawned = Vec::new();
+        let result = self.load_actors(actors, &mut spawned);
+        if let Err(e) = result {
+            for &id in &spawned {
+                if let Some(actor) = self.raw_mut(id) {
+                    actor.pending_kill = true;
+                }
+            }
+            self.collect_garbage();
+            return Err(e);
+        }
+        self.settings = settings;
+        Ok(spawned.len())
+    }
+
+    fn load_actors(&mut self, actors: &[Json], spawned: &mut Vec<ActorId>) -> Result<(), String> {
+        let vec3 = |actor: &Json, key: &str, default: Vector| -> Result<Vector, String> {
+            match actor.get(key) {
+                None => Ok(default),
+                Some(j) => match Value::from_json(j) {
+                    Some(Value::Vector(v)) => Ok(v),
+                    _ => Err(format!("actor field '{key}' must be [x,y,z]")),
+                },
+            }
+        };
+        let mut by_name: HashMap<&str, ActorId> = HashMap::new();
+        let mut parents: Vec<(ActorId, &str)> = Vec::new();
+        for json in actors {
+            let class = json
+                .get("class")
+                .and_then(Json::as_str)
+                .ok_or("actor has no 'class'")?;
+            let name = json.get("name").and_then(Json::as_str);
+            let rotation = vec3(json, "rotation", Vector::ZERO)?;
+            let scale = vec3(json, "scale", Vector::ONE)?;
+            if scale.x == 0.0 || scale.y == 0.0 || scale.z == 0.0 {
+                return Err("actor scale components must be non-zero".to_string());
+            }
+            let transform = Transform::new(
+                Rotator::new(rotation.x, rotation.y, rotation.z),
+                vec3(json, "location", Vector::ZERO)?,
+                scale,
+            );
+            let id = self.spawn(class, transform, name)?;
+            spawned.push(id);
+            if let Some(name) = name {
+                by_name.insert(name, id);
+            }
+            if let Some(parent) = json.get("parent").and_then(Json::as_str) {
+                parents.push((id, parent));
+            }
+            let components = self.load_components(json)?;
+            let label = self.actor_name(id);
+            let actor = self.raw_mut(id).ok_or("actor vanished while loading")?;
+            // Saved components replace the ones construction added, so none are duplicated.
+            actor.components = components;
+            actor.life_span = json
+                .get("life_span")
+                .and_then(Json::as_f64)
+                .unwrap_or(0.0)
+                .max(0.0);
+            actor.tags = json
+                .get("tags")
+                .and_then(Json::as_array)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|t| t.as_str().map(str::to_string))
+                .collect();
+            for (key, value) in json
+                .get("properties")
+                .and_then(Json::as_object)
+                .unwrap_or(&[])
+            {
+                let set = Value::from_json(value).is_some_and(|v| self.set_property(id, key, &v));
+                if !set {
+                    return Err(format!("cannot set property '{key}' on actor '{label}'"));
+                }
+            }
+        }
+        for (child, parent) in parents {
+            let parent_id = by_name
+                .get(parent)
+                .copied()
+                .ok_or_else(|| format!("parent '{parent}' is not in the scene"))?;
+            if !self.attach(child, parent_id) {
+                return Err(format!("attaching to '{parent}' would create a cycle"));
+            }
+        }
+        Ok(())
+    }
+
+    fn load_components(&self, actor: &Json) -> Result<Vec<Option<Box<dyn Component>>>, String> {
+        let mut components = Vec::new();
+        for json in actor
+            .get("components")
+            .and_then(Json::as_array)
+            .unwrap_or(&[])
+        {
+            let kind = json
+                .get("type")
+                .and_then(Json::as_str)
+                .ok_or("component has no 'type'")?;
+            let factory = self
+                .component_types
+                .get(kind)
+                .ok_or_else(|| format!("unknown component type '{kind}'"))?;
+            let mut component = factory();
+            for (key, value) in json
+                .get("properties")
+                .and_then(Json::as_object)
+                .unwrap_or(&[])
+            {
+                let set = Value::from_json(value).is_some_and(|v| component.set_property(key, &v));
+                if !set {
+                    return Err(format!("cannot set property '{key}' on a {kind}"));
+                }
+            }
+            components.push(Some(component));
+        }
+        Ok(components)
+    }
+}

@@ -1,0 +1,14 @@
+# A ball is lobbed through a trigger volume, bounces on a floor, and comes to rest.
+gamemode GameModeBase pawn=Pawn
+
+spawn PlayerStart Start loc=0,0,100 rot=0,90,0
+spawn Actor Floor loc=1000,0,-10 box=2000,500,10 collision=block
+spawn Actor Trigger loc=600,0,300 capsule=100,200
+spawn StaticMeshActor Ball loc=0,0,100 radius=25 collision=block vel=600,0,700 bounce=0.5
+spawn Actor Marker loc=0,0,150 lifespan=0.5
+attach Marker Ball
+
+run 60
+trace 600,0,1000 600,0,-1000
+dump
+run 600

@@ -1,0 +1,217 @@
+//! Compares two frame recordings (`unrealrs run --frames`), such as one from
+//! this runtime and one produced from the same scene in Unreal Engine.
+
+use std::collections::BTreeMap;
+
+use unrealrs_core::{Json, Rotator};
+
+type Pose = ([f64; 3], [f64; 3]);
+type Frames = BTreeMap<u64, BTreeMap<String, Pose>>;
+
+fn triple(json: Option<&Json>) -> Option<[f64; 3]> {
+    match json?.as_array()? {
+        [a, b, c] => Some([a.as_f64()?, b.as_f64()?, c.as_f64()?]),
+        _ => None,
+    }
+}
+
+/// Parses a recording: one JSON object per line, as written by `World::frame_json`.
+pub fn parse(text: &str) -> Result<Frames, String> {
+    let mut frames = Frames::new();
+    for (index, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let bad = |what: &str| format!("line {}: {what}", index + 1);
+        let json = Json::parse(line).map_err(|e| bad(&e))?;
+        let frame = json
+            .get("frame")
+            .and_then(Json::as_f64)
+            .ok_or_else(|| bad("no 'frame'"))?;
+        let actors = json
+            .get("actors")
+            .and_then(Json::as_object)
+            .ok_or_else(|| bad("no 'actors' object"))?;
+        let mut poses = BTreeMap::new();
+        for (name, pose) in actors {
+            let loc = triple(pose.get("loc")).ok_or_else(|| bad("actor without 'loc': [x,y,z]"))?;
+            let rot = triple(pose.get("rot")).unwrap_or([0.0; 3]);
+            poses.insert(name.clone(), (loc, rot));
+        }
+        frames.insert(frame as u64, poses);
+    }
+    Ok(frames)
+}
+
+/// The outcome of comparing two recordings.
+#[derive(Debug, PartialEq)]
+pub struct Report {
+    pub frames_compared: usize,
+    /// Frames present in only one recording.
+    pub unmatched_frames: usize,
+    /// `(frame, actor)` for actors present on only one side of a shared frame (first few).
+    pub missing: Vec<(u64, String)>,
+    /// Largest location error (cm), with the frame and actor where it occurs.
+    pub max_location: (f64, u64, String),
+    /// Largest rotation error (degrees), with the frame and actor where it occurs.
+    pub max_rotation: (f64, u64, String),
+    /// First frame at which any actor exceeds the tolerance.
+    pub first_divergence: Option<(u64, String)>,
+}
+
+impl Report {
+    pub fn passed(&self) -> bool {
+        self.frames_compared > 0
+            && self.unmatched_frames == 0
+            && self.missing.is_empty()
+            && self.first_divergence.is_none()
+    }
+
+    pub fn lines(&self, tolerance: f64) -> Vec<String> {
+        let mut out = vec![format!("frames compared: {}", self.frames_compared)];
+        if self.unmatched_frames > 0 {
+            out.push(format!(
+                "frames in only one recording: {}",
+                self.unmatched_frames
+            ));
+        }
+        for (frame, actor) in &self.missing {
+            out.push(format!(
+                "frame {frame}: actor '{actor}' is in only one recording"
+            ));
+        }
+        let worst = |label: &str, unit: &str, (error, frame, actor): &(f64, u64, String)| {
+            if actor.is_empty() {
+                format!("max {label} error: 0 {unit}")
+            } else {
+                format!("max {label} error: {error:.4} {unit} (frame {frame}, {actor})")
+            }
+        };
+        out.push(worst("location", "cm", &self.max_location));
+        out.push(worst("rotation", "deg", &self.max_rotation));
+        match &self.first_divergence {
+            Some((frame, actor)) => out.push(format!(
+                "first error above tolerance {tolerance}: frame {frame}, {actor}"
+            )),
+            None => out.push(format!("no error above tolerance {tolerance}")),
+        }
+        out.push(if self.passed() { "MATCH" } else { "MISMATCH" }.to_string());
+        out
+    }
+}
+
+/// Compares frame by frame. `tolerance` applies to both cm and degrees.
+pub fn compare(a: &Frames, b: &Frames, tolerance: f64) -> Report {
+    let mut report = Report {
+        frames_compared: 0,
+        unmatched_frames: a.keys().filter(|f| !b.contains_key(f)).count()
+            + b.keys().filter(|f| !a.contains_key(f)).count(),
+        missing: Vec::new(),
+        max_location: (0.0, 0, String::new()),
+        max_rotation: (0.0, 0, String::new()),
+        first_divergence: None,
+    };
+    for (&frame, actors_a) in a {
+        let Some(actors_b) = b.get(&frame) else {
+            continue;
+        };
+        report.frames_compared += 1;
+        let only_one = actors_a
+            .keys()
+            .filter(|n| !actors_b.contains_key(*n))
+            .chain(actors_b.keys().filter(|n| !actors_a.contains_key(*n)));
+        for name in only_one {
+            if report.missing.len() < 10 {
+                report.missing.push((frame, name.clone()));
+            }
+        }
+        for (name, (loc_a, rot_a)) in actors_a {
+            let Some((loc_b, rot_b)) = actors_b.get(name) else {
+                continue;
+            };
+            let loc = (0..3)
+                .map(|i| (loc_a[i] - loc_b[i]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let rot = (0..3)
+                .map(|i| Rotator::normalize_axis(rot_a[i] - rot_b[i]).abs())
+                .fold(0.0, f64::max);
+            if loc > report.max_location.0 {
+                report.max_location = (loc, frame, name.clone());
+            }
+            if rot > report.max_rotation.0 {
+                report.max_rotation = (rot, frame, name.clone());
+            }
+            if (loc > tolerance || rot > tolerance) && report.first_divergence.is_none() {
+                report.first_divergence = Some((frame, name.clone()));
+            }
+        }
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unrealrs_engine::script::Session;
+    use unrealrs_engine::World;
+
+    fn record(script: &str) -> Frames {
+        let mut session = Session::new(World::new);
+        session.frame_log = Some(Vec::new());
+        assert_eq!(session.run_script(script).1, None);
+        parse(&session.frame_log.unwrap().join("\n")).unwrap()
+    }
+
+    const DROP: &str = "spawn Actor Floor loc=0,0,-10 box=500,500,10 collision=block\n\
+                        spawn Actor Ball loc=0,0,200 radius=10 collision=block vel=50,0,0 bounce=0.5\n";
+
+    #[test]
+    fn identical_runs_match() {
+        let a = record(&format!("{DROP}run 120"));
+        let report = compare(&a, &record(&format!("{DROP}run 120")), 0.001);
+        assert_eq!(report.frames_compared, 120);
+        assert!(report.passed(), "{report:?}");
+        assert_eq!(report.max_location.0, 0.0);
+    }
+
+    #[test]
+    fn a_different_gravity_diverges_from_the_first_frame() {
+        let a = record(&format!("{DROP}run 60"));
+        let b = record(&format!("set gravity_z=-490\n{DROP}run 60"));
+        let report = compare(&a, &b, 0.01);
+        assert!(!report.passed());
+        assert_eq!(report.first_divergence, Some((1, "Ball".to_string())));
+        assert_eq!(report.max_location.2, "Ball");
+        assert!(report.lines(0.01).last().unwrap() == "MISMATCH");
+        // Within a loose enough tolerance the same pair passes.
+        assert!(compare(&a, &b, 1000.0).passed());
+    }
+
+    #[test]
+    fn missing_actors_and_frames_are_reported() {
+        let a = record(&format!("{DROP}run 10"));
+        let b = record(&format!("{DROP}spawn Actor Extra\nrun 12"));
+        let report = compare(&a, &b, 0.01);
+        assert_eq!(report.frames_compared, 10);
+        assert_eq!(report.unmatched_frames, 2);
+        assert_eq!(report.missing[0], (1, "Extra".to_string()));
+        assert!(!report.passed());
+        assert!(
+            !compare(&Frames::new(), &Frames::new(), 1.0).passed(),
+            "nothing compared"
+        );
+    }
+
+    #[test]
+    fn rotation_error_wraps_around() {
+        let line = |yaw: f64| {
+            format!(r#"{{"frame":1,"actors":{{"A":{{"loc":[0,0,0],"rot":[0,{yaw},0]}}}}}}"#)
+        };
+        let (a, b) = (parse(&line(179.0)).unwrap(), parse(&line(-179.0)).unwrap());
+        assert!((compare(&a, &b, 5.0).max_rotation.0 - 2.0).abs() < 1e-9);
+        assert!(parse("{\"frame\":1}").is_err());
+        assert!(parse("nonsense").is_err());
+    }
+}

@@ -1,0 +1,1086 @@
+//! Collision geometry: sphere, box and capsule shapes, overlap tests,
+//! line traces and sphere sweeps. All queries are exact except
+//! segment-versus-box distance, which is found by a convex 1-D search.
+
+use unrealrs_core::{Transform, Vector};
+
+/// A primitive collision shape in its component's local space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Sphere {
+        radius: f64,
+    },
+    /// Half extents along local X, Y, Z (`UBoxComponent::BoxExtent`).
+    Box {
+        half_extent: Vector,
+    },
+    /// Along local Z. `half_height` includes the hemispherical caps, as in Unreal.
+    Capsule {
+        radius: f64,
+        half_height: f64,
+    },
+}
+
+/// How a shape reacts to others. A pair interacts by the weaker of its two
+/// responses, as with Unreal's collision channels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CollisionResponse {
+    Ignore,
+    Overlap,
+    Block,
+}
+
+impl CollisionResponse {
+    pub fn name(self) -> &'static str {
+        match self {
+            CollisionResponse::Ignore => "Ignore",
+            CollisionResponse::Overlap => "Overlap",
+            CollisionResponse::Block => "Block",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "ignore" => Some(CollisionResponse::Ignore),
+            "overlap" => Some(CollisionResponse::Overlap),
+            "block" => Some(CollisionResponse::Block),
+            _ => None,
+        }
+    }
+}
+
+/// A shape placed in world space.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Solid {
+    /// Every point within `radius` of segment `a`-`b` (a sphere when `a == b`).
+    Round { a: Vector, b: Vector, radius: f64 },
+    Box {
+        center: Vector,
+        axes: [Vector; 3],
+        half: [f64; 3],
+    },
+}
+
+const EPS: f64 = 1e-12;
+
+fn normalized_or(v: Vector, fallback: Vector) -> Vector {
+    let size = v.size();
+    if size > EPS {
+        v / size
+    } else {
+        fallback
+    }
+}
+
+/// The normal reported when a cast starts inside a shape: straight back along the cast.
+fn back(d: Vector) -> Vector {
+    normalized_or(-d, Vector::UP)
+}
+
+fn closest_on_segment(a: Vector, b: Vector, p: Vector) -> Vector {
+    let ab = b - a;
+    let len2 = ab.size_squared();
+    if len2 < EPS {
+        return a;
+    }
+    a + ab * ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+}
+
+/// Squared distance between segments `p1`-`q1` and `p2`-`q2`.
+fn segment_segment_dist2(p1: Vector, q1: Vector, p2: Vector, q2: Vector) -> f64 {
+    let d1 = q1 - p1;
+    let d2 = q2 - p2;
+    let r = p1 - p2;
+    let a = d1.size_squared();
+    let e = d2.size_squared();
+    let f = d2.dot(r);
+    let (s, t);
+    if a < EPS && e < EPS {
+        return r.size_squared();
+    }
+    if a < EPS {
+        s = 0.0;
+        t = (f / e).clamp(0.0, 1.0);
+    } else {
+        let c = d1.dot(r);
+        if e < EPS {
+            t = 0.0;
+            s = (-c / a).clamp(0.0, 1.0);
+        } else {
+            let b = d1.dot(d2);
+            let denom = a * e - b * b;
+            let s0 = if denom > EPS {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let t0 = (b * s0 + f) / e;
+            if t0 < 0.0 {
+                t = 0.0;
+                s = (-c / a).clamp(0.0, 1.0);
+            } else if t0 > 1.0 {
+                t = 1.0;
+                s = ((b - c) / a).clamp(0.0, 1.0);
+            } else {
+                t = t0;
+                s = s0;
+            }
+        }
+    }
+    ((p1 + d1 * s) - (p2 + d2 * t)).size_squared()
+}
+
+fn point_box_dist2(p: Vector, half: &[f64; 3]) -> f64 {
+    let ex = (p.x.abs() - half[0]).max(0.0);
+    let ey = (p.y.abs() - half[1]).max(0.0);
+    let ez = (p.z.abs() - half[2]).max(0.0);
+    ex * ex + ey * ey + ez * ez
+}
+
+/// Squared distance from a segment (in the box's local frame) to the box.
+/// The distance is convex along the segment, so a ternary search converges.
+fn segment_box_dist2(a: Vector, b: Vector, half: &[f64; 3]) -> f64 {
+    let f = |t: f64| point_box_dist2(a + (b - a) * t, half);
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    for _ in 0..80 {
+        let m1 = lo + (hi - lo) / 3.0;
+        let m2 = hi - (hi - lo) / 3.0;
+        if f(m1) <= f(m2) {
+            hi = m2;
+        } else {
+            lo = m1;
+        }
+    }
+    f((lo + hi) * 0.5)
+}
+
+fn to_local(center: Vector, axes: &[Vector; 3], p: Vector) -> Vector {
+    let d = p - center;
+    Vector::new(d.dot(axes[0]), d.dot(axes[1]), d.dot(axes[2]))
+}
+
+/// Separating-axis test for two oriented boxes.
+fn boxes_overlap(
+    (ca, aa, ha): (Vector, &[Vector; 3], &[f64; 3]),
+    (cb, ab, hb): (Vector, &[Vector; 3], &[f64; 3]),
+) -> bool {
+    let mut r = [[0.0; 3]; 3];
+    let mut abs_r = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            r[i][j] = aa[i].dot(ab[j]);
+            abs_r[i][j] = r[i][j].abs() + 1e-9;
+        }
+    }
+    let d = cb - ca;
+    let t = [d.dot(aa[0]), d.dot(aa[1]), d.dot(aa[2])];
+    for i in 0..3 {
+        let rb = hb[0] * abs_r[i][0] + hb[1] * abs_r[i][1] + hb[2] * abs_r[i][2];
+        if t[i].abs() > ha[i] + rb {
+            return false;
+        }
+    }
+    for j in 0..3 {
+        let ra = ha[0] * abs_r[0][j] + ha[1] * abs_r[1][j] + ha[2] * abs_r[2][j];
+        let proj = t[0] * r[0][j] + t[1] * r[1][j] + t[2] * r[2][j];
+        if proj.abs() > ra + hb[j] {
+            return false;
+        }
+    }
+    for i in 0..3 {
+        let (i1, i2) = ((i + 1) % 3, (i + 2) % 3);
+        for j in 0..3 {
+            let (j1, j2) = ((j + 1) % 3, (j + 2) % 3);
+            let ra = ha[i1] * abs_r[i2][j] + ha[i2] * abs_r[i1][j];
+            let rb = hb[j1] * abs_r[i][j2] + hb[j2] * abs_r[i][j1];
+            if (t[i2] * r[i1][j] - t[i1] * r[i2][j]).abs() > ra + rb {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+type CastHit = Option<(f64, Vector)>;
+
+fn nearer(a: CastHit, b: CastHit) -> CastHit {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if y.0 < x.0 { y } else { x }),
+        (x, None) => x,
+        (None, y) => y,
+    }
+}
+
+/// Casts the segment `o + d*t`, `t` in 0..=1, against a sphere.
+fn ray_sphere(o: Vector, d: Vector, center: Vector, radius: f64) -> CastHit {
+    let m = o - center;
+    let c = m.size_squared() - radius * radius;
+    if c <= 0.0 {
+        return Some((0.0, back(d)));
+    }
+    let a = d.size_squared();
+    let b = m.dot(d);
+    if a < EPS || b >= 0.0 {
+        return None;
+    }
+    let disc = b * b - a * c;
+    if disc < 0.0 {
+        return None;
+    }
+    let t = (-b - disc.sqrt()) / a;
+    (t <= 1.0).then(|| (t.max(0.0), normalized_or(m + d * t, back(d))))
+}
+
+fn ray_capsule(o: Vector, d: Vector, a: Vector, b: Vector, radius: f64) -> CastHit {
+    if (o - closest_on_segment(a, b, o)).size_squared() <= radius * radius {
+        return Some((0.0, back(d)));
+    }
+    let mut best = nearer(ray_sphere(o, d, a, radius), ray_sphere(o, d, b, radius));
+    let axis = b - a;
+    let len = axis.size();
+    if len > 1e-9 {
+        let n = axis / len;
+        let m = o - a;
+        let (md, dd) = (m.dot(n), d.dot(n));
+        let mp = m - n * md;
+        let dp = d - n * dd;
+        let qa = dp.size_squared();
+        if qa > EPS {
+            let qb = mp.dot(dp);
+            let qc = mp.size_squared() - radius * radius;
+            let disc = qb * qb - qa * qc;
+            if disc >= 0.0 {
+                let t = (-qb - disc.sqrt()) / qa;
+                let along = md + t * dd;
+                if (0.0..=1.0).contains(&t) && (0.0..=len).contains(&along) {
+                    best = nearer(best, Some((t, normalized_or(mp + dp * t, back(d)))));
+                }
+            }
+        }
+    }
+    best
+}
+
+fn ray_box(o: Vector, d: Vector, center: Vector, axes: &[Vector; 3], half: &[f64; 3]) -> CastHit {
+    let lo = to_local(center, axes, o);
+    let ld = Vector::new(d.dot(axes[0]), d.dot(axes[1]), d.dot(axes[2]));
+    let (lo, ld) = ([lo.x, lo.y, lo.z], [ld.x, ld.y, ld.z]);
+    let mut enter = f64::NEG_INFINITY;
+    let mut exit = f64::INFINITY;
+    let mut normal = back(d);
+    for i in 0..3 {
+        if ld[i].abs() < EPS {
+            if lo[i].abs() > half[i] {
+                return None;
+            }
+            continue;
+        }
+        let t1 = (-half[i] - lo[i]) / ld[i];
+        let t2 = (half[i] - lo[i]) / ld[i];
+        let (near, far) = if t1 <= t2 { (t1, t2) } else { (t2, t1) };
+        if near > enter {
+            enter = near;
+            normal = axes[i] * -ld[i].signum();
+        }
+        exit = exit.min(far);
+    }
+    if enter > exit || exit < 0.0 || enter > 1.0 {
+        return None;
+    }
+    if enter <= 0.0 {
+        return Some((0.0, back(d)));
+    }
+    Some((enter, normal))
+}
+
+impl Solid {
+    pub(crate) fn new(shape: &Shape, t: &Transform) -> Solid {
+        let (sx, sy, sz) = (t.scale.x.abs(), t.scale.y.abs(), t.scale.z.abs());
+        let axis = |v: Vector| t.rotation.rotate_vector(v);
+        match *shape {
+            Shape::Sphere { radius } => Solid::Round {
+                a: t.translation,
+                b: t.translation,
+                radius: radius * sx.min(sy).min(sz),
+            },
+            Shape::Capsule {
+                radius,
+                half_height,
+            } => {
+                let radius = radius * sx.min(sy);
+                let reach = axis(Vector::UP) * (half_height * sz - radius).max(0.0);
+                Solid::Round {
+                    a: t.translation - reach,
+                    b: t.translation + reach,
+                    radius,
+                }
+            }
+            Shape::Box { half_extent } => Solid::Box {
+                center: t.translation,
+                axes: [axis(Vector::FORWARD), axis(Vector::RIGHT), axis(Vector::UP)],
+                half: [half_extent.x * sx, half_extent.y * sy, half_extent.z * sz],
+            },
+        }
+    }
+
+    pub(crate) fn overlaps(&self, other: &Solid) -> bool {
+        match (self, other) {
+            (
+                Solid::Round {
+                    a: a1,
+                    b: b1,
+                    radius: r1,
+                },
+                Solid::Round {
+                    a: a2,
+                    b: b2,
+                    radius: r2,
+                },
+            ) => segment_segment_dist2(*a1, *b1, *a2, *b2) <= (r1 + r2) * (r1 + r2),
+            (Solid::Round { a, b, radius }, Solid::Box { center, axes, half })
+            | (Solid::Box { center, axes, half }, Solid::Round { a, b, radius }) => {
+                let (la, lb) = (to_local(*center, axes, *a), to_local(*center, axes, *b));
+                segment_box_dist2(la, lb, half) <= radius * radius
+            }
+            (
+                Solid::Box {
+                    center: c1,
+                    axes: a1,
+                    half: h1,
+                },
+                Solid::Box {
+                    center: c2,
+                    axes: a2,
+                    half: h2,
+                },
+            ) => boxes_overlap((*c1, a1, h1), (*c2, a2, h2)),
+        }
+    }
+
+    /// Sweeps a sphere of `radius` (0 for a line trace) from `o` along `d`.
+    /// Returns the fraction of `d` travelled before touching, and the surface normal.
+    pub(crate) fn sweep_sphere(&self, o: Vector, d: Vector, radius: f64) -> CastHit {
+        match self {
+            Solid::Round { a, b, radius: r } => ray_capsule(o, d, *a, *b, r + radius),
+            Solid::Box { center, axes, half } => {
+                if radius <= 0.0 {
+                    return ray_box(o, d, *center, axes, half);
+                }
+                // A box grown by a sphere is three slabs plus a capsule along each edge.
+                let mut best = None;
+                for k in 0..3 {
+                    let mut grown = *half;
+                    grown[k] += radius;
+                    best = nearer(best, ray_box(o, d, *center, axes, &grown));
+                    let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                    for (si, sj) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                        let mid = *center + axes[i] * (si * half[i]) + axes[j] * (sj * half[j]);
+                        let reach = axes[k] * half[k];
+                        best = nearer(best, ray_capsule(o, d, mid - reach, mid + reach, radius));
+                    }
+                }
+                best
+            }
+        }
+    }
+}
+
+/// An axis-aligned bounding box, used to skip pairs that cannot touch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Aabb {
+    pub(crate) min: Vector,
+    pub(crate) max: Vector,
+}
+
+impl Aabb {
+    pub(crate) fn overlaps(&self, o: &Aabb) -> bool {
+        self.min.x <= o.max.x
+            && o.min.x <= self.max.x
+            && self.min.y <= o.max.y
+            && o.min.y <= self.max.y
+            && self.min.z <= o.max.z
+            && o.min.z <= self.max.z
+    }
+    pub(crate) fn union(&self, o: &Aabb) -> Aabb {
+        Aabb {
+            min: Vector::new(
+                self.min.x.min(o.min.x),
+                self.min.y.min(o.min.y),
+                self.min.z.min(o.min.z),
+            ),
+            max: Vector::new(
+                self.max.x.max(o.max.x),
+                self.max.y.max(o.max.y),
+                self.max.z.max(o.max.z),
+            ),
+        }
+    }
+}
+
+/// Sort-and-sweep broad phase: every pair `(i, j)`, `i < j`, whose boxes overlap.
+pub(crate) fn overlapping_pairs(boxes: &[Aabb]) -> Vec<(usize, usize)> {
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by(|&a, &b| boxes[a].min.x.total_cmp(&boxes[b].min.x));
+    let mut pairs = Vec::new();
+    for (n, &i) in order.iter().enumerate() {
+        for &j in &order[n + 1..] {
+            if boxes[j].min.x > boxes[i].max.x {
+                break;
+            }
+            if boxes[i].overlaps(&boxes[j]) {
+                pairs.push((i.min(j), i.max(j)));
+            }
+        }
+    }
+    pairs
+}
+
+/// Closest point to the origin on segment `a`-`b`, and the vertices that support it.
+fn closest_on_edge(a: Vector, b: Vector) -> (Vector, Vec<Vector>) {
+    let ab = b - a;
+    let len2 = ab.size_squared();
+    let t = if len2 < EPS { 0.0 } else { -a.dot(ab) / len2 };
+    if t <= 0.0 {
+        (a, vec![a])
+    } else if t >= 1.0 {
+        (b, vec![b])
+    } else {
+        (a + ab * t, vec![a, b])
+    }
+}
+
+/// Closest point to the origin on triangle `abc`, and the vertices that support it.
+fn closest_on_triangle(a: Vector, b: Vector, c: Vector) -> (Vector, Vec<Vector>) {
+    let (ab, ac) = (b - a, c - a);
+    let (d1, d2) = (-ab.dot(a), -ac.dot(a));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (a, vec![a]);
+    }
+    let (d3, d4) = (-ab.dot(b), -ac.dot(b));
+    if d3 >= 0.0 && d4 <= d3 {
+        return (b, vec![b]);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return closest_on_edge(a, b);
+    }
+    let (d5, d6) = (-ab.dot(c), -ac.dot(c));
+    if d6 >= 0.0 && d5 <= d6 {
+        return (c, vec![c]);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return closest_on_edge(a, c);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return closest_on_edge(b, c);
+    }
+    let sum = va + vb + vc;
+    if sum.abs() < 1e-300 {
+        // Degenerate (collinear) triangle: fall back to its longest edge.
+        let edges = [
+            closest_on_edge(a, b),
+            closest_on_edge(a, c),
+            closest_on_edge(b, c),
+        ];
+        return edges
+            .into_iter()
+            .min_by(|x, y| x.0.size_squared().total_cmp(&y.0.size_squared()))
+            .unwrap_or((a, vec![a]));
+    }
+    (a + ab * (vb / sum) + ac * (vc / sum), vec![a, b, c])
+}
+
+/// Closest point to the origin on a simplex of 1 to 4 points, reducing the
+/// simplex to the supporting feature. `None` means the origin is inside a tetrahedron.
+fn closest_on_simplex(simplex: &mut Vec<Vector>) -> Option<Vector> {
+    let (point, kept) = match simplex.as_slice() {
+        [a] => (*a, vec![*a]),
+        [a, b] => closest_on_edge(*a, *b),
+        [a, b, c] => closest_on_triangle(*a, *b, *c),
+        [a, b, c, d] => {
+            let faces = [
+                (*a, *b, *c, *d),
+                (*a, *c, *d, *b),
+                (*a, *d, *b, *c),
+                (*b, *d, *c, *a),
+            ];
+            let mut best: Option<(Vector, Vec<Vector>)> = None;
+            for (p, q, r, opposite) in faces {
+                let normal = (q - p).cross(r - p);
+                let side = (opposite - p).dot(normal);
+                // The origin is beyond this face if it lies on the other side from the 4th vertex.
+                let outside = side.abs() < EPS || (-p.dot(normal)) * side < 0.0;
+                if outside {
+                    let candidate = closest_on_triangle(p, q, r);
+                    if best
+                        .as_ref()
+                        .is_none_or(|b| candidate.0.size_squared() < b.0.size_squared())
+                    {
+                        best = Some(candidate);
+                    }
+                }
+            }
+            best?
+        }
+        _ => return None,
+    };
+    *simplex = kept;
+    Some(point)
+}
+
+/// GJK: distance between the cores (segment or box, without rounding radius) of
+/// two solids, and the unit direction from `b`'s closest point to `a`'s.
+/// Returns distance 0 and a zero direction when the cores intersect.
+fn core_distance(a: &Solid, b: &Solid) -> (f64, Vector) {
+    let support = |d: Vector| a.core_support(d) - b.core_support(-d);
+    let mut simplex = vec![support(Vector::FORWARD)];
+    let mut v = simplex[0];
+    for _ in 0..64 {
+        let vv = v.size_squared();
+        if vv < 1e-18 {
+            return (0.0, Vector::ZERO);
+        }
+        let w = support(-v);
+        // `w` is the farthest the difference shape reaches toward the origin.
+        if vv - v.dot(w) <= 1e-12 * vv + 1e-14 {
+            break;
+        }
+        simplex.push(w);
+        let Some(next) = closest_on_simplex(&mut simplex) else {
+            return (0.0, Vector::ZERO);
+        };
+        if next.size_squared() >= vv {
+            break;
+        }
+        v = next;
+    }
+    let dist = v.size();
+    if dist < 1e-9 {
+        (0.0, Vector::ZERO)
+    } else {
+        (dist, v / dist)
+    }
+}
+
+impl Solid {
+    fn margin(&self) -> f64 {
+        match self {
+            Solid::Round { radius, .. } => *radius,
+            Solid::Box { .. } => 0.0,
+        }
+    }
+
+    /// The farthest point of the core in direction `dir`.
+    fn core_support(&self, dir: Vector) -> Vector {
+        match self {
+            Solid::Round { a, b, .. } => {
+                if a.dot(dir) >= b.dot(dir) {
+                    *a
+                } else {
+                    *b
+                }
+            }
+            Solid::Box { center, axes, half } => {
+                let mut p = *center;
+                for i in 0..3 {
+                    let sign = if axes[i].dot(dir) >= 0.0 { 1.0 } else { -1.0 };
+                    p = p + axes[i] * (sign * half[i]);
+                }
+                p
+            }
+        }
+    }
+
+    pub(crate) fn translated(&self, by: Vector) -> Solid {
+        match *self {
+            Solid::Round { a, b, radius } => Solid::Round {
+                a: a + by,
+                b: b + by,
+                radius,
+            },
+            Solid::Box { center, axes, half } => Solid::Box {
+                center: center + by,
+                axes,
+                half,
+            },
+        }
+    }
+
+    pub(crate) fn aabb(&self) -> Aabb {
+        match self {
+            Solid::Round { a, b, radius } => {
+                let r = Vector::ONE * *radius;
+                let low = Vector::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z));
+                let high = Vector::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z));
+                Aabb {
+                    min: low - r,
+                    max: high + r,
+                }
+            }
+            Solid::Box { center, axes, half } => {
+                let reach = |f: fn(&Vector) -> f64| {
+                    f(&axes[0]).abs() * half[0]
+                        + f(&axes[1]).abs() * half[1]
+                        + f(&axes[2]).abs() * half[2]
+                };
+                let e = Vector::new(reach(|v| v.x), reach(|v| v.y), reach(|v| v.z));
+                Aabb {
+                    min: *center - e,
+                    max: *center + e,
+                }
+            }
+        }
+    }
+
+    /// Sweeps `mover` along `d` against this solid. Returns the fraction of `d`
+    /// travelled before touching and the surface normal (pointing at the mover).
+    pub(crate) fn sweep(&self, mover: &Solid, d: Vector) -> CastHit {
+        match mover {
+            // A sphere has an exact closed form.
+            Solid::Round { a, b, radius } if a == b => self.sweep_sphere(*a, d, *radius),
+            _ => self.sweep_convex(mover, d),
+        }
+    }
+
+    /// Conservative advancement: step by the current gap divided by the closing
+    /// speed along the separating direction, which can never overshoot contact.
+    fn sweep_convex(&self, mover: &Solid, d: Vector) -> CastHit {
+        const TOLERANCE: f64 = 1e-6;
+        let margin = self.margin() + mover.margin();
+        let mut t = 0.0;
+        let mut normal = back(d);
+        for step in 0..128 {
+            let (dist, n) = core_distance(&mover.translated(d * t), self);
+            let gap = dist - margin;
+            if dist == 0.0 || gap <= TOLERANCE {
+                let penetrating = step == 0 && (dist == 0.0 || gap < -TOLERANCE);
+                return Some((
+                    t,
+                    if penetrating || dist == 0.0 {
+                        normal
+                    } else {
+                        n
+                    },
+                ));
+            }
+            normal = n;
+            let closing = -d.dot(n);
+            if closing <= EPS {
+                return None;
+            }
+            t += gap / closing;
+            if t > 1.0 {
+                return None;
+            }
+        }
+        Some((t, normal))
+    }
+}
+
+#[cfg(test)]
+mod convex_tests {
+    use super::*;
+    use unrealrs_core::Rotator;
+
+    /// A small deterministic generator, so the randomized checks need no crate.
+    struct Rng(u64);
+    impl Rng {
+        fn unit(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 11) as f64) / ((1u64 << 53) as f64)
+        }
+        fn range(&mut self, low: f64, high: f64) -> f64 {
+            low + (high - low) * self.unit()
+        }
+        fn vector(&mut self, reach: f64) -> Vector {
+            Vector::new(
+                self.range(-reach, reach),
+                self.range(-reach, reach),
+                self.range(-reach, reach),
+            )
+        }
+        fn solid(&mut self, spread: f64) -> Solid {
+            let rot = Rotator::new(
+                self.range(-90.0, 90.0),
+                self.range(-180.0, 180.0),
+                self.range(-180.0, 180.0),
+            );
+            let t = Transform::new(rot, self.vector(spread), Vector::ONE);
+            let shape = match (self.unit() * 3.0) as u32 {
+                0 => Shape::Sphere {
+                    radius: self.range(2.0, 20.0),
+                },
+                1 => Shape::Box {
+                    half_extent: Vector::new(
+                        self.range(2.0, 25.0),
+                        self.range(2.0, 25.0),
+                        self.range(2.0, 25.0),
+                    ),
+                },
+                _ => {
+                    let radius = self.range(2.0, 12.0);
+                    Shape::Capsule {
+                        radius,
+                        half_height: radius + self.range(0.0, 30.0),
+                    }
+                }
+            };
+            Solid::new(&shape, &t)
+        }
+    }
+
+    fn gap(a: &Solid, b: &Solid) -> f64 {
+        core_distance(a, b).0 - a.margin() - b.margin()
+    }
+
+    #[test]
+    fn gjk_distance_matches_closed_forms() {
+        let ball = |x: f64, r: f64| Solid::Round {
+            a: Vector::new(x, 0.0, 0.0),
+            b: Vector::new(x, 0.0, 0.0),
+            radius: r,
+        };
+        assert!((gap(&ball(0.0, 5.0), &ball(30.0, 10.0)) - 15.0).abs() < 1e-9);
+        let cube = |x: f64, y: f64, z: f64, yaw: f64| {
+            let shape = Shape::Box {
+                half_extent: Vector::new(10.0, 10.0, 10.0),
+            };
+            Solid::new(
+                &shape,
+                &Transform::new(
+                    Rotator::new(0.0, yaw, 0.0),
+                    Vector::new(x, y, z),
+                    Vector::ONE,
+                ),
+            )
+        };
+        // Face to face, edge to face (a cube yawed 45 degrees reaches 14.142), and corner to corner.
+        assert!((gap(&cube(0.0, 0.0, 0.0, 0.0), &cube(50.0, 3.0, -4.0, 0.0)) - 30.0).abs() < 1e-9);
+        let edge = 40.0 - 10.0 - 200.0_f64.sqrt();
+        assert!((gap(&cube(0.0, 0.0, 0.0, 0.0), &cube(40.0, 0.0, 0.0, 45.0)) - edge).abs() < 1e-9);
+        let corner = 3.0_f64.sqrt() * 10.0;
+        assert!(
+            (gap(&cube(0.0, 0.0, 0.0, 0.0), &cube(30.0, 30.0, 30.0, 0.0)) - corner).abs() < 1e-9
+        );
+        assert_eq!(
+            core_distance(&cube(0.0, 0.0, 0.0, 0.0), &cube(5.0, 5.0, 5.0, 30.0)).0,
+            0.0
+        );
+    }
+
+    #[test]
+    fn gjk_agrees_with_the_exact_overlap_tests_on_random_pairs() {
+        let mut rng = Rng(7);
+        let (mut touching, mut apart) = (0, 0);
+        for _ in 0..4000 {
+            let (a, b) = (rng.solid(22.0), rng.solid(22.0));
+            let g = gap(&a, &b);
+            if g.abs() < 1e-3 {
+                continue; // too close to the boundary to compare two methods
+            }
+            assert_eq!(a.overlaps(&b), g < 0.0, "gap {g} for {a:?} vs {b:?}");
+            if g < 0.0 {
+                touching += 1;
+            } else {
+                apart += 1;
+            }
+        }
+        assert!(
+            touching > 500 && apart > 500,
+            "{touching} touching, {apart} apart"
+        );
+    }
+
+    #[test]
+    fn convex_sweep_stops_exactly_at_first_contact() {
+        let mut rng = Rng(11);
+        let mut hits = 0;
+        for _ in 0..3000 {
+            let (from, target) = (rng.vector(120.0), rng.solid(30.0));
+            let mover = rng.solid(0.0).translated(from);
+            if mover.overlaps(&target) {
+                continue;
+            }
+            // Aim roughly at the target so that a good share of sweeps connect.
+            let d = from * -rng.range(0.6, 1.6) + rng.vector(40.0);
+            match target.sweep_convex(&mover, d) {
+                Some((t, normal)) => {
+                    hits += 1;
+                    assert!((0.0..=1.0).contains(&t));
+                    // At the reported time the shapes just touch; a little earlier they are apart.
+                    assert!(
+                        gap(&mover.translated(d * t), &target).abs() < 1e-4,
+                        "not in contact at t={t}"
+                    );
+                    for earlier in [0.0, 0.25, 0.5, 0.75, 0.999] {
+                        let at = mover.translated(d * (t * earlier));
+                        assert!(!at.overlaps(&target) || gap(&at, &target).abs() < 1e-3);
+                    }
+                    assert!((normal.size() - 1.0).abs() < 1e-6);
+                    assert!(d.dot(normal) < 1e-6, "normal must oppose the motion");
+                }
+                None => {
+                    for step in 0..=50 {
+                        let at = mover.translated(d * (step as f64 / 50.0));
+                        assert!(
+                            !at.overlaps(&target) || gap(&at, &target).abs() < 1e-3,
+                            "missed a hit"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(hits > 500, "only {hits} hits");
+    }
+
+    #[test]
+    fn convex_sweep_matches_the_exact_sphere_sweep() {
+        let mut rng = Rng(23);
+        let mut compared = 0;
+        for _ in 0..3000 {
+            let target = rng.solid(30.0);
+            let (start, radius) = (rng.vector(120.0), rng.range(1.0, 15.0));
+            let d = start * -rng.range(0.6, 1.6) + rng.vector(40.0);
+            let ball = Solid::Round {
+                a: start,
+                b: start,
+                radius,
+            };
+            if ball.overlaps(&target) {
+                continue;
+            }
+            let (exact, general) = (
+                target.sweep_sphere(start, d, radius),
+                target.sweep_convex(&ball, d),
+            );
+            match (exact, general) {
+                (Some((t1, n1)), Some((t2, n2))) => {
+                    compared += 1;
+                    assert!((t1 - t2).abs() < 1e-5, "{t1} vs {t2}");
+                    assert!(n1.equals(n2, 1e-3), "{n1:?} vs {n2:?}");
+                }
+                (None, None) => {}
+                // A grazing pass may be a hit for one method and a miss for the other.
+                (Some((t, _)), None) | (None, Some((t, _))) => {
+                    assert!(
+                        gap(&ball.translated(d * t), &target).abs() < 1e-3,
+                        "disagree on a clear hit"
+                    );
+                }
+            }
+        }
+        assert!(compared > 500, "only {compared} compared");
+    }
+
+    #[test]
+    fn broad_phase_finds_exactly_the_overlapping_boxes() {
+        let mut rng = Rng(3);
+        let boxes: Vec<Aabb> = (0..300).map(|_| rng.solid(300.0).aabb()).collect();
+        let mut fast = overlapping_pairs(&boxes);
+        fast.sort();
+        let mut slow = Vec::new();
+        for i in 0..boxes.len() {
+            for j in i + 1..boxes.len() {
+                if boxes[i].overlaps(&boxes[j]) {
+                    slow.push((i, j));
+                }
+            }
+        }
+        assert!(slow.len() > 20);
+        assert_eq!(fast, slow);
+    }
+
+    #[test]
+    fn bounding_boxes_contain_their_solids() {
+        let mut rng = Rng(5);
+        for _ in 0..500 {
+            let solid = rng.solid(50.0);
+            let bounds = solid.aabb();
+            for _ in 0..20 {
+                let dir = rng.vector(1.0);
+                let reach =
+                    solid.core_support(dir) + normalized_or(dir, Vector::UP) * solid.margin();
+                let inside = |v: f64, lo: f64, hi: f64| v >= lo - 1e-9 && v <= hi + 1e-9;
+                assert!(
+                    inside(reach.x, bounds.min.x, bounds.max.x)
+                        && inside(reach.y, bounds.min.y, bounds.max.y)
+                        && inside(reach.z, bounds.min.z, bounds.max.z)
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unrealrs_core::Rotator;
+
+    fn at(shape: Shape, loc: Vector, rot: Rotator) -> Solid {
+        Solid::new(&shape, &Transform::new(rot, loc, Vector::ONE))
+    }
+    fn sphere(r: f64, x: f64, y: f64, z: f64) -> Solid {
+        at(
+            Shape::Sphere { radius: r },
+            Vector::new(x, y, z),
+            Rotator::ZERO,
+        )
+    }
+    fn cube(h: f64, x: f64, y: f64, z: f64, yaw: f64) -> Solid {
+        let shape = Shape::Box {
+            half_extent: Vector::new(h, h, h),
+        };
+        at(shape, Vector::new(x, y, z), Rotator::new(0.0, yaw, 0.0))
+    }
+    fn capsule(x: f64, y: f64, z: f64, rot: Rotator) -> Solid {
+        at(
+            Shape::Capsule {
+                radius: 10.0,
+                half_height: 50.0,
+            },
+            Vector::new(x, y, z),
+            rot,
+        )
+    }
+
+    #[test]
+    fn sphere_against_each_shape() {
+        assert!(sphere(10.0, 0.0, 0.0, 0.0).overlaps(&sphere(10.0, 19.9, 0.0, 0.0)));
+        assert!(!sphere(10.0, 0.0, 0.0, 0.0).overlaps(&sphere(10.0, 20.1, 0.0, 0.0)));
+        // Box corner at (10,10,10): a sphere along the diagonal touches at distance r.
+        let k = 10.0 + 5.0 / 3.0_f64.sqrt();
+        assert!(sphere(5.0, k - 0.01, k - 0.01, k - 0.01).overlaps(&cube(10.0, 0.0, 0.0, 0.0, 0.0)));
+        assert!(
+            !sphere(5.0, k + 0.01, k + 0.01, k + 0.01).overlaps(&cube(10.0, 0.0, 0.0, 0.0, 0.0))
+        );
+        // Upright capsule spans z in -50..50, so a radius-5 sphere above it touches at z = 55.
+        assert!(sphere(5.0, 0.0, 0.0, 54.9).overlaps(&capsule(0.0, 0.0, 0.0, Rotator::ZERO)));
+        assert!(!sphere(5.0, 0.0, 0.0, 55.1).overlaps(&capsule(0.0, 0.0, 0.0, Rotator::ZERO)));
+        assert!(sphere(5.0, 14.9, 0.0, 20.0).overlaps(&capsule(0.0, 0.0, 0.0, Rotator::ZERO)));
+        assert!(!sphere(5.0, 15.1, 0.0, 20.0).overlaps(&capsule(0.0, 0.0, 0.0, Rotator::ZERO)));
+    }
+
+    #[test]
+    fn rotated_boxes_use_separating_axes() {
+        // A cube yawed 45 degrees reaches 10*sqrt(2) = 14.14 along X.
+        let fixed = cube(10.0, 0.0, 0.0, 0.0, 0.0);
+        assert!(fixed.overlaps(&cube(10.0, 24.0, 0.0, 0.0, 45.0)));
+        assert!(!fixed.overlaps(&cube(10.0, 24.3, 0.0, 0.0, 45.0)));
+        assert!(!fixed.overlaps(&cube(10.0, 20.1, 0.0, 0.0, 0.0)));
+        // Crossed bars stacked 2.5 apart are each 1 thick, so they do not touch.
+        let a = at(
+            Shape::Box {
+                half_extent: Vector::new(10.0, 1.0, 1.0),
+            },
+            Vector::ZERO,
+            Rotator::ZERO,
+        );
+        let b = at(
+            Shape::Box {
+                half_extent: Vector::new(10.0, 1.0, 1.0),
+            },
+            Vector::new(0.0, 0.0, 2.5),
+            Rotator::new(0.0, 90.0, 0.0),
+        );
+        assert!(!a.overlaps(&b));
+    }
+
+    #[test]
+    fn capsule_against_box_and_capsule() {
+        let lying = Rotator::new(90.0, 0.0, 0.0); // axis along X, spans x in -50..50
+        assert!(capsule(0.0, 0.0, 19.9, lying).overlaps(&cube(10.0, 0.0, 0.0, 0.0, 0.0)));
+        assert!(!capsule(0.0, 0.0, 20.1, lying).overlaps(&cube(10.0, 0.0, 0.0, 0.0, 0.0)));
+        assert!(capsule(59.9, 0.0, 0.0, lying).overlaps(&cube(10.0, 0.0, 0.0, 0.0, 0.0)));
+        assert!(!capsule(60.1, 0.0, 0.0, lying).overlaps(&cube(10.0, 0.0, 0.0, 0.0, 0.0)));
+        // Crossed capsules pass 20 apart at their closest.
+        let upright = capsule(0.0, 0.0, 0.0, Rotator::ZERO);
+        assert!(upright.overlaps(&capsule(0.0, 19.9, 0.0, lying)));
+        assert!(!upright.overlaps(&capsule(0.0, 20.1, 0.0, lying)));
+    }
+
+    fn cast(solid: &Solid, from: Vector, to: Vector, radius: f64) -> CastHit {
+        solid.sweep_sphere(from, to - from, radius)
+    }
+    fn assert_hit(hit: CastHit, time: f64, normal: Vector) {
+        let (t, n) = hit.expect("expected a hit");
+        assert!((t - time).abs() < 1e-9, "time {t} != {time}");
+        assert!(n.equals(normal, 1e-9), "normal {n:?} != {normal:?}");
+    }
+
+    #[test]
+    fn line_traces_report_time_and_normal() {
+        let from = Vector::new(-100.0, 0.0, 0.0);
+        let to = Vector::new(100.0, 0.0, 0.0);
+        let west = Vector::new(-1.0, 0.0, 0.0);
+        assert_hit(
+            cast(&sphere(10.0, 0.0, 0.0, 0.0), from, to, 0.0),
+            0.45,
+            west,
+        );
+        assert_hit(
+            cast(&cube(10.0, 0.0, 0.0, 0.0, 0.0), from, to, 0.0),
+            0.45,
+            west,
+        );
+        assert_hit(
+            cast(&capsule(0.0, 0.0, 0.0, Rotator::ZERO), from, to, 0.0),
+            0.45,
+            west,
+        );
+        // Misses: past the side, short of the target, and pointing away.
+        assert!(cast(&sphere(10.0, 0.0, 10.1, 0.0), from, to, 0.0).is_none());
+        assert!(cast(&cube(10.0, 150.0, 0.0, 0.0, 0.0), from, to, 0.0).is_none());
+        assert!(cast(&sphere(10.0, 0.0, 0.0, 0.0), from, from * 2.0, 0.0).is_none());
+        // Starting inside reports time 0 with the normal facing back along the cast.
+        assert_hit(
+            cast(&cube(10.0, 0.0, 0.0, 0.0, 0.0), Vector::ZERO, to, 0.0),
+            0.0,
+            west,
+        );
+        // From above onto a capsule's cap.
+        let down = cast(
+            &capsule(0.0, 0.0, 0.0, Rotator::ZERO),
+            Vector::new(0.0, 0.0, 150.0),
+            Vector::new(0.0, 0.0, -50.0),
+            0.0,
+        );
+        assert_hit(down, 0.5, Vector::UP);
+    }
+
+    #[test]
+    fn sphere_sweeps_round_box_edges() {
+        let floor = cube(10.0, 0.0, 0.0, 0.0, 0.0);
+        // Straight down onto the top face: stops with the centre one radius above it.
+        let down = cast(
+            &floor,
+            Vector::new(0.0, 0.0, 115.0),
+            Vector::new(0.0, 0.0, -85.0),
+            5.0,
+        );
+        assert_hit(down, 0.5, Vector::UP);
+        // Down past the edge at x = 10: the centre line x = 13 is 3 from the edge, so the
+        // sphere touches when its centre is sqrt(25 - 9) = 4 above the top face.
+        let edge = cast(
+            &floor,
+            Vector::new(13.0, 0.0, 114.0),
+            Vector::new(13.0, 0.0, -86.0),
+            5.0,
+        );
+        assert_hit(edge, 0.5, Vector::new(0.6, 0.0, 0.8));
+        // Just outside the rounded edge the sweep passes.
+        let clear = Vector::new(15.1, 0.0, 114.0);
+        assert!(cast(&floor, clear, Vector::new(15.1, 0.0, -114.0), 5.0).is_none());
+        // Sphere against sphere behaves like a ray against the summed radius.
+        let hit = cast(
+            &sphere(10.0, 0.0, 0.0, 0.0),
+            Vector::new(-100.0, 0.0, 0.0),
+            Vector::new(100.0, 0.0, 0.0),
+            5.0,
+        );
+        assert_hit(hit, 0.425, Vector::new(-1.0, 0.0, 0.0));
+    }
+}

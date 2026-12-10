@@ -1,0 +1,409 @@
+use unrealrs_core::{Rotator, Transform, Vector};
+use unrealrs_engine::script::Session;
+use unrealrs_engine::*;
+
+const DT: f64 = 1.0 / 60.0;
+const BLOCK: CollisionResponse = CollisionResponse::Block;
+
+fn at(x: f64, y: f64, z: f64) -> Transform {
+    Transform::from_location(Vector::new(x, y, z))
+}
+
+fn messages(w: &World) -> Vec<&str> {
+    w.events.iter().map(|e| e.message.as_str()).collect()
+}
+
+fn solid_box(w: &mut World, name: &str, t: Transform, half: Vector) -> ActorId {
+    let id = w.spawn("Actor", t, Some(name)).unwrap();
+    w.add_component(id, ShapeComponent::cuboid(half).with_response(BLOCK));
+    id
+}
+
+/// A floor with its top face at z = 0 and a capsule character (radius 20, half
+/// height 50) dropped from 50 cm above it and left to land.
+fn landed_hero(w: &mut World, floor_half: f64) -> ActorId {
+    solid_box(
+        w,
+        "Floor",
+        at(0.0, 0.0, -10.0),
+        Vector::new(floor_half, floor_half, 10.0),
+    );
+    let hero = w.spawn("Pawn", at(0.0, 0.0, 100.0), Some("Hero")).unwrap();
+    w.add_component(
+        hero,
+        ShapeComponent::capsule(20.0, 50.0).with_response(BLOCK),
+    );
+    w.add_component(hero, CharacterMovementComponent::default());
+    for _ in 0..30 {
+        w.tick(DT);
+    }
+    hero
+}
+
+fn movement(w: &World, id: ActorId) -> &CharacterMovementComponent {
+    w.component::<CharacterMovementComponent>(id).unwrap()
+}
+
+fn walk(w: &mut World, id: ActorId, x: f64, y: f64, frames: usize) {
+    w.component_mut::<CharacterMovementComponent>(id)
+        .unwrap()
+        .walk_input = Vector::new(x, y, 0.0);
+    for _ in 0..frames {
+        w.tick(DT);
+    }
+}
+
+#[test]
+fn character_falls_and_lands_on_the_floor() {
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 1000.0);
+    assert_eq!(messages(&w), ["Hit Hero Floor", "Landed Hero"]);
+    let z = w.location(hero).z;
+    assert!(
+        (50.0..50.05).contains(&z),
+        "capsule rests on the floor, got {z}"
+    );
+    assert!(!movement(&w, hero).falling);
+    assert_eq!(movement(&w, hero).velocity, Vector::ZERO);
+}
+
+#[test]
+fn character_walks_at_max_walk_speed_and_clamps_input() {
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 2000.0);
+    walk(&mut w, hero, 1.0, 0.0, 60);
+    assert!((w.location(hero).x - 600.0).abs() < 1e-6);
+    // Input longer than 1 is clamped, so a diagonal is no faster.
+    walk(&mut w, hero, -5.0, 5.0, 60);
+    let step = 600.0 / 2.0_f64.sqrt();
+    assert!(w
+        .location(hero)
+        .equals(Vector::new(600.0 - step, step, w.location(hero).z), 1e-6));
+    // Half input is half speed; no input stands still.
+    walk(&mut w, hero, 0.0, -0.5, 60);
+    assert!((w.location(hero).y - (step - 300.0)).abs() < 1e-6);
+    let before = w.location(hero);
+    walk(&mut w, hero, 0.0, 0.0, 30);
+    assert_eq!(w.location(hero), before);
+    assert_eq!(
+        messages(&w),
+        ["Hit Hero Floor", "Landed Hero"],
+        "walking raises no events"
+    );
+}
+
+#[test]
+fn character_stops_at_a_wall_and_slides_along_it() {
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 2000.0);
+    // The wall's near face is at x = 300.
+    solid_box(
+        &mut w,
+        "Wall",
+        at(310.0, 0.0, 200.0),
+        Vector::new(10.0, 1000.0, 200.0),
+    );
+    walk(&mut w, hero, 1.0, 0.0, 60);
+    let x = w.location(hero).x;
+    assert!(
+        (279.9..280.0).contains(&x),
+        "stops one capsule radius short of the wall, got {x}"
+    );
+    assert_eq!(w.location(hero).y, 0.0);
+    // Pushing diagonally into the wall slides along it.
+    walk(&mut w, hero, 1.0, 1.0, 60);
+    let loc = w.location(hero);
+    assert!(
+        (279.9..280.0).contains(&loc.x) && (loc.y - 600.0 / 2.0_f64.sqrt()).abs() < 1.0,
+        "{loc:?}"
+    );
+    // The wall is reported once, not on every frame the character leans on it.
+    assert_eq!(
+        messages(&w),
+        ["Hit Hero Floor", "Landed Hero", "Hit Hero Wall"]
+    );
+}
+
+#[test]
+fn character_walks_off_a_ledge_and_falls_out_of_the_world() {
+    let mut w = World::new();
+    w.settings.kill_z = -400.0;
+    let hero = landed_hero(&mut w, 100.0);
+    walk(&mut w, hero, 1.0, 0.0, 20);
+    assert!(movement(&w, hero).falling);
+    assert_eq!(
+        movement(&w, hero).velocity.x,
+        600.0,
+        "keeps its walking speed in the air"
+    );
+    for _ in 0..90 {
+        w.tick(DT);
+    }
+    assert!(!w.is_valid(hero));
+    assert_eq!(
+        messages(&w),
+        [
+            "Hit Hero Floor",
+            "Landed Hero",
+            "StartFalling Hero",
+            "EndPlay Hero (FellOutOfWorld)"
+        ]
+    );
+}
+
+#[test]
+fn jump_reaches_the_height_its_launch_speed_allows() {
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 1000.0);
+    let ground = w.location(hero).z;
+    w.component_mut::<CharacterMovementComponent>(hero)
+        .unwrap()
+        .jump_pressed = true;
+    let mut apex = ground;
+    for _ in 0..90 {
+        w.tick(DT);
+        apex = apex.max(w.location(hero).z);
+    }
+    // 420 cm/s against 980 cm/s² rises 420² / (2 * 980) = 90 cm.
+    assert!((apex - ground - 90.0).abs() < 0.1, "rose {}", apex - ground);
+    assert!(!movement(&w, hero).falling);
+    assert_eq!(
+        messages(&w),
+        [
+            "Hit Hero Floor",
+            "Landed Hero",
+            "Jump Hero",
+            "Hit Hero Floor",
+            "Landed Hero"
+        ]
+    );
+    // Jumping is ignored in mid-air: the flag is consumed without a second jump.
+    let c = w.component_mut::<CharacterMovementComponent>(hero).unwrap();
+    c.jump_pressed = true;
+    w.tick(DT);
+    w.component_mut::<CharacterMovementComponent>(hero)
+        .unwrap()
+        .jump_pressed = true;
+    w.tick(DT);
+    assert_eq!(
+        messages(&w).iter().filter(|m| **m == "Jump Hero").count(),
+        2
+    );
+}
+
+fn ramp(w: &mut World, pitch: f64) {
+    // A slab tilted up toward +X whose lower end is buried in the floor near x = 120.
+    let rise = pitch.to_radians().sin() * 300.0;
+    let t = Transform::new(
+        Rotator::new(pitch, 0.0, 0.0),
+        Vector::new(400.0, 0.0, rise - 12.0),
+        Vector::ONE,
+    );
+    solid_box(w, "Ramp", t, Vector::new(300.0, 200.0, 10.0));
+}
+
+#[test]
+fn character_climbs_a_walkable_ramp() {
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 2000.0);
+    ramp(&mut w, 20.0);
+    walk(&mut w, hero, 1.0, 0.0, 50);
+    let loc = w.location(hero);
+    assert!(
+        loc.x > 350.0 && loc.z > 120.0,
+        "should be well up the ramp, at {loc:?}"
+    );
+    assert!(!movement(&w, hero).falling);
+    // Standing still on the slope does not slip.
+    walk(&mut w, hero, 0.0, 0.0, 30);
+    assert!(w.location(hero).equals(loc, 0.05));
+    assert!(!messages(&w).contains(&"StartFalling Hero"));
+}
+
+#[test]
+fn character_cannot_climb_a_ramp_that_is_too_steep() {
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 2000.0);
+    ramp(&mut w, 60.0);
+    walk(&mut w, hero, 1.0, 0.0, 60);
+    let loc = w.location(hero);
+    assert!(
+        (50.0..50.1).contains(&loc.z),
+        "stays on the floor, at {loc:?}"
+    );
+    assert!(loc.x < 300.0, "blocked at the foot of the ramp, at {loc:?}");
+    assert!(!movement(&w, hero).falling);
+}
+
+#[test]
+fn shapes_other_than_spheres_can_be_swept() {
+    let mut w = World::new();
+    let wall = solid_box(
+        &mut w,
+        "Wall",
+        at(310.0, 0.0, 0.0),
+        Vector::new(10.0, 500.0, 500.0),
+    );
+    let end = Vector::new(1000.0, 0.0, 0.0);
+    // A cube of half extent 25 touches the wall face (x = 300) with its centre at 275.
+    let cube = Shape::Box {
+        half_extent: Vector::new(25.0, 25.0, 25.0),
+    };
+    let hit = w
+        .sweep_shape(&cube, &Transform::IDENTITY, end, &[])
+        .unwrap();
+    assert_eq!(hit.actor, wall);
+    assert!((hit.distance - 275.0).abs() < 1e-4, "{}", hit.distance);
+    assert!(hit.normal.equals(Vector::new(-1.0, 0.0, 0.0), 1e-6));
+    // Yawed 45 degrees its corner leads by 25 * sqrt(2).
+    let turned = Transform::new(Rotator::new(0.0, 45.0, 0.0), Vector::ZERO, Vector::ONE);
+    let hit = w.sweep_shape(&cube, &turned, end, &[]).unwrap();
+    assert!(
+        (hit.distance - (300.0 - 25.0 * 2.0_f64.sqrt())).abs() < 1e-4,
+        "{}",
+        hit.distance
+    );
+    // An upright capsule leads with its radius; lying along X it leads with its half height.
+    let capsule = Shape::Capsule {
+        radius: 20.0,
+        half_height: 50.0,
+    };
+    let hit = w
+        .sweep_shape(&capsule, &Transform::IDENTITY, end, &[])
+        .unwrap();
+    assert!((hit.distance - 280.0).abs() < 1e-4, "{}", hit.distance);
+    let lying = Transform::new(Rotator::new(90.0, 0.0, 0.0), Vector::ZERO, Vector::ONE);
+    let hit = w.sweep_shape(&capsule, &lying, end, &[]).unwrap();
+    assert!((hit.distance - 250.0).abs() < 1e-4, "{}", hit.distance);
+    assert!(w.sweep_shape(&capsule, &lying, end, &[wall]).is_none());
+    assert!(w
+        .sweep_shape(
+            &cube,
+            &Transform::IDENTITY,
+            Vector::new(-1000.0, 0.0, 0.0),
+            &[]
+        )
+        .is_none());
+}
+
+#[test]
+fn move_actor_sweeps_or_teleports() {
+    let mut s = Session::new(World::new);
+    let setup = "spawn Actor Wall loc=310,0,0 box=10,500,500 collision=block\n\
+                 spawn Actor Crate loc=0,0,0 box=25,25,25 collision=block";
+    assert_eq!(s.run_script(setup).1, None);
+    let out = s.exec_line("move Crate 1000,0,0 sweep=true").unwrap();
+    assert_eq!(out, ["Hit Wall time=0.2750 distance=275.000 location=275.000,0.000,0.000 normal=-1.000,0.000,0.000"]);
+    let crate_id = s.world.find_actor("Crate").unwrap();
+    let x = s.world.location(crate_id).x;
+    assert!(
+        (274.98..275.0).contains(&x),
+        "stops just short of the wall, at {x}"
+    );
+    // Pushing again from rest against the wall goes nowhere.
+    assert_eq!(
+        s.exec_line("move Crate 1000,0,0 sweep=true").unwrap().len(),
+        1
+    );
+    assert!((s.world.location(crate_id).x - x).abs() < 0.02);
+    // Without sweep the same move passes straight through.
+    assert_eq!(s.exec_line("move Crate 1000,0,0"), Ok(vec![]));
+    assert!(s.world.location(crate_id).x > 1200.0);
+    assert!(s.exec_line("move Nobody 1,0,0").is_err());
+    assert!(s.exec_line("move Crate 1,0").is_err());
+}
+
+#[test]
+fn a_box_projectile_comes_to_rest_flat_on_the_floor() {
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=500,500,10 collision=block\n\
+                  spawn Actor Crate loc=0,0,100 box=10,10,10 collision=block vel=0,0,0\n\
+                  run 60";
+    let (out, err) = s.run_script(script);
+    assert_eq!(err, None);
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(out[0].ends_with("Hit Crate Floor") && out[1].ends_with("ProjectileStop Crate"));
+    let z = s.world.location(s.world.find_actor("Crate").unwrap()).z;
+    assert!((10.0..10.02).contains(&z), "{z}");
+}
+
+#[test]
+fn script_drives_a_character() {
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block\n\
+                  spawn Pawn Hero loc=0,0,60 capsule=20,50 collision=block walk=0,0\n\
+                  run 30\n\
+                  input Hero walk=0,1\n\
+                  run 60\n\
+                  input Hero walk=0,0 jump=true\n\
+                  run 5";
+    let (out, err) = s.run_script(script);
+    assert_eq!(err, None);
+    let events: Vec<&str> = out.iter().map(|l| l.rsplit("] ").next().unwrap()).collect();
+    assert_eq!(events, ["Hit Hero Floor", "Landed Hero", "Jump Hero"]);
+    let loc = s.world.location(s.world.find_actor("Hero").unwrap());
+    assert!((loc.y - 600.0).abs() < 1e-6 && loc.z > 70.0, "{loc:?}");
+    for (line, expected) in [
+        (
+            "spawn Pawn A capsule=20,50 walk=1,0",
+            "walk: needs a shape with collision=block",
+        ),
+        (
+            "spawn Pawn A capsule=20,50 collision=block walk=1,0 vel=1,0,0",
+            "walk: cannot be combined with vel, gravity or bounce",
+        ),
+        (
+            "spawn Pawn A capsule=20,50 collision=block walk=1",
+            "walk: expected x,y, got '1'",
+        ),
+        (
+            "input Floor walk=1,0",
+            "'Floor' has no character movement (spawn it with walk=)",
+        ),
+        (
+            "input Hero jump=maybe",
+            "jump: expected true or false, got 'maybe'",
+        ),
+    ] {
+        assert_eq!(s.exec_line(line), Err(expected.to_string()), "{line}");
+    }
+    assert!(s.world.find_actor("A").is_none());
+}
+
+#[test]
+fn broad_phase_reports_the_same_overlaps_as_checking_every_pair() {
+    let mut seed = 99_u64;
+    let mut next = |reach: f64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (((seed >> 11) as f64) / ((1u64 << 53) as f64) * 2.0 - 1.0) * reach
+    };
+    let mut w = World::new();
+    let mut balls = Vec::new();
+    for _ in 0..150 {
+        let (centre, radius) = (
+            Vector::new(next(200.0), next(200.0), next(200.0)),
+            30.0 + next(20.0),
+        );
+        let id = w
+            .spawn("Actor", Transform::from_location(centre), None)
+            .unwrap();
+        w.add_component(id, ShapeComponent::sphere(radius));
+        balls.push((id, centre, radius));
+    }
+    w.tick(DT);
+    let mut expected = 0;
+    for (i, &(a, ca, ra)) in balls.iter().enumerate() {
+        for &(b, cb, rb) in &balls[i + 1..] {
+            let touching = Vector::dist(ca, cb) <= ra + rb;
+            assert_eq!(w.are_overlapping(a, b), touching);
+            expected += usize::from(touching);
+        }
+    }
+    assert!(
+        expected > 50,
+        "the scene should contain a good number of overlaps, got {expected}"
+    );
+    assert_eq!(w.events.len(), expected);
+}

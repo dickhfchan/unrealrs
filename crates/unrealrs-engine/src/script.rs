@@ -1,0 +1,466 @@
+//! The line-oriented scene script shared by the CLI and the MCP server.
+
+use unrealrs_core::{Rotator, Transform, Value, Vector};
+
+use crate::collision::CollisionResponse;
+use crate::gameplay::{CharacterMovementComponent, ProjectileMovementComponent, ShapeComponent};
+use crate::world::World;
+
+/// Reference text for the script language.
+pub const HELP: &str = "\
+One command per line; # starts a comment.
+    set gravity_z=<cm/s2> kill_z=<cm>
+    gamemode <Class> [pawn=<Class>]
+    spawn <Class> [Name] [loc=x,y,z] [rot=pitch,yaw,roll] [scale=s|x,y,z]
+          [radius=<cm> | box=hx,hy,hz | capsule=<radius>,<halfheight>]
+          [collision=overlap|block|ignore]      default overlap
+          [vel=x,y,z] [gravity=<scale>] [bounce=<bounciness>]   projectile movement
+          [walk=x,y]     character movement (needs a blocking shape); x,y is the
+                         direction of travel, length 0..1 of full walking speed
+          [lifespan=<s>] [tag=<t>] [<Property>=<value> ...]
+    attach <Child> <Parent>
+    destroy <Name>
+    input <Name> [walk=x,y] [jump=true]   steer a character
+    move <Name> <dx,dy,dz> [sweep=true]   offset an actor; with sweep it stops at
+                                          the first blocking shape in the way
+    run <frames> [dt=<seconds>]      default dt is 1/60
+    trace <x,y,z> <x,y,z> [radius=<cm>]   first blocking hit along the segment
+    dump                             print world state as JSON
+    save <file> | load <file>        scene JSON; load only before the first run
+    reset                            start again with an empty world
+";
+
+/// The most frames one `run` command may advance.
+pub const MAX_FRAMES_PER_RUN: u32 = 1_000_000;
+
+/// A world plus the state needed to run script commands against it.
+pub struct Session {
+    pub world: World,
+    make_world: fn() -> World,
+    events_reported: usize,
+    /// Whether `save` and `load` may touch the file system.
+    pub allow_fs: bool,
+    /// When set, every frame advanced by `run` appends one `World::frame_json` line here.
+    pub frame_log: Option<Vec<String>>,
+}
+
+struct Args<'a> {
+    positional: Vec<&'a str>,
+    pairs: Vec<(&'a str, &'a str)>,
+}
+
+impl Args<'_> {
+    fn no_pairs(&self) -> Result<(), String> {
+        match self.pairs.first() {
+            Some((k, _)) => Err(format!("unexpected argument '{k}='")),
+            None => Ok(()),
+        }
+    }
+}
+
+fn number(key: &str, value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(f) if f.is_finite() => Ok(f),
+        _ => Err(format!("{key}: expected a number, got '{value}'")),
+    }
+}
+
+fn positive(key: &str, value: &str) -> Result<f64, String> {
+    let n = number(key, value)?;
+    if n > 0.0 {
+        Ok(n)
+    } else {
+        Err(format!("{key}: must be positive"))
+    }
+}
+
+fn vec3(key: &str, value: &str) -> Result<Vector, String> {
+    Vector::parse(value)
+        .filter(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite())
+        .ok_or_else(|| format!("{key}: expected x,y,z, got '{value}'"))
+}
+
+fn moving(slot: &mut Option<ProjectileMovementComponent>) -> &mut ProjectileMovementComponent {
+    slot.get_or_insert_with(|| ProjectileMovementComponent::new(Vector::ZERO))
+}
+
+/// Parses `x,y` as a direction in the ground plane.
+fn walk_input(key: &str, value: &str) -> Result<Vector, String> {
+    let bad = || format!("{key}: expected x,y, got '{value}'");
+    let (x, y) = value.split_once(',').ok_or_else(bad)?;
+    match (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
+        (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => Ok(Vector::new(x, y, 0.0)),
+        _ => Err(bad()),
+    }
+}
+
+fn fmt_vec(v: Vector) -> String {
+    // Adding 0.0 turns a negative zero into zero, so it does not print as "-0.000".
+    format!("{:.3},{:.3},{:.3}", v.x + 0.0, v.y + 0.0, v.z + 0.0)
+}
+
+impl Session {
+    /// `make_world` builds the starting world (register custom classes there);
+    /// it is called again by the `reset` command.
+    pub fn new(make_world: fn() -> World) -> Self {
+        Self {
+            world: make_world(),
+            make_world,
+            events_reported: 0,
+            allow_fs: true,
+            frame_log: None,
+        }
+    }
+
+    /// World events logged since the last call, formatted one per line.
+    pub fn drain_events(&mut self) -> Vec<String> {
+        let lines = self.world.events[self.events_reported..]
+            .iter()
+            .map(|e| format!("[frame {:>4} t={:.3}] {}", e.frame, e.time, e.message))
+            .collect();
+        self.events_reported = self.world.events.len();
+        lines
+    }
+
+    /// Runs a whole script, stopping at the first error. Returns everything it
+    /// printed (events and command output, in order) and the error, if any.
+    pub fn run_script(&mut self, source: &str) -> (Vec<String>, Option<String>) {
+        let mut out = Vec::new();
+        for (index, line) in source.lines().enumerate() {
+            let result = self.exec_line(line);
+            out.extend(self.drain_events());
+            match result {
+                Ok(lines) => out.extend(lines),
+                Err(e) => return (out, Some(format!("line {}: {e}", index + 1))),
+            }
+        }
+        (out, None)
+    }
+
+    /// Runs one command and returns the lines it printed.
+    pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let mut words = line.split_whitespace();
+        let Some(command) = words.next() else {
+            return Ok(Vec::new());
+        };
+        let mut args = Args {
+            positional: Vec::new(),
+            pairs: Vec::new(),
+        };
+        for word in words {
+            match word.split_once('=') {
+                Some(pair) => args.pairs.push(pair),
+                None if args.pairs.is_empty() => args.positional.push(word),
+                None => return Err(format!("'{word}' must come before key=value arguments")),
+            }
+        }
+        let mut out = Vec::new();
+        match (command, args.positional.as_slice()) {
+            ("set", []) => self.set(&args)?,
+            ("gamemode", [class]) => self.gamemode(class, &args)?,
+            ("spawn", [class]) => self.spawn(class, None, &args)?,
+            ("spawn", [class, name]) => self.spawn(class, Some(name), &args)?,
+            ("attach", [child, parent]) => {
+                args.no_pairs()?;
+                let (c, p) = (self.find(child)?, self.find(parent)?);
+                if !self.world.attach(c, p) {
+                    return Err(format!(
+                        "attaching '{child}' to '{parent}' would create a cycle"
+                    ));
+                }
+            }
+            ("destroy", [name]) => {
+                args.no_pairs()?;
+                let id = self.find(name)?;
+                self.world.destroy(id);
+            }
+            ("input", [name]) => self.input(name, &args)?,
+            ("move", [name, delta]) => out.extend(self.move_actor(name, delta, &args)?),
+            ("run", [frames]) => self.run(frames, &args)?,
+            ("trace", [from, to]) => out.push(self.trace(from, to, &args)?),
+            ("dump", []) => {
+                args.no_pairs()?;
+                out.push(self.world.to_json());
+            }
+            ("save", [path]) => {
+                args.no_pairs()?;
+                self.check_fs()?;
+                std::fs::write(path, self.world.save_json())
+                    .map_err(|e| format!("cannot write '{path}': {e}"))?;
+            }
+            ("load", [path]) => {
+                args.no_pairs()?;
+                self.check_fs()?;
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| format!("cannot read '{path}': {e}"))?;
+                let count = self.world.load_json(&text)?;
+                out.push(format!("Loaded {count} actors"));
+            }
+            ("reset", []) => {
+                args.no_pairs()?;
+                self.world = (self.make_world)();
+                self.events_reported = 0;
+            }
+            _ => return Err(format!("bad command: '{line}'")),
+        }
+        Ok(out)
+    }
+
+    fn check_fs(&self) -> Result<(), String> {
+        if self.allow_fs {
+            Ok(())
+        } else {
+            Err("file access is disabled in this session".to_string())
+        }
+    }
+
+    fn find(&self, name: &str) -> Result<crate::ActorId, String> {
+        self.world
+            .find_actor(name)
+            .ok_or_else(|| format!("no actor named '{name}'"))
+    }
+
+    fn set(&mut self, args: &Args) -> Result<(), String> {
+        for &(k, v) in &args.pairs {
+            match k {
+                "gravity_z" => self.world.settings.gravity_z = number(k, v)?,
+                "kill_z" => self.world.settings.kill_z = number(k, v)?,
+                _ => return Err(format!("unknown setting '{k}'")),
+            }
+        }
+        Ok(())
+    }
+
+    fn gamemode(&mut self, class: &str, args: &Args) -> Result<(), String> {
+        if self.world.has_begun_play() {
+            return Err("gamemode must be set before the first run".into());
+        }
+        if !self.world.class_is_a(class, "GameModeBase") {
+            return Err(format!("'{class}' is not a GameModeBase class"));
+        }
+        let mut pawn = None;
+        for &(k, v) in &args.pairs {
+            match k {
+                "pawn" if self.world.class_is_a(v, "Actor") => pawn = Some(v.to_string()),
+                "pawn" => return Err(format!("unknown class '{v}'")),
+                _ => return Err(format!("unknown gamemode option '{k}'")),
+            }
+        }
+        self.world.settings.game_mode_class = Some(class.to_string());
+        if let Some(pawn) = pawn {
+            self.world.settings.default_pawn_class = pawn;
+        }
+        Ok(())
+    }
+
+    /// Validates every argument before spawning, so a bad line leaves no half-built actor.
+    fn spawn(&mut self, class: &str, name: Option<&str>, args: &Args) -> Result<(), String> {
+        let mut transform = Transform::IDENTITY;
+        let mut shape: Option<ShapeComponent> = None;
+        let mut response = None;
+        let mut movement: Option<ProjectileMovementComponent> = None;
+        let mut character: Option<Vector> = None;
+        let mut life_span = 0.0;
+        let mut tags = Vec::new();
+        let mut props = Vec::new();
+        let mut set_shape = |s: ShapeComponent| match shape.replace(s) {
+            Some(_) => Err("give only one of radius, box and capsule".to_string()),
+            None => Ok(()),
+        };
+        for &(k, v) in &args.pairs {
+            match k {
+                "loc" => transform.translation = vec3(k, v)?,
+                "rot" => {
+                    let r = vec3(k, v)?;
+                    transform.rotation = Rotator::new(r.x, r.y, r.z).quaternion();
+                }
+                "scale" => {
+                    let s = match v.parse::<f64>() {
+                        Ok(_) => Vector::ONE * number(k, v)?,
+                        Err(_) => vec3(k, v)?,
+                    };
+                    if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
+                        return Err("scale: components must be non-zero".into());
+                    }
+                    transform.scale = s;
+                }
+                "radius" => set_shape(ShapeComponent::sphere(positive(k, v)?))?,
+                "box" => {
+                    let h = vec3(k, v)?;
+                    if h.x <= 0.0 || h.y <= 0.0 || h.z <= 0.0 {
+                        return Err("box: half extents must be positive".into());
+                    }
+                    set_shape(ShapeComponent::cuboid(h))?;
+                }
+                "capsule" => {
+                    let (r, h) = v
+                        .split_once(',')
+                        .ok_or_else(|| format!("capsule: expected radius,halfheight, got '{v}'"))?;
+                    let (r, h) = (positive(k, r)?, positive(k, h)?);
+                    if h < r {
+                        return Err("capsule: half height must be at least the radius".into());
+                    }
+                    set_shape(ShapeComponent::capsule(r, h))?;
+                }
+                "collision" => {
+                    response = Some(CollisionResponse::parse(v).ok_or_else(|| {
+                        format!("collision: expected overlap, block or ignore, got '{v}'")
+                    })?);
+                }
+                "vel" => moving(&mut movement).velocity = vec3(k, v)?,
+                "gravity" => moving(&mut movement).gravity_scale = number(k, v)?,
+                "bounce" => {
+                    let b = number(k, v)?;
+                    if !(0.0..=1.0).contains(&b) {
+                        return Err("bounce: must be between 0 and 1".into());
+                    }
+                    let m = moving(&mut movement);
+                    m.should_bounce = true;
+                    m.bounciness = b;
+                }
+                "walk" => character = Some(walk_input(k, v)?),
+                "lifespan" => {
+                    life_span = number(k, v)?;
+                    if life_span < 0.0 {
+                        return Err("lifespan: must not be negative".into());
+                    }
+                }
+                "tag" => tags.push(v.to_string()),
+                _ => props.push((k, Value::parse(v))),
+            }
+        }
+        if character.is_some() {
+            if movement.is_some() {
+                return Err("walk: cannot be combined with vel, gravity or bounce".into());
+            }
+            if shape.is_none() || response != Some(CollisionResponse::Block) {
+                return Err("walk: needs a shape with collision=block".into());
+            }
+        }
+        if response.is_some() && shape.is_none() {
+            return Err("collision: needs a shape (radius, box or capsule)".into());
+        }
+        let world = &mut self.world;
+        let id = world.spawn(class, transform, name)?;
+        // The shape goes first so a movement component finds it when it ticks.
+        if let Some(shape) = shape {
+            world.add_component(
+                id,
+                shape.with_response(response.unwrap_or(CollisionResponse::Overlap)),
+            );
+        }
+        if let Some(movement) = movement {
+            world.add_component(id, movement);
+        }
+        if let Some(walk_input) = character {
+            let mut movement = CharacterMovementComponent::default();
+            movement.walk_input = walk_input;
+            world.add_component(id, movement);
+        }
+        if let Some(actor) = world.actor_mut(id) {
+            actor.life_span = life_span;
+            actor.tags = tags;
+        }
+        for (k, v) in props {
+            if !world.set_property(id, k, &v) {
+                world.destroy(id);
+                return Err(format!(
+                    "class '{class}' has no property '{k}' accepting '{v:?}'"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn input(&mut self, name: &str, args: &Args) -> Result<(), String> {
+        let id = self.find(name)?;
+        let mut walk = None;
+        let mut jump = false;
+        for &(k, v) in &args.pairs {
+            match (k, v) {
+                ("walk", _) => walk = Some(walk_input(k, v)?),
+                ("jump", "true") => jump = true,
+                ("jump", "false") => jump = false,
+                ("jump", _) => return Err(format!("jump: expected true or false, got '{v}'")),
+                _ => return Err(format!("unknown input option '{k}'")),
+            }
+        }
+        let character = self
+            .world
+            .component_mut::<CharacterMovementComponent>(id)
+            .ok_or_else(|| format!("'{name}' has no character movement (spawn it with walk=)"))?;
+        if let Some(walk) = walk {
+            character.walk_input = walk;
+        }
+        character.jump_pressed = jump;
+        Ok(())
+    }
+
+    fn move_actor(&mut self, name: &str, delta: &str, args: &Args) -> Result<Vec<String>, String> {
+        let id = self.find(name)?;
+        let delta = vec3("move", delta)?;
+        let mut sweep = false;
+        for &(k, v) in &args.pairs {
+            match (k, v) {
+                ("sweep", "true") => sweep = true,
+                ("sweep", "false") => sweep = false,
+                ("sweep", _) => return Err(format!("sweep: expected true or false, got '{v}'")),
+                _ => return Err(format!("unknown move option '{k}'")),
+            }
+        }
+        let hit = self.world.move_actor(id, delta, sweep);
+        Ok(hit.map(|hit| self.describe(&hit)).into_iter().collect())
+    }
+
+    fn describe(&self, hit: &crate::Hit) -> String {
+        format!(
+            "Hit {} time={:.4} distance={:.3} location={} normal={}",
+            self.world.actor_name(hit.actor),
+            hit.time,
+            hit.distance,
+            fmt_vec(hit.location),
+            fmt_vec(hit.normal)
+        )
+    }
+
+    fn run(&mut self, frames: &str, args: &Args) -> Result<(), String> {
+        let frames: u32 = frames
+            .parse()
+            .map_err(|_| format!("run: expected a frame count, got '{frames}'"))?;
+        if frames > MAX_FRAMES_PER_RUN {
+            return Err(format!(
+                "run: at most {MAX_FRAMES_PER_RUN} frames per command"
+            ));
+        }
+        let mut dt = 1.0 / 60.0;
+        for &(k, v) in &args.pairs {
+            match k {
+                "dt" => dt = positive(k, v)?,
+                _ => return Err(format!("unknown run option '{k}'")),
+            }
+        }
+        for _ in 0..frames {
+            self.world.tick(dt);
+            if let Some(log) = &mut self.frame_log {
+                log.push(self.world.frame_json());
+            }
+        }
+        Ok(())
+    }
+
+    fn trace(&self, from: &str, to: &str, args: &Args) -> Result<String, String> {
+        let (start, end) = (vec3("trace", from)?, vec3("trace", to)?);
+        let mut radius = 0.0;
+        for &(k, v) in &args.pairs {
+            match k {
+                "radius" => radius = positive(k, v)?,
+                _ => return Err(format!("unknown trace option '{k}'")),
+            }
+        }
+        Ok(match self.world.sweep_sphere(start, end, radius, &[]) {
+            Some(hit) => self.describe(&hit),
+            None => "NoHit".to_string(),
+        })
+    }
+}

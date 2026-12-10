@@ -1,0 +1,13 @@
+# A capsule character lands, walks into a wall, slides along it, then jumps off a ledge.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=600,600,10 collision=block
+spawn Actor Wall loc=310,0,200 box=10,300,200 collision=block
+spawn Pawn Hero loc=0,0,100 capsule=20,50 collision=block walk=0,0
+
+run 30
+input Hero walk=1,0
+run 40
+input Hero walk=1,1
+run 45
+input Hero jump=true
+run 240
