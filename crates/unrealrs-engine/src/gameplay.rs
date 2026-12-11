@@ -364,6 +364,13 @@ impl Component for ProjectileMovementComponent {
     }
 }
 
+/// A floor under a character: how far below it is, and the height of the contact
+/// (on an edge, the edge's height rather than the point under the capsule's axis).
+struct Floor {
+    gap: f64,
+    height: f64,
+}
+
 /// What drives a character's horizontal velocity: on the ground or in the air.
 struct Lateral {
     /// Turns the velocity toward the input; doubled (`braking_friction_factor`) to brake.
@@ -382,7 +389,8 @@ struct Lateral {
 /// to `FLOOR_REACH` below, and starts falling when there is none. It hovers
 /// `MIN_FLOOR_DIST`..`MAX_FLOOR_DIST` above its floor, as Unreal's characters
 /// do. Falling applies gravity, lets input steer under air control, and lands on
-/// walkable surfaces. There is no step-up, crouching or swimming.
+/// walkable surfaces. Walking climbs steps up to `max_step_height`. There is no
+/// crouching or swimming.
 ///
 /// The floor constants and the acceleration model are measured from UE 5.8.4 with the probe scenes in
 /// `conformance/unreal/probes`.
@@ -392,6 +400,8 @@ pub struct CharacterMovementComponent {
     /// Desired direction of travel in the XY plane; length above 1 is clamped (`AddMovementInput`).
     pub walk_input: Vector,
     pub max_walk_speed: f64,
+    /// The highest step (cm above its floor) a walking character climbs (`MaxStepHeight`).
+    pub max_step_height: f64,
     /// cm/s² of acceleration at full input (`MaxAcceleration`).
     pub max_acceleration: f64,
     /// How quickly walking turns toward the input, and, scaled by
@@ -432,6 +442,7 @@ impl Default for CharacterMovementComponent {
             velocity: Vector::ZERO,
             walk_input: Vector::ZERO,
             max_walk_speed: 600.0,
+            max_step_height: 45.0,
             max_acceleration: 2048.0,
             ground_friction: 8.0,
             braking_deceleration_walking: 2048.0,
@@ -495,15 +506,34 @@ impl CharacterMovementComponent {
     /// meets a surface too steep to stand on (such as a steep slope beside the
     /// character), a line straight down from the bottom of the shape decides.
     fn find_floor(owner: ActorId, world: &World) -> Option<f64> {
+        Self::find_floor_within(owner, world, Self::FLOOR_REACH, true).map(|floor| floor.gap)
+    }
+
+    /// `find_floor`, looking down `reach` cm. Without `look_below`, only what the
+    /// swept shape itself comes to rest on counts.
+    fn find_floor_within(
+        owner: ActorId,
+        world: &World,
+        reach: f64,
+        look_below: bool,
+    ) -> Option<Floor> {
         let walkable = |hit: &Hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z;
-        let reach = Self::FLOOR_REACH + Self::ROUNDING_SLACK;
+        let reach = reach + Self::ROUNDING_SLACK;
+        let swept = |hit: Hit| Floor {
+            gap: hit.distance,
+            height: world.sweep_contact_z(owner, &hit).unwrap_or(hit.location.z),
+        };
         match world.sweep_actor(owner, Vector::new(0.0, 0.0, -reach))? {
-            hit if walkable(&hit) => Some(hit.distance),
-            hit if Self::stands_on_edge(owner, world, &hit, reach) => Some(hit.distance),
+            hit if walkable(&hit) => Some(swept(hit)),
+            hit if Self::stands_on_edge(owner, world, &hit, reach) => Some(swept(hit)),
+            _ if !look_below => None,
             _ => world
                 .line_trace_below(owner, reach)
                 .filter(walkable)
-                .map(|hit| hit.distance),
+                .map(|hit| Floor {
+                    gap: hit.distance,
+                    height: hit.location.z,
+                }),
         }
     }
 
@@ -621,6 +651,7 @@ impl CharacterMovementComponent {
             if remaining.size() < 1e-9 {
                 break;
             }
+            let before = world.location(owner);
             let Some(hit) = world.move_actor(owner, remaining, true) else {
                 break;
             };
@@ -649,6 +680,22 @@ impl CharacterMovementComponent {
                 normal = flat / flat.size();
             }
             let left = remaining * (1.0 - hit.time);
+            // A step-up redoes the whole blocked move, losing none of it to the stop.
+            if !self.falling
+                && hit.normal.z < Self::WALKABLE_FLOOR_Z
+                && self.step_up(owner, world, before, remaining)
+            {
+                break;
+            }
+            if !self.falling && normal.z >= Self::WALKABLE_FLOOR_Z {
+                // Walking into something it can walk up, such as a ramp or an edge
+                // it is perched on: redo the whole move, keeping its horizontal
+                // length and its speed, and rise with the surface.
+                world.set_location(owner, before);
+                let rise = -(normal.x * remaining.x + normal.y * remaining.y) / normal.z;
+                remaining = Vector::new(remaining.x, remaining.y, rise.max(remaining.z));
+                continue;
+            }
             remaining = left - normal * left.dot(normal);
             let into = self.velocity.dot(normal);
             if into < 0.0 {
@@ -657,6 +704,48 @@ impl CharacterMovementComponent {
         }
         self.last_blocker = blocker;
         None
+    }
+
+    /// Tries to climb onto what blocked a walking move of `delta` from `from`:
+    /// lift by up to `max_step_height`, make the move horizontally, then look down for a floor (an edge counts, as in
+    /// `find_floor`). The step is kept if that floor is at most `max_step_height`
+    /// above the one the character stood on, and nothing blocked the lifted move;
+    /// otherwise the character goes back to where it was blocked. UE 5.8.4
+    /// (`conformance/unreal/probes/step_up.ues`, `step_limit.ues`): a step whose
+    /// top is 45.0 cm above the floor is climbed in one frame, 45.2 is not, however
+    /// high the character stands within its floor band; the climb keeps the whole
+    /// move, so a character ends the frame perched on the step's edge.
+    fn step_up(&self, owner: ActorId, world: &mut World, from: Vector, delta: Vector) -> bool {
+        let Some(old) = Self::find_floor_within(owner, world, Self::FLOOR_REACH, true) else {
+            return false;
+        };
+        let start = world.location(owner);
+        world.set_location(owner, from);
+        world.move_actor(owner, Vector::new(0.0, 0.0, self.max_step_height), true);
+        let blocked = world
+            .move_actor(owner, Vector::new(delta.x, delta.y, 0.0), true)
+            .is_some();
+        let moved = world.location(owner);
+        let reach = moved.z - start.z + Self::FLOOR_REACH;
+        // It must come to rest on what it stepped onto: a slope too steep to
+        // stand on does not count, whatever lies below it.
+        let stepped = match Self::find_floor_within(owner, world, reach, false) {
+            Some(floor) if !blocked => {
+                let rise = floor.height - old.height;
+                (rise <= self.max_step_height + Self::ROUNDING_SLACK).then_some(floor.gap)
+            }
+            _ => None,
+        };
+        match stepped {
+            Some(gap) => {
+                world.move_actor(owner, Vector::new(0.0, 0.0, Self::FLOOR_GAP - gap), true);
+                true
+            }
+            None => {
+                world.set_location(owner, start);
+                false
+            }
+        }
     }
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
@@ -725,6 +814,7 @@ impl Component for CharacterMovementComponent {
         "Velocity" => velocity,
         "WalkInput" => walk_input,
         "MaxWalkSpeed" => max_walk_speed,
+        "MaxStepHeight" => max_step_height,
         "MaxAcceleration" => max_acceleration,
         "GroundFriction" => ground_friction,
         "BrakingDecelerationWalking" => braking_deceleration_walking,

@@ -1,0 +1,30 @@
+# Step-up: characters walk at full speed (stock settings) from x = -200 into a
+# step whose face is at x = 0, top h cm above the floor. Slow walkers (0.5 cm a
+# frame) show the climb frame by frame.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=1000,4000,10 collision=block
+spawn Actor StepH5 loc=200,-3600,2.5 box=200,100,2.5 collision=block
+spawn Pawn H5 loc=-200,-3600,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH10 loc=200,-3300,5.0 box=200,100,5.0 collision=block
+spawn Pawn H10 loc=-200,-3300,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH20 loc=200,-3000,10.0 box=200,100,10.0 collision=block
+spawn Pawn H20 loc=-200,-3000,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH30 loc=200,-2700,15.0 box=200,100,15.0 collision=block
+spawn Pawn H30 loc=-200,-2700,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH40 loc=200,-2400,20.0 box=200,100,20.0 collision=block
+spawn Pawn H40 loc=-200,-2400,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH44 loc=200,-2100,22.0 box=200,100,22.0 collision=block
+spawn Pawn H44 loc=-200,-2100,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH45 loc=200,-1800,22.5 box=200,100,22.5 collision=block
+spawn Pawn H45 loc=-200,-1800,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH45_5 loc=200,-1500,22.75 box=200,100,22.75 collision=block
+spawn Pawn H45_5 loc=-200,-1500,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH46 loc=200,-1200,23.0 box=200,100,23.0 collision=block
+spawn Pawn H46 loc=-200,-1200,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepH50 loc=200,-900,25.0 box=200,100,25.0 collision=block
+spawn Pawn H50 loc=-200,-900,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor StepSlow20 loc=200,-600,10.0 box=200,100,10.0 collision=block
+spawn Pawn Slow20 loc=-25,-600,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepSlow44 loc=200,-300,22.0 box=200,100,22.0 collision=block
+spawn Pawn Slow44 loc=-25,-300,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+run 150

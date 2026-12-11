@@ -665,6 +665,71 @@ fn character_stands_on_an_edge_until_it_is_at_the_rim_of_its_capsule() {
     }
 }
 
+/// A character walking at full speed from x = -200 into a step whose face is at
+/// x = 0 and whose top is `height` above the floor; returns it after `frames`.
+fn walk_into_step(height: f64, max_step: f64, frames: usize) -> (World, ActorId) {
+    let mut w = World::new();
+    solid_box(
+        &mut w,
+        "Floor",
+        at(0.0, 0.0, -10.0),
+        Vector::new(1000.0, 300.0, 10.0),
+    );
+    solid_box(
+        &mut w,
+        "Step",
+        at(200.0, 0.0, height / 2.0),
+        Vector::new(200.0, 100.0, height / 2.0),
+    );
+    let hero = w
+        .spawn("Pawn", at(-200.0, 0.0, 52.15), Some("Hero"))
+        .unwrap();
+    w.add_component(
+        hero,
+        ShapeComponent::capsule(20.0, 50.0).with_response(BLOCK),
+    );
+    let mut movement = CharacterMovementComponent::default();
+    movement.max_step_height = max_step;
+    w.add_component(hero, movement);
+    walk(&mut w, hero, 1.0, 0.0, frames);
+    (w, hero)
+}
+
+#[test]
+fn walking_character_steps_up_onto_steps_up_to_max_step_height() {
+    // UE 5.8.4 (conformance/unreal/probes/step_up.ues, step_limit.ues): a step 45.0 cm
+    // above the floor is climbed, 45.2 is not; with MaxStepHeight 20, 20.0 and 20.2.
+    for (height, max_step, climbs) in [
+        (5.0, 45.0, true),
+        (30.0, 45.0, true),
+        (45.0, 45.0, true),
+        (45.2, 45.0, false),
+        (20.0, 20.0, true),
+        (20.2, 20.0, false),
+    ] {
+        let (w, hero) = walk_into_step(height, max_step, 60);
+        let loc = w.location(hero);
+        if climbs {
+            assert!(
+                loc.x > 300.0 && (loc.z - (height + 52.15)).abs() < 0.3,
+                "{height}: {loc:?}"
+            );
+        } else {
+            assert!(
+                loc.x < -19.9 && (loc.z - 52.15).abs() < 1e-9,
+                "{height}: {loc:?}"
+            );
+        }
+    }
+    // It climbs in one frame, keeping the whole move, and ends the frame perched
+    // on the edge: 12.96 cm past it, 2.15 cm above the corner (UE: z = 91.383).
+    let (w, hero) = walk_into_step(44.0, 45.0, 27);
+    let loc = w.location(hero);
+    assert!((loc.x - -12.96).abs() < 1e-6, "{loc:?}");
+    let perched = 44.0 + 30.0 + (400.0 - 12.96_f64.powi(2)).sqrt() + 2.15;
+    assert!((loc.z - perched).abs() < 1e-6, "{loc:?}");
+}
+
 #[test]
 fn walking_character_steps_down_ledges_within_reach() {
     // UE 5.8.4 (conformance/unreal/probes/ledges.ues), walking at 600 cm/s: the

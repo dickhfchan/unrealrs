@@ -1,0 +1,42 @@
+# The step-up limit: steps around MaxStepHeight (45 by default, and 20) climbed
+# at full speed by characters standing 1.9, 2.15 or 2.4 cm above the floor; and
+# a staircase of 20 cm rises and 30 cm treads.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor StepG1_9H44_6 loc=200,-5700,22.3 box=200,100,22.3 collision=block
+spawn Pawn G1_9H44_6 loc=-200,-5700,51.90 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG1_9H44_8 loc=200,-5400,22.4 box=200,100,22.4 collision=block
+spawn Pawn G1_9H44_8 loc=-200,-5400,51.90 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG1_9H45_0 loc=200,-5100,22.5 box=200,100,22.5 collision=block
+spawn Pawn G1_9H45_0 loc=-200,-5100,51.90 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG1_9H45_2 loc=200,-4800,22.6 box=200,100,22.6 collision=block
+spawn Pawn G1_9H45_2 loc=-200,-4800,51.90 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG1_9H45_4 loc=200,-4500,22.7 box=200,100,22.7 collision=block
+spawn Pawn G1_9H45_4 loc=-200,-4500,51.90 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG2_4H44_6 loc=200,-4200,22.3 box=200,100,22.3 collision=block
+spawn Pawn G2_4H44_6 loc=-200,-4200,52.40 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG2_4H44_8 loc=200,-3900,22.4 box=200,100,22.4 collision=block
+spawn Pawn G2_4H44_8 loc=-200,-3900,52.40 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG2_4H45_0 loc=200,-3600,22.5 box=200,100,22.5 collision=block
+spawn Pawn G2_4H45_0 loc=-200,-3600,52.40 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG2_4H45_2 loc=200,-3300,22.6 box=200,100,22.6 collision=block
+spawn Pawn G2_4H45_2 loc=-200,-3300,52.40 capsule=20,50 collision=block walk=1,0
+spawn Actor StepG2_4H45_4 loc=200,-3000,22.7 box=200,100,22.7 collision=block
+spawn Pawn G2_4H45_4 loc=-200,-3000,52.40 capsule=20,50 collision=block walk=1,0
+spawn Actor StepM20H19_6 loc=200,-2700,9.8 box=200,100,9.8 collision=block
+spawn Pawn M20H19_6 loc=-200,-2700,52.15 capsule=20,50 collision=block walk=1,0 MaxStepHeight=20
+spawn Actor StepM20H19_8 loc=200,-2400,9.9 box=200,100,9.9 collision=block
+spawn Pawn M20H19_8 loc=-200,-2400,52.15 capsule=20,50 collision=block walk=1,0 MaxStepHeight=20
+spawn Actor StepM20H20_0 loc=200,-2100,10.0 box=200,100,10.0 collision=block
+spawn Pawn M20H20_0 loc=-200,-2100,52.15 capsule=20,50 collision=block walk=1,0 MaxStepHeight=20
+spawn Actor StepM20H20_2 loc=200,-1800,10.1 box=200,100,10.1 collision=block
+spawn Pawn M20H20_2 loc=-200,-1800,52.15 capsule=20,50 collision=block walk=1,0 MaxStepHeight=20
+spawn Actor StepM20H20_4 loc=200,-1500,10.2 box=200,100,10.2 collision=block
+spawn Pawn M20H20_4 loc=-200,-1500,52.15 capsule=20,50 collision=block walk=1,0 MaxStepHeight=20
+spawn Actor Stair0 loc=165,-1200,10 box=150,100,10 collision=block
+spawn Actor Stair1 loc=195,-1200,20 box=150,100,20 collision=block
+spawn Actor Stair2 loc=225,-1200,30 box=150,100,30 collision=block
+spawn Actor Stair3 loc=255,-1200,40 box=150,100,40 collision=block
+spawn Actor Stair4 loc=285,-1200,50 box=150,100,50 collision=block
+spawn Pawn Stairs loc=-200,-1200,52.15 capsule=20,50 collision=block walk=1,0
+run 90

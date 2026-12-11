@@ -714,6 +714,17 @@ impl World {
         self.line_trace(start, start - Vector::new(0.0, 0.0, reach), &[id])
     }
 
+    /// The height of the contact point of a hit from sweeping the actor's round
+    /// blocking shape (a capsule or sphere) straight down. `None` for other shapes.
+    pub fn sweep_contact_z(&self, id: ActorId, hit: &Hit) -> Option<f64> {
+        match self.blocking_solid(id)? {
+            Solid::Round { a, b, radius } => {
+                Some(a.z.min(b.z) - hit.distance - hit.normal.z * radius)
+            }
+            Solid::Box { .. } => None,
+        }
+    }
+
     /// For a hit from sweeping the actor's round blocking shape (a capsule or
     /// sphere) straight down: how far inside the shape's rim the contact is,
     /// horizontally, the contact's height, and what a line straight down finds just past the contact,
@@ -727,10 +738,10 @@ impl World {
         reach: f64,
     ) -> Option<(f64, f64, Option<Hit>)> {
         let solid = self.blocking_solid(id)?;
-        let Solid::Round { a, b, radius } = solid else {
+        let Solid::Round { radius, .. } = solid else {
             return None;
         };
-        let contact_z = a.z.min(b.z) - hit.distance - hit.normal.z * radius;
+        let contact_z = self.sweep_contact_z(id, hit)?;
         let side = Vector::new(hit.normal.x, hit.normal.y, 0.0);
         let sin = side.size().min(1.0);
         let inset = radius * (1.0 - sin);
