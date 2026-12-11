@@ -108,7 +108,8 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 
 **Possible but expensive**
 
-- Reading `.uasset` / `.umap`: the format is undocumented and changes per engine version.
+- Reading `.uasset` / `.umap`: the format is undocumented and changes per engine version. Levels
+  should be exported from inside Unreal instead (see `docs/uasset.md`).
 - Blueprints: the logic lives in assets as bytecode, so running existing Blueprint projects needs both the
   asset reader and a VM.
 - Behavioural parity for character movement, Chaos physics, animation, and the Gameplay Ability System.
@@ -154,4 +155,5 @@ not "a drop-in replacement for Unreal".
    move again (open difference 4 in `conformance/unreal/README.md`); what is left of open differences
    1 and 2 varies with where a lane is and looks like rounding inside Unreal.
 2. Rigid-body dynamics (rotation, resting contact, stacking).
-3. Only then: decide whether `.uasset` import is worth its cost.
+3. A level exporter in the conformance plugin, writing Unreal levels as unrealrs scenes through the
+   public API, rather than a `.uasset` reader (`docs/uasset.md`), when there is a level to run.
