@@ -1,0 +1,49 @@
+# Probe: walking off ledges of different heights: which ones does a walking
+# character step down without falling? Last lane: walking into a 60 degree ramp.
+set kill_z=-2000
+spawn Actor Top3 loc=-150,0,-10 box=150,100,10 collision=block
+spawn Actor Low3 loc=500,0,-13 box=500,100,10 collision=block
+spawn Pawn Drop3 loc=-200,0,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top5 loc=-150,300,-10 box=150,100,10 collision=block
+spawn Actor Low5 loc=500,300,-15 box=500,100,10 collision=block
+spawn Pawn Drop5 loc=-200,300,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top10 loc=-150,600,-10 box=150,100,10 collision=block
+spawn Actor Low10 loc=500,600,-20 box=500,100,10 collision=block
+spawn Pawn Drop10 loc=-200,600,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top20 loc=-150,900,-10 box=150,100,10 collision=block
+spawn Actor Low20 loc=500,900,-30 box=500,100,10 collision=block
+spawn Pawn Drop20 loc=-200,900,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top30 loc=-150,1200,-10 box=150,100,10 collision=block
+spawn Actor Low30 loc=500,1200,-40 box=500,100,10 collision=block
+spawn Pawn Drop30 loc=-200,1200,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top40 loc=-150,1500,-10 box=150,100,10 collision=block
+spawn Actor Low40 loc=500,1500,-50 box=500,100,10 collision=block
+spawn Pawn Drop40 loc=-200,1500,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top44 loc=-150,1800,-10 box=150,100,10 collision=block
+spawn Actor Low44 loc=500,1800,-54 box=500,100,10 collision=block
+spawn Pawn Drop44 loc=-200,1800,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top46 loc=-150,2100,-10 box=150,100,10 collision=block
+spawn Actor Low46 loc=500,2100,-56 box=500,100,10 collision=block
+spawn Pawn Drop46 loc=-200,2100,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top50 loc=-150,2400,-10 box=150,100,10 collision=block
+spawn Actor Low50 loc=500,2400,-60 box=500,100,10 collision=block
+spawn Pawn Drop50 loc=-200,2400,60 capsule=20,50 collision=block walk=0,0
+spawn Actor Top60 loc=-150,2700,-10 box=150,100,10 collision=block
+spawn Actor Low60 loc=500,2700,-70 box=500,100,10 collision=block
+spawn Pawn Drop60 loc=-200,2700,60 capsule=20,50 collision=block walk=0,0
+spawn Actor RampFloor loc=0,3000,-10 box=1000,150,10 collision=block
+spawn Actor Ramp loc=400,3000,247.8 rot=60,0,0 box=300,100,10 collision=block
+spawn Pawn Steep loc=0,3000,60 capsule=20,50 collision=block walk=0,0
+run 30
+input Drop3 walk=1,0
+input Drop5 walk=1,0
+input Drop10 walk=1,0
+input Drop20 walk=1,0
+input Drop30 walk=1,0
+input Drop40 walk=1,0
+input Drop44 walk=1,0
+input Drop46 walk=1,0
+input Drop50 walk=1,0
+input Drop60 walk=1,0
+input Steep walk=1,0
+run 90

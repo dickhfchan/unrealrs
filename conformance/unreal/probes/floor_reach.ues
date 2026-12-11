@@ -1,0 +1,17 @@
+# Probe: the edges of the floor band (low end) and of how far down a character
+# that starts out walking snaps to its floor rather than falling.
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Pawn G1_85 loc=-2800,0,51.85 capsule=20,50 collision=block walk=0,0
+spawn Pawn G1_88 loc=-2500,0,51.88 capsule=20,50 collision=block walk=0,0
+spawn Pawn G1_9 loc=-2200,0,51.9 capsule=20,50 collision=block walk=0,0
+spawn Pawn G1_92 loc=-1900,0,51.92 capsule=20,50 collision=block walk=0,0
+spawn Pawn G45_0 loc=-1600,0,95.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn G46_0 loc=-1300,0,96.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn G46_5 loc=-1000,0,96.5 capsule=20,50 collision=block walk=0,0
+spawn Pawn G47_0 loc=-700,0,97.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn G47_3 loc=-400,0,97.3 capsule=20,50 collision=block walk=0,0
+spawn Pawn G47_4 loc=-100,0,97.4 capsule=20,50 collision=block walk=0,0
+spawn Pawn G47_5 loc=200,0,97.5 capsule=20,50 collision=block walk=0,0
+spawn Pawn G48_0 loc=500,0,98.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn G49_0 loc=800,0,99.0 capsule=20,50 collision=block walk=0,0
+run 10

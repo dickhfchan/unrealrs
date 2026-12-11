@@ -338,3 +338,39 @@ fn game_mode_spawns_and_possesses_default_pawn() {
     assert_eq!(w.events[0].message, "Possess PlayerController_0 -> Pawn_0");
     assert!(w.to_json().contains("\"Pawn\":\"Pawn_0\""));
 }
+
+#[test]
+fn kill_z_is_checked_by_movement_at_the_start_of_its_next_tick() {
+    // UE 5.8.4 (examples/walk.ues): the Hero is destroyed the frame after the one
+    // that carried it below KillZ; probes/floor_band.ues: a box that never moves
+    // stays below KillZ.
+    let mut w = World::new();
+    w.settings.kill_z = -1.0;
+    let faller = w
+        .spawn("Actor", Transform::IDENTITY, Some("Faller"))
+        .unwrap();
+    w.add_component(faller, ProjectileMovementComponent::new(Vector::ZERO));
+    let buried = w
+        .spawn(
+            "Actor",
+            Transform::from_location(Vector::new(0.0, 0.0, -500.0)),
+            Some("Buried"),
+        )
+        .unwrap();
+    let mut frames = 0;
+    while w.location(faller).z >= -1.0 {
+        w.tick(DT);
+        frames += 1;
+        assert!(frames < 60, "never fell below KillZ");
+    }
+    assert!(
+        w.is_valid(faller),
+        "survives the frame that carried it below KillZ"
+    );
+    w.tick(DT);
+    assert!(
+        !w.is_valid(faller),
+        "destroyed at the start of its next tick"
+    );
+    assert!(w.is_valid(buried));
+}

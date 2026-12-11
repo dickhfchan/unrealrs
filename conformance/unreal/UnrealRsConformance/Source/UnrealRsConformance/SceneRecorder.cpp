@@ -300,9 +300,9 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	AActor* Actor = nullptr;
 	if (Class == TEXT("Pawn") && bHasCapsule && bHasWalk && Collision == TEXT("block"))
 	{
-		// Deferred, so the settings below are in place when the character initializes:
-		// ACharacter only picks its default movement mode during spawn, and only for a
-		// controller-less character if bRunPhysicsWithNoController is already set.
+		// Deferred, so the settings below are in place before the character finishes
+		// spawning. Setting bRunPhysicsWithNoController after a plain SpawnActor left the
+		// character with no movement mode: it never moved.
 		ACharacter* Character = GetWorld()->SpawnActorDeferred<ACharacter>(ACharacter::StaticClass(), Transform,
 			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 		if (!Character)

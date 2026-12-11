@@ -3,7 +3,7 @@
 use unrealrs_core::{PropertyType, Rotator, Transform, Value, Vector};
 
 use crate::collision::{CollisionResponse, Shape};
-use crate::world::{ActorId, Behavior, Component, World};
+use crate::world::{ActorId, Behavior, Component, Hit, World};
 
 /// A class with no overridden events (`AActor`, `APawn`, `APlayerStart`, ...).
 struct Plain;
@@ -255,7 +255,7 @@ impl Component for ProjectileMovementComponent {
     }
 
     fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        if self.stopped {
+        if self.stopped || !world.check_still_in_world(owner) {
             return;
         }
         let accel = Vector::new(0.0, 0.0, world.settings.gravity_z * self.gravity_scale);
@@ -317,9 +317,14 @@ impl Component for ProjectileMovementComponent {
 /// actor whose first blocking shape (normally a capsule) is swept through the world.
 ///
 /// Walking moves at `walk_input * max_walk_speed` with no acceleration, slides
-/// along walls, climbs and descends walkable slopes, and starts falling when
-/// the floor ends. Falling applies gravity and lands on walkable surfaces.
+/// along walls, climbs and descends walkable slopes, steps down onto floors up
+/// to `FLOOR_REACH` below, and starts falling when there is none. It hovers
+/// `MIN_FLOOR_DIST`..`MAX_FLOOR_DIST` above its floor, as Unreal's characters
+/// do. Falling applies gravity and lands on walkable surfaces.
 /// There is no step-up, crouching, swimming or air control.
+///
+/// The floor constants are measured from UE 5.8.4 with the probe scenes in
+/// `conformance/unreal/probes`.
 pub struct CharacterMovementComponent {
     /// cm/s, world space.
     pub velocity: Vector,
@@ -328,12 +333,15 @@ pub struct CharacterMovementComponent {
     pub max_walk_speed: f64,
     pub jump_z_velocity: f64,
     pub gravity_scale: f64,
-    /// Falling rather than walking (`MOVE_Falling`). Characters start out falling.
+    /// Falling rather than walking (`MOVE_Falling`). On its first tick a
+    /// character walks if a floor is within `FLOOR_REACH`, and falls otherwise.
     pub falling: bool,
     /// Set to jump on the next tick, if walking (`ACharacter::Jump`).
     pub jump_pressed: bool,
     /// The actor blocking the character last tick, so a wall is reported once, not every frame.
     last_blocker: Option<ActorId>,
+    /// Whether the first tick has looked for a floor to start out walking on.
+    started: bool,
 }
 
 impl Default for CharacterMovementComponent {
@@ -347,6 +355,7 @@ impl Default for CharacterMovementComponent {
             falling: true,
             jump_pressed: false,
             last_blocker: None,
+            started: false,
         }
     }
 }
@@ -354,8 +363,42 @@ impl Default for CharacterMovementComponent {
 impl CharacterMovementComponent {
     /// A surface is walkable if its normal's Z is at least this (about 45 degrees).
     pub const WALKABLE_FLOOR_Z: f64 = 0.71;
-    /// How far below the capsule a floor may be and still count as stood on (cm).
+    /// A walking character keeps the gap between its shape and its floor within
+    /// `MIN_FLOOR_DIST..=MAX_FLOOR_DIST` (cm); outside that band it moves to
+    /// `FLOOR_GAP` (UE 5.8.4: gaps of 1.9 and 2.4 stay, 1.88 and 2.45 become 2.15).
+    pub const MIN_FLOOR_DIST: f64 = 1.9;
     pub const MAX_FLOOR_DIST: f64 = 2.4;
+    pub const FLOOR_GAP: f64 = 2.15;
+    /// How far below a walking character a floor may be and still be stepped
+    /// down onto, rather than fallen to (UE 5.8.4: 47.4 cm steps down, 47.5 falls).
+    pub const FLOOR_REACH: f64 = 47.4;
+    /// Added to the edges of the floor band and reach (cm), so a gap measured
+    /// right on an edge is not decided by rounding error.
+    const ROUNDING_SLACK: f64 = 1e-6;
+
+    /// The gap down to the walkable floor within `FLOOR_REACH`, if any. When the
+    /// swept shape first meets a surface too steep to stand on (such as a steep
+    /// slope beside the character), a line straight down from the bottom of the
+    /// shape decides instead.
+    fn find_floor(owner: ActorId, world: &World) -> Option<f64> {
+        let walkable = |hit: &Hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z;
+        let reach = Self::FLOOR_REACH + Self::ROUNDING_SLACK;
+        match world.sweep_actor(owner, Vector::new(0.0, 0.0, -reach))? {
+            hit if walkable(&hit) => Some(hit.distance),
+            _ => world
+                .line_trace_below(owner, reach)
+                .filter(walkable)
+                .map(|hit| hit.distance),
+        }
+    }
+
+    /// Moves vertically to `FLOOR_GAP` above the floor if the gap is outside the band.
+    fn keep_floor_gap(owner: ActorId, world: &mut World, gap: f64) {
+        let slack = Self::ROUNDING_SLACK;
+        if !(Self::MIN_FLOOR_DIST - slack..=Self::MAX_FLOOR_DIST + slack).contains(&gap) {
+            world.move_actor(owner, Vector::new(0.0, 0.0, Self::FLOOR_GAP - gap), true);
+        }
+    }
 
     /// The ground velocity the current input asks for.
     fn walking_velocity(&self) -> Vector {
@@ -368,10 +411,13 @@ impl CharacterMovementComponent {
         input * (scale * self.max_walk_speed)
     }
 
-    /// Moves by `delta`, sliding along whatever blocks the way. Returns true on landing.
-    fn slide(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
+    /// Moves by `delta`, sliding along whatever blocks the way. On landing, returns
+    /// the fraction of the move made before touching down.
+    fn slide(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> Option<f64> {
         let mut remaining = delta;
         let mut blocker = None;
+        // Fraction of the move made so far, each slide taking up part of what was left.
+        let mut used = 0.0;
         for _ in 0..3 {
             if remaining.size() < 1e-9 {
                 break;
@@ -386,11 +432,12 @@ impl CharacterMovementComponent {
                 }
             }
             if !world.is_valid(owner) {
-                return false;
+                return None;
             }
+            used += (1.0 - used) * hit.time;
             if self.falling && self.velocity.z <= 0.0 && hit.normal.z >= Self::WALKABLE_FLOOR_Z {
                 self.last_blocker = blocker;
-                return true;
+                return Some(used);
             }
             // A walker treats anything too steep to stand on as a vertical wall, so that
             // sliding along it cannot carry the character up the slope.
@@ -410,19 +457,20 @@ impl CharacterMovementComponent {
             }
         }
         self.last_blocker = blocker;
-        false
+        None
     }
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         self.velocity = self.walking_velocity();
         self.slide(owner, world, self.velocity * dt);
-        // Stay on the floor: follow it down a slope, or start falling where it ends.
-        let before = world.location(owner);
-        let floor = world.move_actor(owner, Vector::new(0.0, 0.0, -Self::MAX_FLOOR_DIST), true);
-        if !floor.is_some_and(|hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z) {
-            world.set_location(owner, before);
-            self.falling = true;
-            world.log(format!("StartFalling {}", world.actor_name(owner)));
+        // Stay on the floor: follow it down a slope or step, or start falling
+        // (from the next tick) where there is none within reach.
+        match Self::find_floor(owner, world) {
+            Some(gap) => Self::keep_floor_gap(owner, world, gap),
+            None => {
+                self.falling = true;
+                world.log(format!("StartFalling {}", world.actor_name(owner)));
+            }
         }
     }
 
@@ -430,10 +478,14 @@ impl CharacterMovementComponent {
         let accel = Vector::new(0.0, 0.0, world.settings.gravity_z * self.gravity_scale);
         let v0 = self.velocity;
         self.velocity = v0 + accel * dt;
-        if self.slide(owner, world, v0 * dt + accel * (0.5 * dt * dt)) {
+        if let Some(used) = self.slide(owner, world, v0 * dt + accel * (0.5 * dt * dt)) {
             self.falling = false;
             self.velocity = Vector::ZERO;
             world.log(format!("Landed {}", world.actor_name(owner)));
+            // Walk for the rest of the frame, as UE 5.8.4 does: a character landing
+            // mid-frame still covers the frame's full walking distance
+            // (conformance/unreal/probes/ledges.ues, Drop50).
+            self.walk(owner, world, dt * (1.0 - used));
         }
     }
 }
@@ -444,6 +496,15 @@ impl Component for CharacterMovementComponent {
     }
 
     fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        if !world.check_still_in_world(owner) {
+            return;
+        }
+        if !self.started {
+            self.started = true;
+            if self.falling && Self::find_floor(owner, world).is_some() {
+                self.falling = false;
+            }
+        }
         if self.jump_pressed && !self.falling {
             // Take off with the speed the input asks for now, not last frame's.
             self.velocity = self.walking_velocity();

@@ -175,7 +175,7 @@ struct Timer {
 pub struct WorldSettings {
     /// cm/s², Unreal's default is -980.
     pub gravity_z: f64,
-    /// Actors below this Z are destroyed (`KillZ`).
+    /// Moving actors below this Z are destroyed (`KillZ`); see `World::check_still_in_world`.
     pub kill_z: f64,
     pub game_mode_class: Option<String>,
     pub default_pawn_class: String,
@@ -645,6 +645,15 @@ impl World {
                 let Some((time, normal)) = solid.sweep(mover, delta) else {
                     continue;
                 };
+                // A contact the mover only slides along or moves away from does not
+                // block it: a capsule grazing a ledge's corner as it steps down, or
+                // leaving a wall it rests against. (A cast that starts inside a shape
+                // reports a normal straight back along `delta`, so it still blocks.)
+                // At an exactly tangent contact the solved normal carries rounding
+                // error (about 2e-4 seen), hence the tolerance of about 0.06 degrees.
+                if normal.dot(delta) > -1e-3 * delta.size() {
+                    continue;
+                }
                 if best.is_none_or(|b| time < b.time) {
                     best = Some(Hit {
                         actor: id,
@@ -658,6 +667,39 @@ impl World {
             }
         }
         best
+    }
+
+    /// Sweeps the actor's first blocking shape by `delta` from where it stands,
+    /// without moving it. The hit's distance is the exact distance to contact.
+    pub fn sweep_actor(&self, id: ActorId, delta: Vector) -> Option<Hit> {
+        let solid = self.blocking_solid(id)?;
+        self.cast(&solid, self.location(id), delta, &[id])
+    }
+
+    /// A line trace straight down for up to `reach` cm, from the lowest point of
+    /// the actor's first blocking shape, below its location. The hit's distance
+    /// is measured from that lowest point.
+    pub fn line_trace_below(&self, id: ActorId, reach: f64) -> Option<Hit> {
+        let solid = self.blocking_solid(id)?;
+        let location = self.location(id);
+        let start = Vector::new(location.x, location.y, solid.aabb().min.z);
+        self.line_trace(start, start - Vector::new(0.0, 0.0, reach), &[id])
+    }
+
+    /// `AActor::CheckStillInWorld`: destroys the actor if it is below `KillZ`.
+    /// Movement components call it at the start of their tick, so an actor is
+    /// destroyed on the frame after the one that carried it below `KillZ`, and
+    /// one that never moves is never destroyed. Both match UE 5.8.4 recordings
+    /// (`examples/walk.ues`, `conformance/unreal/probes/floor_band.ues`).
+    pub fn check_still_in_world(&mut self, id: ActorId) -> bool {
+        if !self.is_valid(id) {
+            return false;
+        }
+        if self.location(id).z < self.settings.kill_z {
+            self.destroy_with_reason(id, EndPlayReason::Destroyed, "FellOutOfWorld");
+            return false;
+        }
+        true
     }
 
     /// `AddActorWorldOffset`. With `sweep`, the actor's first blocking shape is
@@ -999,8 +1041,6 @@ impl World {
             };
             if expired {
                 self.destroy_with_reason(id, EndPlayReason::Destroyed, "LifeSpanExpired");
-            } else if self.location(id).z < self.settings.kill_z {
-                self.destroy_with_reason(id, EndPlayReason::Destroyed, "FellOutOfWorld");
             }
         }
         self.collect_garbage();

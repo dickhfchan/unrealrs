@@ -1,0 +1,21 @@
+# Probe: where does a character standing just above a floor settle? And is a
+# non-moving actor below kill_z destroyed?
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Actor Buried loc=0,5000,-1000 box=10,10,10 collision=block
+spawn Pawn H50_5 loc=-2800,0,50.5 capsule=20,50 collision=block walk=0,0
+spawn Pawn H51_0 loc=-2500,0,51.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn H51_5 loc=-2200,0,51.5 capsule=20,50 collision=block walk=0,0
+spawn Pawn H51_8 loc=-1900,0,51.8 capsule=20,50 collision=block walk=0,0
+spawn Pawn H51_95 loc=-1600,0,51.95 capsule=20,50 collision=block walk=0,0
+spawn Pawn H52_0 loc=-1300,0,52.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn H52_15 loc=-1000,0,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn H52_3 loc=-700,0,52.3 capsule=20,50 collision=block walk=0,0
+spawn Pawn H52_4 loc=-400,0,52.4 capsule=20,50 collision=block walk=0,0
+spawn Pawn H52_45 loc=-100,0,52.45 capsule=20,50 collision=block walk=0,0
+spawn Pawn H52_5 loc=200,0,52.5 capsule=20,50 collision=block walk=0,0
+spawn Pawn H52_6 loc=500,0,52.6 capsule=20,50 collision=block walk=0,0
+spawn Pawn H53_0 loc=800,0,53.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn H55_0 loc=1100,0,55.0 capsule=20,50 collision=block walk=0,0
+spawn Pawn H60_0 loc=1400,0,60.0 capsule=20,50 collision=block walk=0,0
+run 90

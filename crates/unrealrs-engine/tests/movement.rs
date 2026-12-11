@@ -58,9 +58,10 @@ fn character_falls_and_lands_on_the_floor() {
     let mut w = World::new();
     let hero = landed_hero(&mut w, 1000.0);
     assert_eq!(messages(&w), ["Hit Hero Floor", "Landed Hero"]);
+    // It hovers 2.15 cm above the floor, as in UE 5.8.4 (walk.ues: z = 52.15 from the landing frame).
     let z = w.location(hero).z;
     assert!(
-        (50.0..50.05).contains(&z),
+        (z - 52.15).abs() < 1e-9,
         "capsule rests on the floor, got {z}"
     );
     assert!(!movement(&w, hero).falling);
@@ -228,7 +229,7 @@ fn character_cannot_climb_a_ramp_that_is_too_steep() {
     walk(&mut w, hero, 1.0, 0.0, 60);
     let loc = w.location(hero);
     assert!(
-        (50.0..50.1).contains(&loc.z),
+        (loc.z - 52.15).abs() < 1e-9,
         "stays on the floor, at {loc:?}"
     );
     assert!(loc.x < 300.0, "blocked at the foot of the ramp, at {loc:?}");
@@ -340,7 +341,8 @@ fn script_drives_a_character() {
     let (out, err) = s.run_script(script);
     assert_eq!(err, None);
     let events: Vec<&str> = out.iter().map(|l| l.rsplit("] ").next().unwrap()).collect();
-    assert_eq!(events, ["Hit Hero Floor", "Landed Hero", "Jump Hero"]);
+    // Spawned 10 cm above the floor, within reach of it, the character starts out walking.
+    assert_eq!(events, ["Jump Hero"]);
     let loc = s.world.location(s.world.find_actor("Hero").unwrap());
     assert!((loc.y - 600.0).abs() < 1e-6 && loc.z > 70.0, "{loc:?}");
     for (line, expected) in [
@@ -406,4 +408,92 @@ fn broad_phase_reports_the_same_overlaps_as_checking_every_pair() {
         "the scene should contain a good number of overlaps, got {expected}"
     );
     assert_eq!(w.events.len(), expected);
+}
+
+/// A capsule character (radius 20, half height 50) standing `gap` cm above a floor
+/// whose top is at z = 0, after one tick.
+fn hero_after_one_tick(gap: f64) -> (World, ActorId) {
+    let mut w = World::new();
+    solid_box(
+        &mut w,
+        "Floor",
+        at(0.0, 0.0, -10.0),
+        Vector::new(1000.0, 1000.0, 10.0),
+    );
+    let hero = w
+        .spawn("Pawn", at(0.0, 0.0, 50.0 + gap), Some("Hero"))
+        .unwrap();
+    w.add_component(
+        hero,
+        ShapeComponent::capsule(20.0, 50.0).with_response(BLOCK),
+    );
+    w.add_component(hero, CharacterMovementComponent::default());
+    w.tick(DT);
+    (w, hero)
+}
+
+#[test]
+fn walking_character_keeps_its_floor_gap_within_unreals_band() {
+    // Measured in UE 5.8.4 (conformance/unreal/probes/floor_band.ues, floor_reach.ues).
+    for (gap, settled) in [
+        (0.5, 2.15),
+        (1.88, 2.15),
+        (1.9, 1.9),
+        (2.0, 2.0),
+        (2.4, 2.4),
+        (2.45, 2.15),
+        (10.0, 2.15),
+        (47.4, 2.15),
+    ] {
+        let (w, hero) = hero_after_one_tick(gap);
+        let z = w.location(hero).z - 50.0;
+        assert!((z - settled).abs() < 1e-9, "gap {gap}: settled at {z}");
+        assert!(!movement(&w, hero).falling, "gap {gap}");
+    }
+}
+
+#[test]
+fn character_beyond_floor_reach_starts_out_falling() {
+    // UE 5.8.4: 47.5 cm above the floor falls, with gravity from the first frame.
+    let (w, hero) = hero_after_one_tick(47.5);
+    assert!(movement(&w, hero).falling);
+    let fell = 50.0 + 47.5 - w.location(hero).z;
+    assert!((fell - 0.5 * 980.0 * DT * DT).abs() < 1e-9, "fell {fell}");
+}
+
+#[test]
+fn walking_character_steps_down_ledges_within_reach() {
+    // UE 5.8.4 (conformance/unreal/probes/ledges.ues): drops up to 46 cm are stepped
+    // down in one frame; 50 cm is walked off and fallen.
+    for (drop, steps_down) in [(10.0, true), (46.0, true), (50.0, false)] {
+        let mut w = World::new();
+        solid_box(
+            &mut w,
+            "Top",
+            at(-150.0, 0.0, -10.0),
+            Vector::new(150.0, 100.0, 10.0),
+        );
+        solid_box(
+            &mut w,
+            "Low",
+            at(500.0, 0.0, -drop - 10.0),
+            Vector::new(500.0, 100.0, 10.0),
+        );
+        let hero = w
+            .spawn("Pawn", at(-200.0, 0.0, 52.15), Some("Hero"))
+            .unwrap();
+        w.add_component(
+            hero,
+            ShapeComponent::capsule(20.0, 50.0).with_response(BLOCK),
+        );
+        w.add_component(hero, CharacterMovementComponent::default());
+        walk(&mut w, hero, 1.0, 0.0, 25); // to x = 50, past the edge at x = 0
+        let z = w.location(hero).z;
+        if steps_down {
+            assert!((z - (52.15 - drop)).abs() < 1e-9, "drop {drop}: z {z}");
+            assert!(!messages(&w).contains(&"StartFalling Hero"), "drop {drop}");
+        } else {
+            assert!(movement(&w, hero).falling, "drop {drop}: z {z}");
+        }
+    }
 }

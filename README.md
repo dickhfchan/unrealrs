@@ -4,8 +4,8 @@ An exploration of how much of Unreal Engine can be rebuilt as a **headless, pure
 no renderer, no editor, one small binary that loads a scene, simulates it, and reports state.
 
 Status: feasibility spike. The gameplay-framework core, collision, projectile and character movement,
-scene save/load and an agent interface work and are tested. It has not yet been compared against a real
-Unreal install.
+scene save/load and an agent interface work and are tested. Character movement has been compared against
+UE 5.8.4 recordings: see [conformance/unreal](conformance/unreal/README.md).
 
 ## Try it
 
@@ -124,10 +124,11 @@ not "a drop-in replacement for Unreal".
 
 - **Clean-room.** Unreal's source is available but licensed under Epic's EULA, which does not allow reusing
   it in another engine. This code is written from the public documentation and observable behaviour only.
-- **Conformance is not yet checked against real Unreal.** The tests assert documented conventions,
-  closed-form geometry and physics, and agreement between independent methods on random cases. The missing
-  step is a recording of the same scenes from a real install (`UnrealEditor-Cmd -nullrhi` with a commandlet
-  or automation test) to feed to `unrealrs compare`. That needs Unreal Engine installed.
+- **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
+  closed-form geometry and physics, and agreement between independent methods on random cases.
+  `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
+  walking, falling, floors, ledges and KillZ. Behaviour learned from those recordings is black-box
+  observation, consistent with the clean-room rule above.
 
 ## Known simplifications
 
@@ -145,7 +146,7 @@ not "a drop-in replacement for Unreal".
 
 ## Suggested next steps
 
-1. Record the example scenes in a real Unreal install and run `unrealrs compare` against them.
+1. Extend the Unreal recorder to projectiles (`examples/lob.ues`) and compare.
 2. Character movement closer to Unreal's: acceleration and braking, step-up, air control.
 3. Component-to-component attachment.
 4. Rigid-body dynamics (rotation, resting contact, stacking).
