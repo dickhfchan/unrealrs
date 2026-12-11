@@ -1,0 +1,35 @@
+# Air control: characters falling in open space (no floor) with different air
+# settings, starting velocities and inputs. Input for 60 frames, then none for 60.
+set kill_z=-1000000
+spawn Pawn Default loc=0,-7000,0 capsule=20,50 collision=block walk=1,0
+spawn Pawn AC1 loc=0,-6000,0 capsule=20,50 collision=block walk=1,0 AirControl=1
+spawn Pawn AC05 loc=0,-5000,0 capsule=20,50 collision=block walk=1,0 AirControl=0.5
+spawn Pawn AC1Acc500 loc=0,-4000,0 capsule=20,50 collision=block walk=1,0 AirControl=1 MaxAcceleration=500
+spawn Pawn AC1Speed300 loc=0,-3000,0 capsule=20,50 collision=block walk=1,0 AirControl=1 MaxWalkSpeed=300
+spawn Pawn Coast loc=0,-2000,0 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0
+spawn Pawn CoastFric2 loc=0,-1000,0 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 FallingLateralFriction=2
+spawn Pawn CoastBrake500 loc=0,0,0 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 BrakingDecelerationFalling=500
+spawn Pawn AC1Turn loc=0,1000,0 capsule=20,50 collision=block walk=0,1 Velocity=600,0,0 AirControl=1
+spawn Pawn AC1Over loc=0,2000,0 capsule=20,50 collision=block walk=1,0 Velocity=1000,0,0 AirControl=1
+spawn Pawn AC1OverHalf loc=0,3000,0 capsule=20,50 collision=block walk=0.5,0 Velocity=1000,0,0 AirControl=1
+spawn Pawn Slow100Turn loc=0,4000,0 capsule=20,50 collision=block walk=0,1 Velocity=100,0,0
+spawn Pawn Slow10 loc=0,5000,0 capsule=20,50 collision=block walk=1,0 Velocity=10,0,0
+spawn Pawn AC1Half loc=0,6000,0 capsule=20,50 collision=block walk=0.5,0 AirControl=1
+spawn Pawn AC1TurnFric2 loc=0,7000,0 capsule=20,50 collision=block walk=0,1 Velocity=600,0,0 AirControl=1 FallingLateralFriction=2
+run 60
+input Default walk=0,0
+input AC1 walk=0,0
+input AC05 walk=0,0
+input AC1Acc500 walk=0,0
+input AC1Speed300 walk=0,0
+input Coast walk=0,0
+input CoastFric2 walk=0,0
+input CoastBrake500 walk=0,0
+input AC1Turn walk=0,0
+input AC1Over walk=0,0
+input AC1OverHalf walk=0,0
+input Slow100Turn walk=0,0
+input Slow10 walk=0,0
+input AC1Half walk=0,0
+input AC1TurnFric2 walk=0,0
+run 60

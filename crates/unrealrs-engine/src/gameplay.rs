@@ -364,6 +364,16 @@ impl Component for ProjectileMovementComponent {
     }
 }
 
+/// What drives a character's horizontal velocity: on the ground or in the air.
+struct Lateral {
+    /// Turns the velocity toward the input; doubled (`braking_friction_factor`) to brake.
+    friction: f64,
+    /// cm/s² of braking on top of friction, without input.
+    braking: f64,
+    /// cm/s² at full input.
+    acceleration: f64,
+}
+
 /// A much-reduced `UCharacterMovementComponent`: walking and falling for an
 /// actor whose first blocking shape (normally a capsule) is swept through the world.
 ///
@@ -371,8 +381,8 @@ impl Component for ProjectileMovementComponent {
 /// stop without input (see `update_walking_velocity`), slides along walls, climbs and descends walkable slopes, steps down onto floors up
 /// to `FLOOR_REACH` below, and starts falling when there is none. It hovers
 /// `MIN_FLOOR_DIST`..`MAX_FLOOR_DIST` above its floor, as Unreal's characters
-/// do. Falling applies gravity and lands on walkable surfaces.
-/// There is no step-up, crouching, swimming or air control.
+/// do. Falling applies gravity, lets input steer under air control, and lands on
+/// walkable surfaces. There is no step-up, crouching or swimming.
 ///
 /// The floor constants and the acceleration model are measured from UE 5.8.4 with the probe scenes in
 /// `conformance/unreal/probes`.
@@ -391,6 +401,18 @@ pub struct CharacterMovementComponent {
     pub braking_deceleration_walking: f64,
     /// Multiplies `ground_friction` while braking (`BrakingFrictionFactor`).
     pub braking_friction_factor: f64,
+    /// The share of `max_acceleration` available while falling (`AirControl`).
+    pub air_control: f64,
+    /// `air_control` is multiplied by this, up to full control, while the
+    /// horizontal speed is below `air_control_boost_velocity_threshold`
+    /// (`AirControlBoostMultiplier`).
+    pub air_control_boost_multiplier: f64,
+    /// cm/s (`AirControlBoostVelocityThreshold`).
+    pub air_control_boost_velocity_threshold: f64,
+    /// `ground_friction`'s counterpart while falling (`FallingLateralFriction`).
+    pub falling_lateral_friction: f64,
+    /// `braking_deceleration_walking`'s counterpart while falling (`BrakingDecelerationFalling`).
+    pub braking_deceleration_falling: f64,
     pub jump_z_velocity: f64,
     pub gravity_scale: f64,
     /// Falling rather than walking (`MOVE_Falling`). On its first tick a
@@ -414,6 +436,11 @@ impl Default for CharacterMovementComponent {
             ground_friction: 8.0,
             braking_deceleration_walking: 2048.0,
             braking_friction_factor: 2.0,
+            air_control: 0.05,
+            air_control_boost_multiplier: 2.0,
+            air_control_boost_velocity_threshold: 25.0,
+            falling_lateral_friction: 0.0,
+            braking_deceleration_falling: 0.0,
             jump_z_velocity: 420.0,
             gravity_scale: 1.0,
             falling: true,
@@ -498,15 +525,44 @@ impl CharacterMovementComponent {
     /// over it, so that sitting at the maximum is not decided by rounding error.
     const OVER_SPEED_SLACK: f64 = 0.01;
 
-    /// The speed left after one frame of braking: friction (times
-    /// `braking_friction_factor`) in proportion to speed, plus a constant deceleration.
-    fn braked_speed(&self, speed: f64, dt: f64) -> f64 {
-        let friction = self.ground_friction * self.braking_friction_factor;
-        speed - (friction * speed + self.braking_deceleration_walking) * dt
+    /// The settings that drive horizontal velocity while walking.
+    fn walking_settings(&self) -> Lateral {
+        Lateral {
+            friction: self.ground_friction,
+            braking: self.braking_deceleration_walking,
+            acceleration: self.max_acceleration,
+        }
     }
 
-    /// Advances the ground velocity by one frame, as UE 5.8.4 does
-    /// (`conformance/unreal/probes/acceleration.ues`, `overspeed.ues`, `braking_stop.ues`).
+    /// The settings that drive horizontal velocity while falling: air control
+    /// scales acceleration, boosted (up to full control) below a horizontal speed
+    /// (UE 5.8.4: 0.05 acts as 0.1 at 23.9 cm/s, as 0.05 at 27.3 cm/s; 1.0 is not
+    /// raised; `conformance/unreal/probes/air_control.ues`).
+    fn falling_settings(&self) -> Lateral {
+        let speed = Vector::new(self.velocity.x, self.velocity.y, 0.0).size();
+        let boost = if speed < self.air_control_boost_velocity_threshold {
+            self.air_control_boost_multiplier
+        } else {
+            1.0
+        };
+        Lateral {
+            friction: self.falling_lateral_friction,
+            braking: self.braking_deceleration_falling,
+            acceleration: self.max_acceleration * (self.air_control * boost).min(1.0),
+        }
+    }
+
+    /// The speed left after one frame of braking: friction (times
+    /// `braking_friction_factor`) in proportion to speed, plus a constant deceleration.
+    fn braked_speed(&self, how: &Lateral, speed: f64, dt: f64) -> f64 {
+        let friction = how.friction * self.braking_friction_factor;
+        speed - (friction * speed + how.braking) * dt
+    }
+
+    /// The horizontal velocity after one frame, as UE 5.8.4 computes it both
+    /// walking and falling, with the friction, braking and acceleration of `how`
+    /// (`conformance/unreal/probes/acceleration.ues`, `overspeed.ues`,
+    /// `braking_stop.ues`, `air_control.ues`).
     ///
     /// With input, friction first turns the velocity toward the input direction,
     /// keeping its speed, then acceleration (scaled by the input's length) is added
@@ -515,14 +571,14 @@ impl CharacterMovementComponent {
     /// all along the input, braking stops at the cap; acceleration then steers it
     /// without raising its speed. Without input it brakes, and stops at
     /// `BRAKING_STOP_SPEED` (`FRICTION_STOP_SPEED` with no braking deceleration).
-    fn update_walking_velocity(&mut self, dt: f64) {
+    fn next_lateral_velocity(&self, how: &Lateral, dt: f64) -> Vector {
         let v = Vector::new(self.velocity.x, self.velocity.y, 0.0);
         let input = Vector::new(self.walk_input.x, self.walk_input.y, 0.0);
         let amount = input.size().min(1.0);
         let speed = v.size();
-        self.velocity = if amount <= 0.0 {
-            let braked = self.braked_speed(speed, dt);
-            let stop = if self.braking_deceleration_walking > 0.0 {
+        if amount <= 0.0 {
+            let braked = self.braked_speed(how, speed, dt);
+            let stop = if how.braking > 0.0 {
                 Self::BRAKING_STOP_SPEED
             } else {
                 Self::FRICTION_STOP_SPEED
@@ -536,22 +592,22 @@ impl CharacterMovementComponent {
             let dir = input / input.size();
             let max_speed = self.max_walk_speed * amount;
             let (steered, limit) = if speed > max_speed + Self::OVER_SPEED_SLACK {
-                let mut braked = self.braked_speed(speed, dt).max(0.0);
+                let mut braked = self.braked_speed(how, speed, dt).max(0.0);
                 if v.dot(dir) > 0.0 {
                     braked = braked.max(max_speed);
                 }
                 (v * (braked / speed), braked.max(max_speed))
             } else {
-                let pull = (self.ground_friction * dt).min(1.0);
+                let pull = (how.friction * dt).min(1.0);
                 (v - (v - dir * speed) * pull, max_speed)
             };
-            let next = steered + dir * (self.max_acceleration * amount * dt);
+            let next = steered + dir * (how.acceleration * amount * dt);
             if next.size() > limit {
                 next * (limit / next.size())
             } else {
                 next
             }
-        };
+        }
     }
 
     /// Moves by `delta`, sliding along whatever blocks the way. On landing, returns
@@ -604,7 +660,7 @@ impl CharacterMovementComponent {
     }
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        self.update_walking_velocity(dt);
+        self.velocity = self.next_lateral_velocity(&self.walking_settings(), dt);
         self.slide(owner, world, self.velocity * dt);
         // Stay on the floor: follow it down a slope or step, or start falling
         // (from the next tick) where there is none within reach.
@@ -618,10 +674,13 @@ impl CharacterMovementComponent {
     }
 
     fn fall(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        let accel = Vector::new(0.0, 0.0, world.settings.gravity_z * self.gravity_scale);
+        let gravity = world.settings.gravity_z * self.gravity_scale;
         let v0 = self.velocity;
-        self.velocity = v0 + accel * dt;
-        if let Some(used) = self.slide(owner, world, v0 * dt + accel * (0.5 * dt * dt)) {
+        let lateral = self.next_lateral_velocity(&self.falling_settings(), dt);
+        self.velocity = Vector::new(lateral.x, lateral.y, v0.z + gravity * dt);
+        // A falling character moves by the average of its old and new velocity
+        // (UE 5.8.4: half of each frame's change in speed shows in that frame's move).
+        if let Some(used) = self.slide(owner, world, (v0 + self.velocity) * (0.5 * dt)) {
             self.falling = false;
             self.velocity.z = 0.0;
             world.log(format!("Landed {}", world.actor_name(owner)));
@@ -670,6 +729,11 @@ impl Component for CharacterMovementComponent {
         "GroundFriction" => ground_friction,
         "BrakingDecelerationWalking" => braking_deceleration_walking,
         "BrakingFrictionFactor" => braking_friction_factor,
+        "AirControl" => air_control,
+        "AirControlBoostMultiplier" => air_control_boost_multiplier,
+        "AirControlBoostVelocityThreshold" => air_control_boost_velocity_threshold,
+        "FallingLateralFriction" => falling_lateral_friction,
+        "BrakingDecelerationFalling" => braking_deceleration_falling,
         "JumpZVelocity" => jump_z_velocity,
         "GravityScale" => gravity_scale,
         "bFalling" => falling,

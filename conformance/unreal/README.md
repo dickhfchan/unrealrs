@@ -28,7 +28,7 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   `vel=`, `gravity=`, `bounce=` add a stock `UProjectileMovementComponent`; `lifespan=` and `attach`
   map to `SetLifeSpan` and `AttachToActor`.
 - `Pawn` + `capsule=` + `walk=` becomes a stock `ACharacter` with no controller. Any other key that
-  names a `UCharacterMovementComponent` property (`MaxAcceleration=500`, `GroundFriction=0`, ...)
+  names a `UCharacterMovementComponent` property (`MaxAcceleration=500`, `Velocity=600,0,0`, ...)
   sets it; unrealrs reads the same names.
 - `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
@@ -44,6 +44,7 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 | `ledges.ues` | walking off ledges 3–60 cm high; walking into a 60° ramp | drops up to 46 cm are stepped down in one frame, 50 and 60 are fallen; on landing mid-frame the character still covers the frame's full walking distance |
 | `edges.ues` | characters at rest perched on a platform's corner 10–20.5 cm past it; characters walking off at 0.5 cm a frame over 200 and 30 cm drops | a character stands on the corner, however steep the contact with its rounded bottom, until the corner is less than 0.15 cm inside its rim; then it falls or steps down |
 | `edge_limit.ues`, `edge_limit_fine.ues` | the same limit for capsule radii 10, 20 and 40, in steps of 0.01 cm | 0.15 cm inside the rim stands, 0.14 falls, for all three radii |
+| `air_control.ues` | fifteen characters falling in open space with different `AirControl`, `MaxAcceleration`, `MaxWalkSpeed`, `FallingLateralFriction`, `BrakingDecelerationFalling`, starting `Velocity` and input | falling, horizontal velocity follows the walking rules with `FallingLateralFriction` and `BrakingDecelerationFalling` (both 0 by default) in place of the ground's, and `MaxAcceleration × AirControl` (0.05) as acceleration, doubled up to full control below 25 cm/s; a falling character moves by the average of its old and new velocity each frame |
 | `projectile_settle.ues` | balls dropped onto a floor from 1–100 cm; balls resting on it given 30–300 cm/s along it | bounces end below 5 cm/s, as in unrealrs; a sliding ball loses 20% of its speed at the first contact, then 0.2 × 980 cm/s² (3.267 cm/s a frame), and stops on the frame it would drop below 5 cm/s; it rests about 0.1 cm above the floor |
 | `acceleration.ues` | nine characters with different `MaxAcceleration`, `GroundFriction`, `BrakingDecelerationWalking` and `MaxWalkSpeed` speeding up, letting go, reversing, turning 90° and walking at half input | speed rises by `MaxAcceleration` × input length (2048 cm/s² by default) up to `MaxWalkSpeed` × input length; with input, friction turns the velocity toward it (`v -= (v − dir·|v|) · min(GroundFriction·dt, 1)`) before acceleration is added; without input, speed falls by `GroundFriction × 2 × speed + BrakingDecelerationWalking` per second |
 | `overspeed.ues` | characters at 600 cm/s switched to half input (a 300 cm/s cap) along, at 45° to, across and against their motion, under three frictions | over the cap they brake as without input, with acceleration added; braking stops at the cap only if the velocity points at all along the input |
@@ -59,10 +60,11 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 
 | scene | largest location error | first frame beyond tolerance |
 |---|---|---|
-| `examples/walk.ues` | 124 cm | 66 (reaches the wall) |
+| `examples/walk.ues` | 2.0 cm | 67 (reaches the wall) |
 | `probes/acceleration.ues` | 2.5 cm | 353 (`Fast`, see open difference 1) |
 | `probes/overspeed.ues` | 0.0001 cm | none |
 | `probes/braking_stop.ues` | 0.0001 cm | none |
+| `probes/air_control.ues` | 0.0003 cm | none |
 | `probes/floor_band.ues` | 0 | none |
 | `probes/floor_reach.ues` | 0 | none |
 | `probes/ledges.ues` | 1.0 cm | 62 (reaches the ramp) |
@@ -74,8 +76,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/projectile_slide.ues` | 4.7 cm | 1 |
 
 In `walk.ues` the Hero matches exactly while it speeds up and walks (frames 1–65). At the wall it stops
-short and creeps up to it (open differences 2 and 3), and after the jump Unreal keeps steering it in the air,
-which unrealrs does not (open difference 5); that is most of the 124 cm.
+short and creeps up to it, and slides along it slightly faster than unrealrs (open differences 2 and 3);
+the 2 cm by the end follows from that.
 Characters that fall past an edge slide off its corner; Unreal leaves them a steady 6.6 cm/s
 outward, while unrealrs keeps adding to it, 0.44 cm apart after 20 frames. That is how a blocked
 falling move is deflected, part of open difference 3.
@@ -101,5 +103,3 @@ Open differences:
 4. **Projectiles and KillZ.** Characters are destroyed the frame after the one that carries them below
    `kill_z` (`walk.ues`: frame 216), and unrealrs does the same. No recorded scene has carried a
    projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.
-5. **Air control.** A falling Unreal character with input keeps accelerating sideways (in `walk.ues` it
-   drifts 64 cm away from the wall and gains speed along it); unrealrs keeps its take-off velocity.

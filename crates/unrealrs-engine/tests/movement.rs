@@ -168,6 +168,28 @@ fn character_stops_at_a_wall_and_slides_along_it() {
 }
 
 #[test]
+fn character_jumping_while_pressed_against_a_wall_still_rises() {
+    // Air control pushes it into the wall at a very shallow angle; that move must
+    // stop at the wall rather than end inside it, which would pin it there.
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 2000.0);
+    solid_box(
+        &mut w,
+        "Wall",
+        at(310.0, 0.0, 200.0),
+        Vector::new(10.0, 1000.0, 200.0),
+    );
+    walk(&mut w, hero, 1.0, 0.0, 60);
+    walk(&mut w, hero, 1.0, 1.0, 45);
+    w.component_mut::<CharacterMovementComponent>(hero)
+        .unwrap()
+        .jump_pressed = true;
+    walk(&mut w, hero, 1.0, 1.0, 20);
+    let loc = w.location(hero);
+    assert!(loc.z > 120.0 && loc.x <= 280.0, "{loc:?}");
+}
+
+#[test]
 fn character_walks_off_a_ledge_and_falls_out_of_the_world() {
     let mut w = World::new();
     w.settings.kill_z = -400.0;
@@ -537,6 +559,69 @@ fn character_beyond_floor_reach_starts_out_falling() {
     assert!(movement(&w, hero).falling);
     let fell = 50.0 + 47.5 - w.location(hero).z;
     assert!((fell - 0.5 * 980.0 * DT * DT).abs() < 1e-9, "fell {fell}");
+}
+
+fn falling_hero(w: &mut World, set: impl FnOnce(&mut CharacterMovementComponent)) -> ActorId {
+    let hero = w.spawn("Pawn", at(0.0, 0.0, 0.0), Some("Hero")).unwrap();
+    w.add_component(
+        hero,
+        ShapeComponent::capsule(20.0, 50.0).with_response(BLOCK),
+    );
+    let mut movement = CharacterMovementComponent::default();
+    set(&mut movement);
+    w.add_component(hero, movement);
+    hero
+}
+
+#[test]
+fn falling_character_is_steered_under_air_control() {
+    // UE 5.8.4 (conformance/unreal/probes/air_control.ues), falling with no floor below.
+    // Default air control is 0.05 of MaxAcceleration, doubled below 25 cm/s.
+    let mut w = World::new();
+    let hero = falling_hero(&mut w, |m| m.walk_input = Vector::new(1.0, 0.0, 0.0));
+    let mut speeds = Vec::new();
+    for _ in 0..9 {
+        w.tick(DT);
+        speeds.push(ground_speed(&w, hero));
+    }
+    let step = 2048.0 * 0.05 * DT;
+    assert!(
+        (speeds[7] - 16.0 * step).abs() < 1e-9,
+        "boosted to 23.9 + 3.4: {speeds:?}"
+    );
+    assert!(
+        (speeds[8] - 17.0 * step).abs() < 1e-9,
+        "unboosted above 25: {speeds:?}"
+    );
+    // The move is by the average of the old and new velocity: the first frame
+    // covers half a step's worth.
+    let mut w = World::new();
+    let hero = falling_hero(&mut w, |m| {
+        m.walk_input = Vector::new(1.0, 0.0, 0.0);
+        m.air_control = 1.0;
+    });
+    w.tick(DT);
+    assert!((w.location(hero).x - 0.5 * 2048.0 * DT * DT).abs() < 1e-9);
+    // Over the speed cap it coasts: air braking and friction default to zero.
+    let mut w = World::new();
+    let hero = falling_hero(&mut w, |m| {
+        m.walk_input = Vector::new(1.0, 0.0, 0.0);
+        m.air_control = 1.0;
+        m.velocity = Vector::new(1000.0, 0.0, 0.0);
+    });
+    for _ in 0..30 {
+        w.tick(DT);
+    }
+    assert!((ground_speed(&w, hero) - 1000.0).abs() < 1e-9);
+    // With FallingLateralFriction it brakes like walking: 600 → 560 → 522.67.
+    let mut w = World::new();
+    let hero = falling_hero(&mut w, |m| {
+        m.velocity = Vector::new(600.0, 0.0, 0.0);
+        m.falling_lateral_friction = 2.0;
+    });
+    w.tick(DT);
+    w.tick(DT);
+    assert!((ground_speed(&w, hero) - 560.0 * (1.0 - 4.0 * DT)).abs() < 1e-9);
 }
 
 #[test]

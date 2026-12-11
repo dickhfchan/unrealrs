@@ -634,6 +634,19 @@ impl World {
         self.cast(&mover, start.translation, end - start.translation, ignore)
     }
 
+    /// How far (cm) a mover may end up overlapping a shape and still count as
+    /// only touching it.
+    const TOUCHING: f64 = 1e-3;
+
+    /// Whether `mover`, moved by `delta`, overlaps `solid` by more than `TOUCHING`
+    /// (it still does after backing out that far along `normal`).
+    fn ends_inside(solid: &Solid, mover: &Solid, delta: Vector, normal: Vector) -> bool {
+        let backed_out = mover.translated(delta + normal * Self::TOUCHING);
+        solid
+            .sweep(&backed_out, delta)
+            .is_some_and(|(time, _)| time == 0.0)
+    }
+
     /// Sweeps `mover` by `delta`; `origin` is the point whose position `Hit::location` reports.
     fn cast(
         &self,
@@ -661,7 +674,12 @@ impl World {
                 // reports a normal straight back along `delta`, so it still blocks.)
                 // At an exactly tangent contact the solved normal carries rounding
                 // error (about 2e-4 seen), hence the tolerance of about 0.06 degrees.
-                if normal.dot(delta) > -1e-3 * delta.size() {
+                // A move that really does go into the shape at such a shallow angle
+                // (ending more than `TOUCHING` inside it) still blocks, so as not to
+                // leave the mover stuck inside.
+                if normal.dot(delta) > -1e-3 * delta.size()
+                    && !(time > 0.0 && Self::ends_inside(&solid, mover, delta, normal))
+                {
                     continue;
                 }
                 if best.is_none_or(|b| time < b.time) {

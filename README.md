@@ -127,7 +127,7 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, walking, falling, floors, ledges, standing on edges and KillZ, and bouncing and sliding projectiles. Behaviour learned from
+  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges and KillZ, and bouncing and sliding projectiles. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
@@ -135,8 +135,8 @@ not "a drop-in replacement for Unreal".
 - Shape components have a transform relative to the actor, but components cannot be attached to each other.
 - An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
   inside each other are not pushed apart.
-- Character movement has no step-up, air control, crouching or swimming, and does not ride moving floors.
-  Walking acceleration and braking follow Unreal's walking settings, fitted to recordings, but there is
+- Character movement has no step-up, crouching or swimming, and does not ride moving floors.
+  Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings, but there is
   no separate braking friction (`bUseSeparateBrakingFriction`).
 - Bounces use one restitution and one friction factor, and a ball whose bounces die out slides to a stop;
   there is no rolling or angular motion.
@@ -149,7 +149,7 @@ not "a drop-in replacement for Unreal".
 ## Suggested next steps
 
 1. Derive, from recordings, where Unreal stops a blocked move (see `conformance/unreal/README.md`).
-2. Character movement closer to Unreal's: step-up, air control.
+2. Character movement closer to Unreal's: step-up.
 3. Component-to-component attachment.
 4. Rigid-body dynamics (rotation, resting contact, stacking).
 5. Only then: decide whether `.uasset` import is worth its cost.

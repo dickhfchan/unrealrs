@@ -18,7 +18,7 @@ class ACharacter;
  * Supported script subset: set kill_z/gravity_z; spawn Actor/StaticMeshActor
  * with box=, capsule= or radius=, collision=, lifespan=, and projectile vel=,
  * gravity=, bounce=; spawn Pawn with capsule= collision=block walk= and character movement
- * properties by their Unreal names (MaxAcceleration=2048, GroundFriction=8, ...); attach;
+ * properties by their Unreal names (MaxAcceleration=2048, Velocity=600,0,0, ...); attach;
  * input walk=/jump=; run <frames>. gamemode, PlayerStart, trace and dump are
  * skipped. Anything else stops the run with an error.
  *

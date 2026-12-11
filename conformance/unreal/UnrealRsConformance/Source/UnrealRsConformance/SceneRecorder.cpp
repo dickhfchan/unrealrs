@@ -270,6 +270,16 @@ bool ASceneRecorder::SetMovementProperty(UCharacterMovementComponent* Movement, 
 		Bool->SetPropertyValue_InContainer(Movement, Value == TEXT("true"));
 		return true;
 	}
+	if (FStructProperty* Struct = CastField<FStructProperty>(Property))
+	{
+		FVector Vector;
+		if (Struct->Struct != TBaseStructure<FVector>::Get() || !ParseNumbers(Value, 3, Vector))
+		{
+			return false;
+		}
+		*Struct->ContainerPtrToValuePtr<FVector>(Movement) = Vector;
+		return true;
+	}
 	if (!ParseNumber(Value, V))
 	{
 		return false;
