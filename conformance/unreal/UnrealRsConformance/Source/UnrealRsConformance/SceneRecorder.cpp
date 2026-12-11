@@ -277,12 +277,22 @@ bool ASceneRecorder::SetMovementProperty(UCharacterMovementComponent* Movement, 
 	if (FStructProperty* Struct = CastField<FStructProperty>(Property))
 	{
 		FVector Vector;
-		if (Struct->Struct != TBaseStructure<FVector>::Get() || !ParseNumbers(Value, 3, Vector))
+		if (!ParseNumbers(Value, 3, Vector))
 		{
 			return false;
 		}
-		*Struct->ContainerPtrToValuePtr<FVector>(Movement) = Vector;
-		return true;
+		if (Struct->Struct == TBaseStructure<FVector>::Get())
+		{
+			*Struct->ContainerPtrToValuePtr<FVector>(Movement) = Vector;
+			return true;
+		}
+		if (Struct->Struct == TBaseStructure<FRotator>::Get())
+		{
+			// pitch,yaw,roll, as rot= on spawn.
+			*Struct->ContainerPtrToValuePtr<FRotator>(Movement) = FRotator(Vector.X, Vector.Y, Vector.Z);
+			return true;
+		}
+		return false;
 	}
 	if (!ParseNumber(Value, V))
 	{

@@ -1,0 +1,49 @@
+# Characters turning to face their acceleration (bOrientRotationToMovement) at
+# RotationRate: rates, turn sizes and directions, the +-180 wrap, analog input,
+# letting go, falling, a tilted start (in the air, levelling out before it lands),
+# and the property off.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Pawn Def loc=-6000,-7000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true
+spawn Pawn R90 loc=-6000,-6000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,90,0
+spawn Pawn R720 loc=-6000,-5000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,720,0
+spawn Pawn R0 loc=-6000,-4000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,0,0
+spawn Pawn Rneg loc=-6000,-3000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,-1,0
+spawn Pawn T180 loc=-6000,-2000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,200,0
+spawn Pawn T135 loc=-6000,-1000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,200,0
+spawn Pawn Tm90 loc=-6000,0,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,200,0
+spawn Pawn Tm135 loc=-6000,1000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,200,0
+spawn Pawn Wrap loc=-6000,2000,52.15 rot=0,170,0 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,100,0
+spawn Pawn Analog loc=-6000,3000,52.15 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,200,0
+spawn Pawn Diag loc=-6000,4000,52.15 rot=0,-30,0 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,200,0
+spawn Pawn Tilt loc=-6000,5000,800 rot=20,0,30 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=45,360,90
+spawn Pawn Off loc=-6000,6000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn Fall loc=-6000,7000,800 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=0,200,0
+run 10
+input Def walk=0,1
+input R90 walk=0,1
+input R720 walk=0,1
+input R0 walk=0,1
+input Rneg walk=0,1
+input T180 walk=-1,0
+input T135 walk=-1,1
+input Tm90 walk=0,-1
+input Tm135 walk=-1,-1
+input Wrap walk=-1,-0.2
+input Analog walk=0,0.1
+input Diag walk=1,1
+input Tilt walk=1,0
+input Off walk=0,1
+input Fall walk=0,1
+run 30
+input Def walk=0,0
+input R90 walk=0,0
+input T180 walk=1,0
+input T135 walk=0,0
+input Analog walk=0.1,0
+input Diag walk=0,0
+run 30
+input Def walk=1,0
+input R90 walk=-1,0
+input Diag walk=-1,-1
+run 60

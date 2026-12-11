@@ -452,6 +452,13 @@ pub struct CharacterMovementComponent {
     pub braking_deceleration_falling: f64,
     pub jump_z_velocity: f64,
     pub gravity_scale: f64,
+    /// Turn the character toward its acceleration, the direction of its input,
+    /// at `rotation_rate` (`bOrientRotationToMovement`).
+    pub orient_rotation_to_movement: bool,
+    /// Degrees per second for pitch, yaw and roll (x, y, z) when orienting to
+    /// movement; 0 never turns that axis, a negative rate turns it at once
+    /// (`RotationRate`).
+    pub rotation_rate: Vector,
     /// Falling rather than walking (`MOVE_Falling`). On its first tick a
     /// character walks if a floor is within `FLOOR_REACH`, and falls otherwise.
     pub falling: bool,
@@ -481,6 +488,8 @@ impl Default for CharacterMovementComponent {
             braking_deceleration_falling: 0.0,
             jump_z_velocity: 420.0,
             gravity_scale: 1.0,
+            orient_rotation_to_movement: false,
+            rotation_rate: Vector::new(0.0, 360.0, 0.0),
             falling: true,
             jump_pressed: false,
             last_blocker: None,
@@ -870,6 +879,52 @@ impl CharacterMovementComponent {
     }
 }
 
+/// `current` turned toward `target` (degrees) by at most `step`, the shorter way
+/// round. Exactly half a turn away goes the negative way (UE 5.8.4,
+/// `conformance/unreal/probes/orient_rotation.ues`: `T180` and `Diag` both turn
+/// toward lower yaw). A negative `step` arrives at once; zero stays put.
+fn turn_toward(current: f64, target: f64, step: f64) -> f64 {
+    if step < 0.0 {
+        return target;
+    }
+    let delta = (target - current + 180.0).rem_euclid(360.0) - 180.0;
+    if delta.abs() <= step {
+        current + delta
+    } else {
+        current + step * delta.signum()
+    }
+}
+
+impl CharacterMovementComponent {
+    /// `bOrientRotationToMovement`, as UE 5.8.4 does it
+    /// (`conformance/unreal/probes/orient_rotation.ues`): yaw turns toward the
+    /// input direction at `rotation_rate`, walking or falling, and holds while
+    /// there is no input even if the character is still moving; pitch and roll
+    /// turn back to level at their own rates, input or not.
+    fn orient_to_movement(&self, owner: ActorId, world: &mut World, dt: f64) {
+        let transform = world.world_transform(owner);
+        let now = transform.rotation.rotator();
+        let input = Vector::new(self.walk_input.x, self.walk_input.y, 0.0);
+        let yaw = if input.size() > 0.0 {
+            input.y.atan2(input.x).to_degrees()
+        } else {
+            now.yaw
+        };
+        let rate = self.rotation_rate * dt;
+        let next = Rotator::new(
+            turn_toward(now.pitch, 0.0, rate.x),
+            turn_toward(now.yaw, yaw, rate.y),
+            turn_toward(now.roll, 0.0, rate.z),
+        );
+        if next.pitch != now.pitch || next.yaw != now.yaw || next.roll != now.roll {
+            world.set_world_transform(
+                owner,
+                Transform::new(next, transform.translation, transform.scale),
+            );
+        }
+    }
+}
+
 impl Component for CharacterMovementComponent {
     fn type_name(&self) -> &'static str {
         "CharacterMovementComponent"
@@ -892,6 +947,9 @@ impl Component for CharacterMovementComponent {
             world.log(format!("Jump {}", world.actor_name(owner)));
         }
         self.jump_pressed = false;
+        if self.orient_rotation_to_movement {
+            self.orient_to_movement(owner, world, dt);
+        }
         if self.falling {
             self.fall(owner, world, dt);
         } else {
@@ -915,6 +973,8 @@ impl Component for CharacterMovementComponent {
         "BrakingDecelerationFalling" => braking_deceleration_falling,
         "JumpZVelocity" => jump_z_velocity,
         "GravityScale" => gravity_scale,
+        "bOrientRotationToMovement" => orient_rotation_to_movement,
+        "RotationRate" => rotation_rate,
         "bFalling" => falling,
         "bPressedJump" => jump_pressed,
     }

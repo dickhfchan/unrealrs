@@ -935,3 +935,41 @@ fn a_ball_pushed_along_the_floor_it_rests_on_slides_at_once() {
         assert!((got - want).abs() < 1e-5, "{xs:?}");
     }
 }
+
+fn yaw(w: &World, id: ActorId) -> f64 {
+    w.world_transform(id).rotation.rotator().yaw
+}
+
+#[test]
+fn character_turns_toward_its_input_at_its_rotation_rate() {
+    // UE 5.8.4 (conformance/unreal/probes/orient_rotation.ues).
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 4000.0);
+    let cmc = w.component_mut::<CharacterMovementComponent>(hero).unwrap();
+    cmc.orient_rotation_to_movement = true;
+    // The default rate is 360 deg/s: 6 degrees a frame, stopping on the target.
+    walk(&mut w, hero, 0.0, 1.0, 1);
+    assert!((yaw(&w, hero) - 6.0).abs() < 1e-9);
+    walk(&mut w, hero, 0.0, 1.0, 20);
+    assert!((yaw(&w, hero) - 90.0).abs() < 1e-9);
+    // Without input it holds its yaw, though still moving.
+    walk(&mut w, hero, 0.0, 0.0, 5);
+    assert!(ground_speed(&w, hero) > 0.0);
+    assert!((yaw(&w, hero) - 90.0).abs() < 1e-9);
+    // Exactly half a turn away goes the negative way.
+    walk(&mut w, hero, 0.0, -1.0, 1);
+    assert!((yaw(&w, hero) - 84.0).abs() < 1e-9);
+    // A negative rate turns at once.
+    let cmc = w.component_mut::<CharacterMovementComponent>(hero).unwrap();
+    cmc.rotation_rate = Vector::new(0.0, -1.0, 0.0);
+    walk(&mut w, hero, 1.0, 1.0, 1);
+    assert!((yaw(&w, hero) - 45.0).abs() < 1e-9);
+}
+
+#[test]
+fn character_without_orient_rotation_keeps_its_yaw() {
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 4000.0);
+    walk(&mut w, hero, 0.0, 1.0, 30);
+    assert_eq!(yaw(&w, hero), 0.0);
+}

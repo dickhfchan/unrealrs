@@ -32,7 +32,8 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   names, with that relative transform. Each such shape is recorded every frame as `Actor.Name`,
   after the actors, from its world transform.
 - `Pawn` + `capsule=` + `walk=` becomes a stock `ACharacter` with no controller. Any other key that
-  names a `UCharacterMovementComponent` property (`MaxAcceleration=500`, `Velocity=600,0,0`, ...)
+  names a `UCharacterMovementComponent` property (`MaxAcceleration=500`, `Velocity=600,0,0`,
+  `bOrientRotationToMovement=true`, `RotationRate=0,90,0` as pitch,yaw,roll, ...)
   sets it; unrealrs reads the same names.
 - `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
@@ -60,6 +61,7 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 | `blocked_projectile.ues` | balls without `bounce=` moving 0.5–100 cm a frame into a wall, head-on and at 30–80°, as spheres, boxes and capsules, and falling onto a floor | a blocked move stops short of the contact, back along the move, by a tenth of the move's length (at least 0.1, at most 1 cm) plus a thousandth of it: 1.01 cm for 10 cm a frame, whatever the angle or shape; nearer than that, it does not move |
 | `blocked_pullback.ues` | that pull-back for moves of 0.3–1000 cm, and the smallest advance still made | 0.1003 cm at 0.3, 0.1515 at 1.5, 0.707 at 7, 1.015 at 15, 2.0 at 1000; 0.000399 cm of advance is not made, 0.0005 is |
 | `blocked_walk.ues` | characters at full speed (0.5–20 cm a frame) walking into a wall from 0.02–9.9 cm away, at 30–60° to it, and into a 60 cm step and a 60° ramp | each blocked move stops short as above; the rest of the move is then made again (lifted, as a step-up) and stops short again, sliding along the wall if at an angle; the velocity becomes the ground covered, so the character creeps up to about 0.1006 cm from the wall |
+| `orient_rotation.ues` | characters with `bOrientRotationToMovement` turning 90°, 135° and 180° either way, across ±180°, under rates of 0, 90, 200, 360 (default), 720 and −1 deg/s, with analog input, letting go, falling, starting tilted, and with the property off | yaw turns toward the input direction (not the velocity) by `RotationRate.Yaw × dt` a frame, the shorter way, stopping exactly on it; exactly half a turn goes toward lower yaw; with no input yaw holds though the character is still moving; pitch and roll level out at their own rates, input or not; 0 never turns, a negative rate turns at once; the same while falling; off, the character never turns |
 | `attach_components.ues` | shapes added to actors, chained three deep with rotation, offset and uniform or non-uniform scale, on still and moving actors; blocking shapes carried ahead of, behind and on overlap-only or shapeless actors moving into a wall | every shape's world transform is its relative transform composed up the chain; only the actor's own (root) shape is swept: a blocking shape attached to it passes into the wall, and an actor whose root does not block passes through. Other movers still stop at an attached blocking shape |
 
 These are observations of a black box: unrealrs is clean-room (see the top-level README), so its
@@ -90,6 +92,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/blocked_pullback.ues` | 0.0001 cm | none |
 | `probes/blocked_walk.ues` | 0.81 cm | 6 (open difference 1) |
 | `probes/attach_components.ues` | 0.0001 cm | none |
+| `probes/orient_rotation.ues` | 0.0001 cm, 0.0003° | none |
 | `examples/lob.ues` | 0.0001 cm | none |
 | `probes/projectile_settle.ues` | 0.0001 cm | none |
 | `probes/projectile_slide.ues` | 0.0001 cm | none |
@@ -133,3 +136,8 @@ Open differences:
 3. **Projectiles and KillZ.** Characters are destroyed the frame after the one that carries them below
    `kill_z` (`walk.ues`: frame 216), and unrealrs does the same. No recorded scene has carried a
    projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.
+
+4. **Tilted characters on the ground.** A character spawned standing on a floor with pitch 20° and
+   roll 30° stays at its upright standing height in Unreal (52.15 cm) while it levels out; unrealrs
+   sweeps its capsule tilted and sits it up to 5 cm lower. `orient_rotation.ues` therefore starts its
+   tilted character in the air.
