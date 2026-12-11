@@ -578,29 +578,76 @@ impl World {
 
     /// The actor's collision shapes placed in world space.
     fn solids(&self, id: ActorId) -> Vec<(Solid, CollisionResponse)> {
+        self.shapes(id)
+            .into_iter()
+            .filter_map(|(shape, placed)| {
+                Some((Solid::new(&shape.shape, &placed?), shape.response))
+            })
+            .collect()
+    }
+
+    /// The actor's shape components with their world transforms, in order. A
+    /// shape attached to another follows it; one whose parent chain is broken
+    /// (a missing name, or a cycle from a loaded scene) has no transform.
+    fn shapes(&self, id: ActorId) -> Vec<(&ShapeComponent, Option<Transform>)> {
         let Some(actor) = self.raw(id) else {
             return Vec::new();
         };
         let world = self.world_transform(id);
-        actor
+        let shapes: Vec<&ShapeComponent> = actor
             .components
             .iter()
             .flatten()
             .filter_map(|c| {
                 let any: &dyn Any = c.as_ref();
-                let shape = any.downcast_ref::<ShapeComponent>()?;
-                let placed = shape.relative.compose(&world);
-                Some((Solid::new(&shape.shape, &placed), shape.response))
+                any.downcast_ref::<ShapeComponent>()
             })
+            .collect();
+        let placed = |start: &ShapeComponent| -> Option<Transform> {
+            let mut chain = vec![start];
+            while !chain[chain.len() - 1].attach_parent.is_empty() {
+                let wanted = &chain[chain.len() - 1].attach_parent;
+                let parent = shapes
+                    .iter()
+                    .find(|s| !s.name.is_empty() && s.name.eq_ignore_ascii_case(wanted))?;
+                if chain.len() > shapes.len() {
+                    return None;
+                }
+                chain.push(parent);
+            }
+            Some(
+                chain
+                    .iter()
+                    .rev()
+                    .fold(world, |parent, s| s.relative.compose(&parent)),
+            )
+        };
+        shapes.iter().map(|s| (*s, placed(s))).collect()
+    }
+
+    /// The names of the actor's named shape components.
+    pub fn shape_names(&self, id: ActorId) -> Vec<String> {
+        self.shapes(id)
+            .into_iter()
+            .filter(|(s, _)| !s.name.is_empty())
+            .map(|(s, _)| s.name.clone())
             .collect()
     }
 
-    /// The actor's first blocking shape, in world space: the one swept when it moves.
+    /// The actor's own shape (its first unnamed one, the root), in world space,
+    /// if it blocks: the one swept when it moves. Shapes added to the actor are
+    /// carried along without being swept, and an actor whose own shape does not
+    /// block moves through everything (UE 5.8.4,
+    /// `conformance/unreal/probes/attach_components.ues`).
     fn blocking_solid(&self, id: ActorId) -> Option<Solid> {
-        self.solids(id)
+        let (shape, placed) = self
+            .shapes(id)
             .into_iter()
-            .find(|(_, response)| *response == CollisionResponse::Block)
-            .map(|(solid, _)| solid)
+            .find(|(s, _)| s.name.is_empty())?;
+        if shape.response != CollisionResponse::Block {
+            return None;
+        }
+        Some(Solid::new(&shape.shape, &placed?))
     }
 
     /// `LineTraceSingle`: the first blocking shape between `start` and `end`.
@@ -1176,6 +1223,27 @@ impl World {
                 ))
             })
             .collect();
+        // Named shapes follow the actors, as `Actor.Name`.
+        let shapes = self.actor_ids().into_iter().flat_map(|id| {
+            let owner = self.actor_name(id);
+            self.shapes(id)
+                .into_iter()
+                .filter(|(s, _)| !s.name.is_empty())
+                .filter_map(move |(s, t)| {
+                    let t = t?;
+                    let r = t.rotation.rotator();
+                    Some(format!(
+                        "{}:{{\"loc\":{},\"rot\":[{},{},{}]}}",
+                        json_str(&format!("{owner}.{}", s.name)),
+                        t.translation.to_json(),
+                        num(r.pitch),
+                        num(r.yaw),
+                        num(r.roll)
+                    ))
+                })
+                .collect::<Vec<_>>()
+        });
+        let actors: Vec<String> = actors.into_iter().chain(shapes).collect();
         format!(
             "{{\"frame\":{},\"time\":{},\"actors\":{{{}}}}}",
             self.frame,

@@ -206,6 +206,10 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 	{
 		return Attach(Tokens);
 	}
+	if (Command == TEXT("add"))
+	{
+		return Add(Tokens);
+	}
 	if (Command == TEXT("gamemode") || Command == TEXT("trace") || Command == TEXT("dump"))
 	{
 		// These move nothing; `gamemode` would add framework actors the recorder does not
@@ -309,6 +313,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 
 	FVector Location = FVector::ZeroVector;
 	FVector Rotation = FVector::ZeroVector;
+	FVector Scale = FVector::OneVector;
 	FVector Box = FVector::ZeroVector;
 	FVector Capsule = FVector::ZeroVector;
 	FVector Walk = FVector::ZeroVector;
@@ -328,6 +333,11 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		bool bOk = true;
 		if (Key == TEXT("loc")) { bOk = ParseNumbers(Value, 3, Location); }
 		else if (Key == TEXT("rot")) { bOk = ParseNumbers(Value, 3, Rotation); }
+		else if (Key == TEXT("scale"))
+		{
+			double S;
+			bOk = ParseNumber(Value, S) ? (Scale = FVector(S), true) : ParseNumbers(Value, 3, Scale);
+		}
 		else if (Key == TEXT("box")) { bOk = bHasBox = ParseNumbers(Value, 3, Box); }
 		else if (Key == TEXT("capsule")) { bOk = bHasCapsule = ParseNumbers(Value, 2, Capsule); }
 		else if (Key == TEXT("radius")) { bOk = bHasRadius = ParseNumber(Value, Radius); }
@@ -358,7 +368,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	else if (Collision == TEXT("ignore")) { Profile = UCollisionProfile::NoCollision_ProfileName; }
 	else { return false; }
 
-	const FTransform Transform(FRotator(Rotation.X, Rotation.Y, Rotation.Z), Location);
+	const FTransform Transform(FRotator(Rotation.X, Rotation.Y, Rotation.Z), Location, Scale);
 	FActorSpawnParameters Params;
 	Params.Name = FName(*Name);
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -511,6 +521,112 @@ bool ASceneRecorder::Attach(const TArray<FString>& Tokens)
 	return Child->AttachToActor(Parent, FAttachmentTransformRules::KeepWorldTransform);
 }
 
+bool ASceneRecorder::Add(const TArray<FString>& Tokens)
+{
+	// add <Actor> <Name> box=|radius=|capsule= [loc=] [rot=] [scale=] [collision=] [parent=<Name>]
+	if (Tokens.Num() < 4)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("add: expected 'add <Actor> <Name> <shape> ...'"));
+		return false;
+	}
+	AActor* Actor = nullptr;
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Actors)
+	{
+		if (Pair.Key == Tokens[1]) { Actor = Pair.Value.Get(); }
+	}
+	if (!Actor || !Actor->GetRootComponent())
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("add: '%s' was not spawned by the script"), *Tokens[1]);
+		return false;
+	}
+	const FString Name = Tokens[2];
+	FVector Location = FVector::ZeroVector, Rotation = FVector::ZeroVector, Scale = FVector::OneVector;
+	FVector Box = FVector::ZeroVector, Capsule = FVector::ZeroVector;
+	double Radius = 0.0;
+	FString Collision = TEXT("overlap"), ParentName;
+	int32 Shapes = 0;
+	for (int32 i = 3; i < Tokens.Num(); ++i)
+	{
+		FString Key, Value;
+		if (!SplitPair(Tokens[i], Key, Value))
+		{
+			return false;
+		}
+		bool bOk = true;
+		if (Key == TEXT("loc")) { bOk = ParseNumbers(Value, 3, Location); }
+		else if (Key == TEXT("rot")) { bOk = ParseNumbers(Value, 3, Rotation); }
+		else if (Key == TEXT("scale"))
+		{
+			double S;
+			bOk = ParseNumber(Value, S) ? (Scale = FVector(S), true) : ParseNumbers(Value, 3, Scale);
+		}
+		else if (Key == TEXT("box")) { bOk = ParseNumbers(Value, 3, Box); ++Shapes; }
+		else if (Key == TEXT("capsule")) { bOk = ParseNumbers(Value, 2, Capsule); ++Shapes; }
+		else if (Key == TEXT("radius")) { bOk = ParseNumber(Value, Radius); ++Shapes; }
+		else if (Key == TEXT("collision")) { Collision = Value; }
+		else if (Key == TEXT("parent")) { ParentName = Value; }
+		else
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("add: '%s' is not supported by the recorder"), *Key);
+			return false;
+		}
+		if (!bOk)
+		{
+			return false;
+		}
+	}
+	if (Shapes != 1)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("add: give exactly one of box=, capsule=, radius="));
+		return false;
+	}
+	FName Profile;
+	if (Collision == TEXT("block")) { Profile = UCollisionProfile::BlockAll_ProfileName; }
+	else if (Collision == TEXT("overlap")) { Profile = TEXT("OverlapAll"); }
+	else if (Collision == TEXT("ignore")) { Profile = UCollisionProfile::NoCollision_ProfileName; }
+	else { return false; }
+
+	USceneComponent* Parent = Actor->GetRootComponent();
+	if (!ParentName.IsEmpty())
+	{
+		TWeakObjectPtr<USceneComponent>* Found = Components.Find(Tokens[1] + TEXT(".") + ParentName);
+		if (!Found || !Found->IsValid())
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("add: '%s' has no component '%s'"), *Tokens[1], *ParentName);
+			return false;
+		}
+		Parent = Found->Get();
+	}
+	UShapeComponent* Shape = nullptr;
+	if (Box != FVector::ZeroVector)
+	{
+		UBoxComponent* B = NewObject<UBoxComponent>(Actor, FName(*Name));
+		B->SetBoxExtent(Box, false);
+		Shape = B;
+	}
+	else if (Capsule != FVector::ZeroVector)
+	{
+		UCapsuleComponent* C = NewObject<UCapsuleComponent>(Actor, FName(*Name));
+		C->SetCapsuleSize(Capsule.X, Capsule.Y, false);
+		Shape = C;
+	}
+	else
+	{
+		USphereComponent* S = NewObject<USphereComponent>(Actor, FName(*Name));
+		S->SetSphereRadius(Radius, false);
+		Shape = S;
+	}
+	Shape->SetMobility(EComponentMobility::Movable);
+	Shape->SetCollisionProfileName(Profile);
+	Shape->SetupAttachment(Parent);
+	Shape->SetRelativeTransform(FTransform(FRotator(Rotation.X, Rotation.Y, Rotation.Z), Location, Scale));
+	Shape->RegisterComponent();
+	Actor->AddInstanceComponent(Shape);
+	Components.Add(Tokens[1] + TEXT(".") + Name, Shape);
+	ComponentOrder.Add(Tokens[1] + TEXT(".") + Name);
+	return true;
+}
+
 bool ASceneRecorder::Input(const TArray<FString>& Tokens)
 {
 	if (Tokens.Num() < 2)
@@ -562,6 +678,18 @@ void ASceneRecorder::RecordFrame()
 		const FVector L = Actor->GetActorLocation();
 		const FRotator R = Actor->GetActorRotation();
 		Poses.Add(FString::Printf(TEXT("\"%s\":{\"loc\":[%s,%s,%s],\"rot\":[%s,%s,%s]}"), *Pair.Key,
+			*Num(L.X), *Num(L.Y), *Num(L.Z), *Num(R.Pitch), *Num(R.Yaw), *Num(R.Roll)));
+	}
+	for (const FString& Key : ComponentOrder)
+	{
+		const USceneComponent* Component = Components.FindRef(Key).Get();
+		if (!IsValid(Component) || !IsValid(Component->GetOwner()))
+		{
+			continue;
+		}
+		const FVector L = Component->GetComponentLocation();
+		const FRotator R = Component->GetComponentRotation();
+		Poses.Add(FString::Printf(TEXT("\"%s\":{\"loc\":[%s,%s,%s],\"rot\":[%s,%s,%s]}"), *Key,
 			*Num(L.X), *Num(L.Y), *Num(L.Z), *Num(R.Pitch), *Num(R.Yaw), *Num(R.Roll)));
 	}
 	Recording.Add(FString::Printf(TEXT("{\"frame\":%lld,\"time\":%s,\"actors\":{%s}}"),

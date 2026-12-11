@@ -1,0 +1,32 @@
+# Component attachment: shapes added to actors, attached to the actor or to each
+# other, recorded as Actor.Name.
+# Static chains: rotation, offset and scale composed through three levels.
+spawn Actor Base loc=0,0,500 rot=0,90,0 box=10,10,10
+add Base C1 box=5,5,5 loc=50,0,0 rot=0,45,0
+add Base C2 radius=5 parent=C1 loc=0,30,0 rot=30,0,0 scale=0.5
+add Base C3 capsule=5,10 parent=C2 loc=10,10,10 rot=0,0,20
+spawn Actor Skew loc=0,500,500 rot=10,20,30 scale=1,2,3 box=10,10,10
+add Skew S1 box=5,5,5 loc=20,10,5 rot=0,60,0 scale=2,1,0.5
+add Skew S2 radius=5 parent=S1 loc=10,10,10 rot=15,0,45
+# A moving parent: its shapes follow it.
+spawn Actor Carrier loc=0,1000,500 radius=10 vel=100,50,0 gravity=0
+add Carrier K1 box=5,5,5 loc=0,0,40 rot=0,30,0
+add Carrier K2 radius=5 parent=K1 loc=20,0,0
+# Does a blocking shape attached ahead of a moving actor stop it at a wall?
+spawn Actor Wall loc=310,2000,500 box=10,1000,200 collision=block
+spawn Actor Lead loc=0,1500,500 radius=10 collision=block vel=300,0,0 gravity=0
+add Lead Nose box=10,10,10 loc=60,0,0 collision=block
+spawn Actor LeadOverlap loc=0,1800,500 radius=10 collision=block vel=300,0,0 gravity=0
+add LeadOverlap Nose box=10,10,10 loc=60,0,0
+spawn Actor Trail loc=0,2100,500 radius=10 collision=block vel=300,0,0 gravity=0
+add Trail Tail box=10,10,10 loc=-60,0,0 collision=block
+# An overlap-only root, or none, with a blocking shape attached: is that swept?
+spawn Actor SoftRoot loc=0,2300,500 radius=10 vel=300,0,0 gravity=0
+add SoftRoot Nose box=10,10,10 loc=60,0,0 collision=block
+spawn Actor NoRoot loc=0,2500,500 vel=300,0,0 gravity=0
+add NoRoot Nose box=10,10,10 loc=60,0,0 collision=block
+# Does a moving ball stop at a stationary actor's attached blocking shape?
+spawn Actor Target loc=0,2700,800 box=5,5,5 collision=block
+add Target Shield box=10,50,50 loc=200,0,-300 collision=block
+spawn Actor Ball loc=0,2700,500 radius=10 collision=block vel=300,0,0 gravity=0
+run 90

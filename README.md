@@ -57,7 +57,9 @@ macro. The release binary is about 0.5 MB.
 
 ### Collision
 
-- Sphere, box and capsule shape components, each with its own transform relative to the owning actor.
+- Sphere, box and capsule shape components, each with its own transform relative to the owning actor
+  or to another named shape on it (`add` in the scene script). Only the actor's own shape is swept
+  when it moves, as in UE 5.8.4; the others are carried along and still block other movers.
 - A response per shape (`Ignore`, `Overlap`, `Block`); a pair interacts by the weaker of the two.
 - Begin/end overlap events between any shape pair.
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
@@ -133,7 +135,6 @@ not "a drop-in replacement for Unreal".
 
 ## Known simplifications
 
-- Shape components have a transform relative to the actor, but components cannot be attached to each other.
 - An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
   inside each other are not pushed apart.
 - Character movement has no crouching or swimming, and does not ride moving floors.
@@ -151,6 +152,5 @@ not "a drop-in replacement for Unreal".
 
 1. Explain how Unreal deflects a character falling past an edge's corner, and the remaining step-up
    cases (open differences 2 and 3 in `conformance/unreal/README.md`).
-2. Component-to-component attachment.
-3. Rigid-body dynamics (rotation, resting contact, stacking).
-4. Only then: decide whether `.uasset` import is worth its cost.
+2. Rigid-body dynamics (rotation, resting contact, stacking).
+3. Only then: decide whether `.uasset` import is worth its cost.

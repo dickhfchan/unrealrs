@@ -21,6 +21,9 @@ One command per line; # starts a comment.
                          a property of the actor, else of its first component
                          that has it (such as MaxAcceleration=1000)
     attach <Child> <Parent>
+    add <Actor> <Name> radius=|box=|capsule= [loc=] [rot=] [scale=] [collision=]
+          [parent=<Name>]       another shape on the actor, relative to the actor or
+                                to its shape <Name>; recorded as <Actor>.<Name>
     destroy <Name>
     input <Name> [walk=x,y] [jump=true]   steer a character
     move <Name> <dx,dy,dz> [sweep=true]   offset an actor; with sweep it stops at
@@ -87,6 +90,59 @@ fn moving(slot: &mut Option<ProjectileMovementComponent>) -> &mut ProjectileMove
 }
 
 /// Parses `x,y` as a direction in the ground plane.
+/// `loc=`, `rot=` and `scale=` applied to `transform`; false for any other key.
+fn transform_arg(transform: &mut Transform, key: &str, value: &str) -> Result<bool, String> {
+    match key {
+        "loc" => transform.translation = vec3(key, value)?,
+        "rot" => {
+            let r = vec3(key, value)?;
+            transform.rotation = Rotator::new(r.x, r.y, r.z).quaternion();
+        }
+        "scale" => {
+            let s = match value.parse::<f64>() {
+                Ok(_) => Vector::ONE * number(key, value)?,
+                Err(_) => vec3(key, value)?,
+            };
+            if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
+                return Err("scale: components must be non-zero".into());
+            }
+            transform.scale = s;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `radius=`, `box=` or `capsule=` as a shape; `None` for any other key.
+fn shape_arg(key: &str, value: &str) -> Result<Option<ShapeComponent>, String> {
+    Ok(Some(match key {
+        "radius" => ShapeComponent::sphere(positive(key, value)?),
+        "box" => {
+            let h = vec3(key, value)?;
+            if h.x <= 0.0 || h.y <= 0.0 || h.z <= 0.0 {
+                return Err("box: half extents must be positive".into());
+            }
+            ShapeComponent::cuboid(h)
+        }
+        "capsule" => {
+            let (r, h) = value
+                .split_once(',')
+                .ok_or_else(|| format!("capsule: expected radius,halfheight, got '{value}'"))?;
+            let (r, h) = (positive(key, r)?, positive(key, h)?);
+            if h < r {
+                return Err("capsule: half height must be at least the radius".into());
+            }
+            ShapeComponent::capsule(r, h)
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn collision_arg(value: &str) -> Result<CollisionResponse, String> {
+    CollisionResponse::parse(value)
+        .ok_or_else(|| format!("collision: expected overlap, block or ignore, got '{value}'"))
+}
+
 fn walk_input(key: &str, value: &str) -> Result<Vector, String> {
     let bad = || format!("{key}: expected x,y, got '{value}'");
     let (x, y) = value.split_once(',').ok_or_else(bad)?;
@@ -172,6 +228,7 @@ impl Session {
                     ));
                 }
             }
+            ("add", [actor, name]) => self.add_component(actor, name, &args)?,
             ("destroy", [name]) => {
                 args.no_pairs()?;
                 let id = self.find(name)?;
@@ -256,6 +313,45 @@ impl Session {
         Ok(())
     }
 
+    /// `add <Actor> <Name> <shape> ...`: another named shape on an existing actor,
+    /// attached to the actor or to another of its named shapes.
+    fn add_component(&mut self, actor: &str, name: &str, args: &Args) -> Result<(), String> {
+        let id = self.find(actor)?;
+        let mut relative = Transform::IDENTITY;
+        let mut shape: Option<ShapeComponent> = None;
+        let mut response = CollisionResponse::Overlap;
+        let mut parent = String::new();
+        for &(k, v) in &args.pairs {
+            if transform_arg(&mut relative, k, v)? {
+                continue;
+            }
+            if let Some(s) = shape_arg(k, v)? {
+                if shape.replace(s).is_some() {
+                    return Err("give only one of radius, box and capsule".into());
+                }
+                continue;
+            }
+            match k {
+                "collision" => response = collision_arg(v)?,
+                "parent" => parent = v.to_string(),
+                _ => return Err(format!("unknown add option '{k}'")),
+            }
+        }
+        let shape = shape.ok_or("add: needs radius, box or capsule")?;
+        let names = self.world.shape_names(id);
+        if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            return Err(format!("'{actor}' already has a component '{name}'"));
+        }
+        if !parent.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(&parent)) {
+            return Err(format!("'{actor}' has no component '{parent}'"));
+        }
+        let mut shape = shape.with_response(response).with_relative(relative);
+        shape.name = name.to_string();
+        shape.attach_parent = parent;
+        self.world.add_component(id, shape);
+        Ok(())
+    }
+
     /// Validates every argument before spawning, so a bad line leaves no half-built actor.
     fn spawn(&mut self, class: &str, name: Option<&str>, args: &Args) -> Result<(), String> {
         let mut transform = Transform::IDENTITY;
@@ -271,45 +367,15 @@ impl Session {
             None => Ok(()),
         };
         for &(k, v) in &args.pairs {
+            if transform_arg(&mut transform, k, v)? {
+                continue;
+            }
+            if let Some(s) = shape_arg(k, v)? {
+                set_shape(s)?;
+                continue;
+            }
             match k {
-                "loc" => transform.translation = vec3(k, v)?,
-                "rot" => {
-                    let r = vec3(k, v)?;
-                    transform.rotation = Rotator::new(r.x, r.y, r.z).quaternion();
-                }
-                "scale" => {
-                    let s = match v.parse::<f64>() {
-                        Ok(_) => Vector::ONE * number(k, v)?,
-                        Err(_) => vec3(k, v)?,
-                    };
-                    if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
-                        return Err("scale: components must be non-zero".into());
-                    }
-                    transform.scale = s;
-                }
-                "radius" => set_shape(ShapeComponent::sphere(positive(k, v)?))?,
-                "box" => {
-                    let h = vec3(k, v)?;
-                    if h.x <= 0.0 || h.y <= 0.0 || h.z <= 0.0 {
-                        return Err("box: half extents must be positive".into());
-                    }
-                    set_shape(ShapeComponent::cuboid(h))?;
-                }
-                "capsule" => {
-                    let (r, h) = v
-                        .split_once(',')
-                        .ok_or_else(|| format!("capsule: expected radius,halfheight, got '{v}'"))?;
-                    let (r, h) = (positive(k, r)?, positive(k, h)?);
-                    if h < r {
-                        return Err("capsule: half height must be at least the radius".into());
-                    }
-                    set_shape(ShapeComponent::capsule(r, h))?;
-                }
-                "collision" => {
-                    response = Some(CollisionResponse::parse(v).ok_or_else(|| {
-                        format!("collision: expected overlap, block or ignore, got '{v}'")
-                    })?);
-                }
+                "collision" => response = Some(collision_arg(v)?),
                 "vel" => moving(&mut movement).velocity = vec3(k, v)?,
                 "gravity" => moving(&mut movement).gravity_scale = number(k, v)?,
                 "bounce" => {

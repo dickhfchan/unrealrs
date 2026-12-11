@@ -19,6 +19,7 @@ class ACharacter;
  * with box=, capsule= or radius=, collision=, lifespan=, and projectile vel=,
  * gravity=, bounce=; spawn Pawn with capsule= collision=block walk= and character movement
  * properties by their Unreal names (MaxAcceleration=2048, Velocity=600,0,0, ...); attach;
+ * add <Actor> <Name> <shape> [loc= rot= scale= collision= parent=], recorded as "Actor.Name";
  * input walk=/jump=; run <frames>. gamemode, PlayerStart, trace and dump are
  * skipped. Anything else stops the run with an error.
  *
@@ -55,6 +56,7 @@ private:
 	bool Input(const TArray<FString>& Tokens);
 	bool Set(const TArray<FString>& Tokens);
 	bool Attach(const TArray<FString>& Tokens);
+	bool Add(const TArray<FString>& Tokens);
 
 	void RecordFrame();
 	void Finish();
@@ -71,5 +73,8 @@ private:
 	/** Scene actors in spawn order, by script name. */
 	TArray<TPair<FString, TWeakObjectPtr<AActor>>> Actors;
 	TMap<FString, FWalker> Walkers;
+	/** Shape components added with `add`, by "Actor.Name", recorded after the actors. */
+	TMap<FString, TWeakObjectPtr<USceneComponent>> Components;
+	TArray<FString> ComponentOrder;
 	TArray<FString> Recording;
 };

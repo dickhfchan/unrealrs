@@ -479,3 +479,94 @@ fn script_reports_errors_with_line_numbers_and_validates_arguments() {
     assert_eq!(s.exec_line("reset"), Ok(vec![]));
     assert!(s.world.actor_ids().is_empty());
 }
+
+/// `name`'s world location in the last recorded frame of `w`.
+fn recorded(w: &World, name: &str) -> Vector {
+    let frame = w.frame_json();
+    let key = format!("\"{name}\":{{\"loc\":[");
+    let start = frame
+        .find(&key)
+        .unwrap_or_else(|| panic!("{name} not in {frame}"))
+        + key.len();
+    let end = start + frame[start..].find(']').unwrap();
+    let v: Vec<f64> = frame[start..end]
+        .split(',')
+        .map(|n| n.parse().unwrap())
+        .collect();
+    Vector::new(v[0], v[1], v[2])
+}
+
+fn near(a: Vector, b: Vector) -> bool {
+    Vector::dist(a, b) < 1e-3
+}
+
+#[test]
+fn shapes_attached_to_shapes_compose_their_transforms() {
+    // From conformance/unreal/probes/attach_components.ues (UE 5.8.4, frame 1).
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(
+        "spawn Actor Base loc=0,0,500 rot=0,90,0 box=10,10,10\n\
+         add Base C1 box=5,5,5 loc=50,0,0 rot=0,45,0\n\
+         add Base C2 radius=5 parent=C1 loc=0,30,0 rot=30,0,0 scale=0.5\n\
+         add Base C3 capsule=5,10 parent=C2 loc=10,10,10 rot=0,0,20\n\
+         run 1",
+    );
+    assert_eq!(err, None);
+    let c1 = recorded(&s.world, "Base.C1");
+    assert!(near(c1, Vector::new(0.0, 50.0, 500.0)), "{c1:?}");
+    let c2 = recorded(&s.world, "Base.C2");
+    assert!(
+        near(c2, Vector::new(-21.213203, 28.786797, 500.0)),
+        "{c2:?}"
+    );
+    // A shape moves with the actor it is on.
+    s.world.set_location(
+        s.world.find_actor("Base").unwrap(),
+        Vector::new(0.0, 0.0, 600.0),
+    );
+    let moved = recorded(&s.world, "Base.C2");
+    assert!(near(moved, c2 + Vector::new(0.0, 0.0, 100.0)), "{moved:?}");
+}
+
+#[test]
+fn only_the_actors_own_shape_is_swept_when_it_moves() {
+    // UE 5.8.4 (attach_components.ues): a blocking box carried 60 cm ahead of a
+    // ball passes into the wall; the ball stops at it as if the box were not
+    // there, and an actor whose own shape does not block goes straight through.
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(
+        "spawn Actor Wall loc=310,0,500 box=10,1000,200 collision=block\n\
+         spawn Actor Lead loc=0,0,500 radius=10 collision=block vel=300,0,0 gravity=0\n\
+         add Lead Nose box=10,10,10 loc=60,0,0 collision=block\n\
+         spawn Actor Soft loc=0,300,500 radius=10 vel=300,0,0 gravity=0\n\
+         add Soft Nose box=10,10,10 loc=60,0,0 collision=block\n\
+         run 90",
+    );
+    assert_eq!(err, None);
+    let lead = recorded(&s.world, "Lead");
+    assert!((lead.x - 289.495).abs() < 1e-3, "{lead:?}");
+    assert!((recorded(&s.world, "Soft").x - 450.0).abs() < 1e-3);
+}
+
+#[test]
+fn add_validates_its_arguments() {
+    let mut s = Session::new(World::new);
+    s.exec_line("spawn Actor A radius=10").unwrap();
+    s.exec_line("add A Arm box=1,1,1").unwrap();
+    for (line, expected) in [
+        ("add B Arm radius=1", "no actor named 'B'"),
+        ("add A Arm radius=1", "'A' already has a component 'Arm'"),
+        (
+            "add A Leg radius=1 parent=Hip",
+            "'A' has no component 'Hip'",
+        ),
+        ("add A Leg loc=1,2,3", "add: needs radius, box or capsule"),
+        (
+            "add A Leg radius=1 box=1,1,1",
+            "give only one of radius, box and capsule",
+        ),
+        ("add A Leg radius=1 vel=1,0,0", "unknown add option 'vel'"),
+    ] {
+        assert_eq!(s.exec_line(line), Err(expected.to_string()), "{line}");
+    }
+}

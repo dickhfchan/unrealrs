@@ -106,8 +106,14 @@ impl Behavior for GameModeBase {
 /// `USphereComponent`, `UBoxComponent` or `UCapsuleComponent`, by shape.
 pub struct ShapeComponent {
     pub shape: Shape,
+    /// Relative to `attach_parent`, or to the actor when that is empty.
     pub relative: Transform,
     pub response: CollisionResponse,
+    /// Empty for an actor's own shape; a named shape is recorded per frame as `Actor.Name`.
+    pub name: String,
+    /// The name of another shape on the same actor this one is attached to
+    /// (`USceneComponent::AttachToComponent`); empty to attach to the actor.
+    pub attach_parent: String,
 }
 
 impl ShapeComponent {
@@ -116,6 +122,8 @@ impl ShapeComponent {
             shape,
             relative: Transform::IDENTITY,
             response: CollisionResponse::Overlap,
+            name: String::new(),
+            attach_parent: String::new(),
         }
     }
     pub fn sphere(radius: f64) -> Self {
@@ -177,6 +185,8 @@ impl Component for ShapeComponent {
                 "CollisionResponse",
                 Value::Str(self.response.name().to_string()),
             ),
+            ("ComponentName", Value::Str(self.name.clone())),
+            ("AttachParent", Value::Str(self.attach_parent.clone())),
         ]);
         list
     }
@@ -201,6 +211,8 @@ impl Component for ShapeComponent {
             ("RelativeScale3D", _) => Vector::from_value(value)
                 .filter(|v| v.x != 0.0 && v.y != 0.0 && v.z != 0.0)
                 .map(|v| self.relative.scale = v),
+            ("ComponentName", _) => String::from_value(value).map(|v| self.name = v),
+            ("AttachParent", _) => String::from_value(value).map(|v| self.attach_parent = v),
             ("CollisionResponse", _) => String::from_value(value)
                 .and_then(|s| CollisionResponse::parse(&s))
                 .map(|r| self.response = r),
