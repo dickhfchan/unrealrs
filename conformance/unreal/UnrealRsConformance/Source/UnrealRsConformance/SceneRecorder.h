@@ -17,9 +17,11 @@ class ACharacter;
  *                               turning, to isolate that difference from the rest
  * Run with -benchmark -fps=60 so every frame has the script's 1/60 s step.
  *
- * Supported script subset: set kill_z/gravity_z; spawn Actor with box= and
- * collision=; spawn Pawn with capsule= collision=block walk=; input walk=/jump=;
- * run <frames>. Anything else stops the run with an error.
+ * Supported script subset: set kill_z/gravity_z; spawn Actor/StaticMeshActor
+ * with box=, capsule= or radius=, collision=, lifespan=, and projectile vel=,
+ * gravity=, bounce=; spawn Pawn with capsule= collision=block walk=; attach;
+ * input walk=/jump=; run <frames>. gamemode, PlayerStart, trace and dump are
+ * skipped. Anything else stops the run with an error.
  *
  * The recorder ticks in TG_PrePhysics ahead of every character's movement
  * component. Each tick it first records the pose left by the previous frame,
@@ -51,6 +53,7 @@ private:
 	bool Spawn(const TArray<FString>& Tokens);
 	bool Input(const TArray<FString>& Tokens);
 	bool Set(const TArray<FString>& Tokens);
+	bool Attach(const TArray<FString>& Tokens);
 
 	void RecordFrame();
 	void Finish();

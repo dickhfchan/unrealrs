@@ -497,3 +497,42 @@ fn walking_character_steps_down_ledges_within_reach() {
         }
     }
 }
+
+#[test]
+fn bouncing_ball_on_a_floor_slides_to_a_stop_under_friction() {
+    // Measured in UE 5.8.4 (conformance/unreal/probes/projectile_settle.ues, S300):
+    // a ball resting on a floor with 300 cm/s along it slows by friction (0.2) times
+    // gravity, 3.267 cm/s every frame, and stops after about 148.8 cm.
+    let mut w = World::new();
+    solid_box(
+        &mut w,
+        "Floor",
+        at(0.0, 0.0, -10.0),
+        Vector::new(4000.0, 4000.0, 10.0),
+    );
+    let ball = w.spawn("Actor", at(0.0, 0.0, 25.01), Some("Ball")).unwrap();
+    w.add_component(ball, ShapeComponent::sphere(25.0).with_response(BLOCK));
+    let mut movement = ProjectileMovementComponent::new(Vector::new(300.0, 0.0, 0.0));
+    movement.should_bounce = true;
+    movement.bounciness = 0.5;
+    w.add_component(ball, movement);
+    let mut xs = vec![w.location(ball).x];
+    for _ in 0..120 {
+        w.tick(DT);
+        xs.push(w.location(ball).x);
+        assert!(w.location(ball).z < 25.02, "stays on the floor");
+    }
+    // Speed (cm/s) over each frame, while sliding.
+    let speeds: Vec<f64> = xs.windows(2).map(|p| (p[1] - p[0]) / DT).collect();
+    for pair in speeds[2..20].windows(2) {
+        let drop = pair[0] - pair[1];
+        assert!(
+            (drop - 0.2 * 980.0 * DT).abs() < 1e-6,
+            "slows by {drop} a frame"
+        );
+    }
+    let travelled = xs.last().unwrap() - xs[0];
+    assert!((travelled - 148.8).abs() < 4.0, "slid {travelled} cm");
+    let p = w.component::<ProjectileMovementComponent>(ball).unwrap();
+    assert!(p.stopped, "comes to rest");
+}

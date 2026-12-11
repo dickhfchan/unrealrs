@@ -1,0 +1,16 @@
+# Probe: how a bouncing projectile settles. D*: balls dropped straight down from
+# different heights (bounce sequence, first-bounce timing, when bouncing ends).
+# S*: balls resting on the floor given a horizontal speed (sliding friction, stop).
+spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block
+spawn Actor D1 loc=-3000,0,26 radius=25 collision=block vel=0,0,0 bounce=0.5
+spawn Actor D2 loc=-2700,0,27 radius=25 collision=block vel=0,0,0 bounce=0.5
+spawn Actor D5 loc=-2400,0,30 radius=25 collision=block vel=0,0,0 bounce=0.5
+spawn Actor D10 loc=-2100,0,35 radius=25 collision=block vel=0,0,0 bounce=0.5
+spawn Actor D20 loc=-1800,0,45 radius=25 collision=block vel=0,0,0 bounce=0.5
+spawn Actor D50 loc=-1500,0,75 radius=25 collision=block vel=0,0,0 bounce=0.5
+spawn Actor D100 loc=-1200,0,125 radius=25 collision=block vel=0,0,0 bounce=0.5
+spawn Actor S30 loc=-3000,1000,25.01 radius=25 collision=block vel=30,0,0 bounce=0.5
+spawn Actor S100 loc=-3000,1300,25.01 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor S300 loc=-3000,1600,25.01 radius=25 collision=block vel=300,0,0 bounce=0.5
+spawn Actor N300 loc=-3000,1900,25.01 radius=25 collision=block vel=300,0,0
+run 240

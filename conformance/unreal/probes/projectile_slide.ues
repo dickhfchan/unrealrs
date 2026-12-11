@@ -1,0 +1,15 @@
+# Probe: when does a bouncing projectile start sliding instead? Balls moving at
+# 100 cm/s along a floor, dropped from small heights h (H<h in hundredths of cm>).
+spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block
+spawn Actor H5 loc=-3000,0,25.05 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H10 loc=-3000,200,25.1 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H20 loc=-3000,400,25.2 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H30 loc=-3000,600,25.3 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H50 loc=-3000,800,25.5 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H75 loc=-3000,1000,25.75 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H100 loc=-3000,1200,26 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H150 loc=-3000,1400,26.5 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H200 loc=-3000,1600,27 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H300 loc=-3000,1800,28 radius=25 collision=block vel=100,0,0 bounce=0.5
+spawn Actor H500 loc=-3000,2000,30 radius=25 collision=block vel=100,0,0 bounce=0.5
+run 60

@@ -2,10 +2,12 @@
 
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SphereComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/ProjectileMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
@@ -202,6 +204,17 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 	{
 		return Input(Tokens);
 	}
+	if (Command == TEXT("attach"))
+	{
+		return Attach(Tokens);
+	}
+	if (Command == TEXT("gamemode") || Command == TEXT("trace") || Command == TEXT("dump"))
+	{
+		// These move nothing; `gamemode` would add framework actors the recorder does not
+		// model, so leave them out of comparisons (`unrealrs compare --ignore`).
+		UE_LOG(LogUnrealRs, Display, TEXT("skipping '%s'"), *Line.TrimStartAndEnd());
+		return true;
+	}
 	if (Command == TEXT("run"))
 	{
 		if (Tokens.Num() != 2 || !Tokens[1].IsNumeric())
@@ -260,7 +273,10 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	FVector Box = FVector::ZeroVector;
 	FVector Capsule = FVector::ZeroVector;
 	FVector Walk = FVector::ZeroVector;
-	bool bHasBox = false, bHasCapsule = false, bHasWalk = false;
+	FVector Velocity = FVector::ZeroVector;
+	double Radius = 0.0, GravityScale = 1.0, Bounciness = 0.0, LifeSpan = 0.0;
+	bool bHasBox = false, bHasCapsule = false, bHasRadius = false, bHasWalk = false;
+	bool bHasVelocity = false, bHasGravity = false, bHasBounce = false;
 	FString Collision = TEXT("overlap");
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
@@ -274,7 +290,12 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("rot")) { bOk = ParseNumbers(Value, 3, Rotation); }
 		else if (Key == TEXT("box")) { bOk = bHasBox = ParseNumbers(Value, 3, Box); }
 		else if (Key == TEXT("capsule")) { bOk = bHasCapsule = ParseNumbers(Value, 2, Capsule); }
+		else if (Key == TEXT("radius")) { bOk = bHasRadius = ParseNumber(Value, Radius); }
 		else if (Key == TEXT("walk")) { bOk = bHasWalk = ParseNumbers(Value, 2, Walk); }
+		else if (Key == TEXT("vel")) { bOk = bHasVelocity = ParseNumbers(Value, 3, Velocity); }
+		else if (Key == TEXT("gravity")) { bOk = bHasGravity = ParseNumber(Value, GravityScale); }
+		else if (Key == TEXT("bounce")) { bOk = bHasBounce = ParseNumber(Value, Bounciness); }
+		else if (Key == TEXT("lifespan")) { bOk = ParseNumber(Value, LifeSpan); }
 		else if (Key == TEXT("collision")) { Collision = Value; }
 		else
 		{
@@ -297,8 +318,16 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	Params.Name = FName(*Name);
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
+	if (Class == TEXT("PlayerStart"))
+	{
+		// unrealrs uses it to place the game mode's pawn, which the recorder does not spawn.
+		UE_LOG(LogUnrealRs, Display, TEXT("spawn: skipping PlayerStart '%s' (no game-mode pawn here)"), *Name);
+		return true;
+	}
+
+	const bool bProjectile = bHasVelocity || bHasGravity || bHasBounce;
 	AActor* Actor = nullptr;
-	if (Class == TEXT("Pawn") && bHasCapsule && bHasWalk && Collision == TEXT("block"))
+	if (Class == TEXT("Pawn") && bHasCapsule && bHasWalk && Collision == TEXT("block") && !bProjectile)
 	{
 		// Deferred, so the settings below are in place before the character finishes
 		// spawning. Setting bRunPhysicsWithNoController after a plain SpawnActor left the
@@ -331,27 +360,102 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		Walkers.Add(Name, FWalker{Character, Walk, false});
 		Actor = Character;
 	}
-	else if (Class == TEXT("Actor") && bHasBox && !bHasCapsule && !bHasWalk)
+	else if ((Class == TEXT("Actor") || Class == TEXT("StaticMeshActor")) && !bHasWalk &&
+		int32(bHasBox) + int32(bHasCapsule) + int32(bHasRadius) <= 1)
 	{
+		// A plain actor whose root is its shape (or a bare scene component), so
+		// the actor's location is the shape's, as in unrealrs.
 		Actor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), Transform, Params);
 		if (!Actor)
 		{
 			return false;
 		}
-		UBoxComponent* Shape = NewObject<UBoxComponent>(Actor, TEXT("Box"));
-		Shape->SetBoxExtent(Box, false);
-		Shape->SetCollisionProfileName(Profile);
-		Actor->SetRootComponent(Shape);
-		Shape->RegisterComponent();
+		USceneComponent* Root = nullptr;
+		UPrimitiveComponent* Shape = nullptr;
+		if (bHasBox)
+		{
+			UBoxComponent* B = NewObject<UBoxComponent>(Actor, TEXT("Box"));
+			B->SetBoxExtent(Box, false);
+			Shape = B;
+		}
+		else if (bHasCapsule)
+		{
+			UCapsuleComponent* C = NewObject<UCapsuleComponent>(Actor, TEXT("Capsule"));
+			C->SetCapsuleSize(Capsule.X, Capsule.Y, false);
+			Shape = C;
+		}
+		else if (bHasRadius)
+		{
+			USphereComponent* S = NewObject<USphereComponent>(Actor, TEXT("Sphere"));
+			S->SetSphereRadius(Radius, false);
+			Shape = S;
+		}
+		if (Shape)
+		{
+			Shape->SetCollisionProfileName(Profile);
+			Shape->SetGenerateOverlapEvents(true);
+			Root = Shape;
+		}
+		else
+		{
+			Root = NewObject<USceneComponent>(Actor, TEXT("Root"));
+		}
+		Root->SetMobility(EComponentMobility::Movable);
+		Actor->SetRootComponent(Root);
+		Root->RegisterComponent();
 		Actor->SetActorTransform(Transform);
+
+		if (bProjectile)
+		{
+			UProjectileMovementComponent* Movement =
+				NewObject<UProjectileMovementComponent>(Actor, TEXT("ProjectileMovement"));
+			Movement->InitialSpeed = 0.0f; // keep Velocity exactly as given
+			Movement->MaxSpeed = 0.0f;     // no speed limit
+			Movement->Velocity = Velocity;
+			Movement->ProjectileGravityScale = GravityScale;
+			Movement->bShouldBounce = bHasBounce;
+			if (bHasBounce)
+			{
+				Movement->Bounciness = Bounciness;
+			}
+			Movement->SetUpdatedComponent(Root);
+			Movement->RegisterComponent();
+			// Record each frame's pose before the projectile moves on.
+			Movement->AddTickPrerequisiteActor(this);
+		}
 	}
 	else
 	{
-		UE_LOG(LogUnrealRs, Error, TEXT("spawn: the recorder supports 'Actor' with box= and 'Pawn' with capsule= collision=block walk="));
+		UE_LOG(LogUnrealRs, Error, TEXT("spawn: the recorder supports 'Actor'/'StaticMeshActor' with at most one of box=, capsule=, radius= (optionally vel=, gravity=, bounce=), and 'Pawn' with capsule= collision=block walk="));
 		return false;
+	}
+	if (LifeSpan > 0.0)
+	{
+		Actor->SetLifeSpan(LifeSpan);
 	}
 	Actors.Emplace(Name, Actor);
 	return true;
+}
+
+bool ASceneRecorder::Attach(const TArray<FString>& Tokens)
+{
+	if (Tokens.Num() != 3)
+	{
+		return false;
+	}
+	AActor* Child = nullptr;
+	AActor* Parent = nullptr;
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Actors)
+	{
+		if (Pair.Key == Tokens[1]) { Child = Pair.Value.Get(); }
+		if (Pair.Key == Tokens[2]) { Parent = Pair.Value.Get(); }
+	}
+	if (!Child || !Parent)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("attach: both actors must have been spawned by the script"));
+		return false;
+	}
+	return Child->AttachToActor(Parent, FAttachmentTransformRules::KeepWorldTransform);
 }
 
 bool ASceneRecorder::Input(const TArray<FString>& Tokens)

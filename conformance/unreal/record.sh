@@ -13,7 +13,9 @@ if [ $# -lt 2 ] || [ $# -gt 3 ]; then
 	echo "usage: $0 <scene.ues> <out.jsonl> [--instant-accel]" >&2
 	exit 2
 fi
-abs() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename "$1")"); }
+# Physical paths (pwd -P): the build tool can corrupt its cache if it sees the same
+# project under two paths, such as through a symlinked home folder.
+abs() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")"); }
 SCENE=$(abs "$1")
 OUT=$(abs "$2")
 EXTRA=""
@@ -24,7 +26,7 @@ case "${3:-}" in
 esac
 
 UE_ROOT=${UE_ROOT:-/Volumes/Lexar/Applications/UE_5.8}
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd -P)
 PROJECT="$HERE/UnrealRsConformance/UnrealRsConformance.uproject"
 LOG="${OUT%.jsonl}.log"
 

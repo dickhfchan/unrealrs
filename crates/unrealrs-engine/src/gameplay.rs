@@ -213,6 +213,10 @@ impl Component for ShapeComponent {
 /// `UProjectileMovementComponent`: moves its owner by a velocity under world
 /// gravity. If the owner has a blocking shape, the move is swept: the owner
 /// stops at the first blocking shape and either bounces or comes to rest.
+///
+/// A bounce that leaves too little speed off a walkable surface turns into a
+/// slide along it, slowed by `friction` times gravity until it stops. That
+/// behaviour is measured from UE 5.8.4 (`conformance/unreal/probes/projectile_*.ues`).
 pub struct ProjectileMovementComponent {
     /// cm/s, world space.
     pub velocity: Vector,
@@ -225,11 +229,19 @@ pub struct ProjectileMovementComponent {
     pub friction: f64,
     /// Set once the projectile has come to rest; it then no longer moves.
     pub stopped: bool,
+    /// The normal of the surface the projectile is sliding on, if it is sliding.
+    sliding_on: Option<Vector>,
 }
 
 impl ProjectileMovementComponent {
-    /// Below this speed (cm/s) a bounce ends the simulation instead.
+    /// Below this speed (cm/s) a bounce ends the simulation instead, and so does
+    /// a slide (UE 5.8.4: sliding balls stop on the frame they would drop below 5).
     pub const BOUNCE_STOP_SPEED: f64 = 5.0;
+    /// A bounce off a walkable surface that leaves less speed than this (cm/s)
+    /// along its normal becomes a slide. Fitted to UE 5.8.4 recordings.
+    pub const SLIDE_SPEED: f64 = 4.0;
+    /// Surfaces at least this level (normal Z) can be slid on.
+    const SLIDE_FLOOR_Z: f64 = 0.71;
 
     pub fn new(velocity: Vector) -> Self {
         Self {
@@ -239,13 +251,43 @@ impl ProjectileMovementComponent {
             bounciness: 0.6,
             friction: 0.2,
             stopped: false,
+            sliding_on: None,
         }
     }
 
     fn stop(&mut self, owner: ActorId, world: &mut World) {
         self.velocity = Vector::ZERO;
         self.stopped = true;
+        self.sliding_on = None;
         world.log(format!("ProjectileStop {}", world.actor_name(owner)));
+    }
+
+    /// Slides along the surface with normal `n` for `dt`: the speed first drops
+    /// by `friction` times the gravity pressing into the surface, then the
+    /// projectile moves at the new speed (as measured in UE 5.8.4). Returns false
+    /// once it has stopped, or has left the surface and should fly instead.
+    fn slide(&mut self, owner: ActorId, world: &mut World, n: Vector, dt: f64) -> bool {
+        let gravity = world.settings.gravity_z * self.gravity_scale;
+        let pressing = (-gravity * n.z).max(0.0);
+        let along = self.velocity - n * self.velocity.dot(n);
+        let speed = along.size() - self.friction * pressing * dt;
+        if speed < Self::BOUNCE_STOP_SPEED {
+            self.stop(owner, world);
+            return false;
+        }
+        self.velocity = along * (speed / along.size());
+        if let Some(hit) = world.move_actor(owner, self.velocity * dt, true) {
+            // Something in the way: leave the slide and handle it as a bounce next tick.
+            world.notify_hit(owner, &hit);
+            self.sliding_on = None;
+            return false;
+        }
+        // Still on a surface? Look a little below; without one, fly (and fall) again.
+        let probe = world.sweep_actor(owner, n * -0.5);
+        if !probe.is_some_and(|hit| hit.normal.z >= Self::SLIDE_FLOOR_Z) {
+            self.sliding_on = None;
+        }
+        true
     }
 }
 
@@ -256,6 +298,10 @@ impl Component for ProjectileMovementComponent {
 
     fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         if self.stopped || !world.check_still_in_world(owner) {
+            return;
+        }
+        if let Some(n) = self.sliding_on {
+            self.slide(owner, world, n, dt);
             return;
         }
         let accel = Vector::new(0.0, 0.0, world.settings.gravity_z * self.gravity_scale);
@@ -300,6 +346,11 @@ impl Component for ProjectileMovementComponent {
                 return;
             }
             self.velocity = outgoing;
+            if hit.normal.z >= Self::SLIDE_FLOOR_Z && outgoing.dot(hit.normal) < Self::SLIDE_SPEED {
+                self.sliding_on = Some(hit.normal);
+                self.slide(owner, world, hit.normal, remaining);
+                return;
+            }
         }
     }
 

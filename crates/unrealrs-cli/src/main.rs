@@ -17,9 +17,9 @@ USAGE:
     unrealrs run <scene.ues | -> [--frames <out.jsonl>]
                                      run a scene script (- reads stdin); --frames
                                      records every actor's pose each frame
-    unrealrs compare <a.jsonl> <b.jsonl> [tolerance]
-                                     compare two recordings (default 0.01 cm/deg);
-                                     exits 1 if they differ
+    unrealrs compare <a.jsonl> <b.jsonl> [tolerance] [--ignore <Name,Name,...>]
+                                     compare two recordings (default 0.01 cm/deg),
+                                     leaving out the named actors; exits 1 if they differ
     unrealrs classes                 list spawnable classes
     unrealrs mcp [--allow-fs]        serve the runtime over MCP on stdio;
                                      save/load are disabled unless --allow-fs
@@ -43,8 +43,10 @@ fn main() -> ExitCode {
         }
         ["run", path] => run(path, None),
         ["run", path, "--frames", out] => run(path, Some(out)),
-        ["compare", a, b] => compare_files(a, b, "0.01"),
-        ["compare", a, b, tolerance] => compare_files(a, b, tolerance),
+        ["compare", a, b] => compare_files(a, b, "0.01", ""),
+        ["compare", a, b, "--ignore", names] => compare_files(a, b, "0.01", names),
+        ["compare", a, b, tolerance] => compare_files(a, b, tolerance, ""),
+        ["compare", a, b, tolerance, "--ignore", names] => compare_files(a, b, tolerance, names),
         ["mcp"] => mcp::serve(false),
         ["mcp", "--allow-fs"] => mcp::serve(true),
         _ => {
@@ -91,7 +93,8 @@ fn run(path: &str, frames_out: Option<&str>) -> ExitCode {
     }
 }
 
-fn compare_files(a: &str, b: &str, tolerance: &str) -> ExitCode {
+fn compare_files(a: &str, b: &str, tolerance: &str, ignore: &str) -> ExitCode {
+    let ignore: Vec<&str> = ignore.split(',').filter(|n| !n.is_empty()).collect();
     let tolerance = match tolerance.parse::<f64>() {
         Ok(t) if t >= 0.0 => t,
         _ => {
@@ -103,6 +106,12 @@ fn compare_files(a: &str, b: &str, tolerance: &str) -> ExitCode {
         std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {path}: {e}"))
             .and_then(|text| compare::parse(&text).map_err(|e| format!("{path}: {e}")))
+            .map(|mut frames| {
+                for poses in frames.values_mut() {
+                    poses.retain(|name, _| !ignore.contains(&name.as_str()));
+                }
+                frames
+            })
     };
     let (a, b) = match (load(a), load(b)) {
         (Ok(a), Ok(b)) => (a, b),

@@ -127,8 +127,8 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  walking, falling, floors, ledges and KillZ. Behaviour learned from those recordings is black-box
-  observation, consistent with the clean-room rule above.
+  walking, falling, floors, ledges and KillZ, and bouncing and sliding projectiles. Behaviour learned from
+  those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
 
@@ -137,7 +137,8 @@ not "a drop-in replacement for Unreal".
   inside each other are not pushed apart.
 - Character movement has no acceleration or braking, step-up, air control, crouching or swimming, and does
   not ride moving floors.
-- Bounces use one restitution and one friction factor; there is no rolling, sliding or angular motion.
+- Bounces use one restitution and one friction factor, and a ball whose bounces die out slides to a stop;
+  there is no rolling or angular motion.
 - Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`; tick prerequisites are not
   modelled, and actors spawned mid-frame first tick on the next frame.
 - Class and actor names are case-insensitive strings rather than interned `FName`s.
@@ -146,7 +147,7 @@ not "a drop-in replacement for Unreal".
 
 ## Suggested next steps
 
-1. Extend the Unreal recorder to projectiles (`examples/lob.ues`) and compare.
+1. Derive, from recordings, where Unreal stops a blocked move (see `conformance/unreal/README.md`).
 2. Character movement closer to Unreal's: acceleration and braking, step-up, air control.
 3. Component-to-component attachment.
 4. Rigid-body dynamics (rotation, resting contact, stacking).
