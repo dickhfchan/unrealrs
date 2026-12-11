@@ -52,6 +52,9 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 | `overspeed.ues` | characters at 600 cm/s switched to half input (a 300 cm/s cap) along, at 45° to, across and against their motion, under three frictions | over the cap they brake as without input, with acceleration added; braking stops at the cap only if the velocity points at all along the input |
 | `braking_stop.ues` | slow, steady braking from 600 cm/s | a character stops once braking would leave it at 10 cm/s or less; by friction alone, below about 0.023 cm/s |
 | `projectile_slide.ues` | balls moving at 100 cm/s dropped from 0.05–5 cm | when the bounces die out the ball slides as above; the switch from bouncing to sliding is fitted in unrealrs (`SLIDE_SPEED`) |
+| `blocked_projectile.ues` | balls without `bounce=` moving 0.5–100 cm a frame into a wall, head-on and at 30–80°, as spheres, boxes and capsules, and falling onto a floor | a blocked move stops short of the contact, back along the move, by a tenth of the move's length (at least 0.1, at most 1 cm) plus a thousandth of it: 1.01 cm for 10 cm a frame, whatever the angle or shape; nearer than that, it does not move |
+| `blocked_pullback.ues` | that pull-back for moves of 0.3–1000 cm, and the smallest advance still made | 0.1003 cm at 0.3, 0.1515 at 1.5, 0.707 at 7, 1.015 at 15, 2.0 at 1000; 0.000399 cm of advance is not made, 0.0005 is |
+| `blocked_walk.ues` | characters at full speed (0.5–20 cm a frame) walking into a wall from 0.02–9.9 cm away, at 30–60° to it, and into a 60 cm step and a 60° ramp | each blocked move stops short as above; the rest of the move is then made again (lifted, as a step-up) and stops short again, sliding along the wall if at an angle; the velocity becomes the ground covered, so the character creeps up to about 0.1006 cm from the wall |
 
 These are observations of a black box: unrealrs is clean-room (see the top-level README), so its
 behaviour is designed from recordings like these and from public documentation, not engine source.
@@ -62,29 +65,31 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 
 | scene | largest location error | first frame beyond tolerance |
 |---|---|---|
-| `examples/walk.ues` | 2.0 cm | 67 (reaches the wall) |
+| `examples/walk.ues` | 0.0002 cm | none |
 | `probes/acceleration.ues` | 2.5 cm | 353 (`Fast`, see open difference 1) |
 | `probes/overspeed.ues` | 0.0001 cm | none |
 | `probes/braking_stop.ues` | 0.0001 cm | none |
 | `probes/air_control.ues` | 0.0003 cm | none |
 | `probes/floor_band.ues` | 0 | none |
 | `probes/floor_reach.ues` | 0 | none |
-| `probes/ledges.ues` | 1.0 cm | 62 (reaches the ramp) |
-| `probes/edges.ues` | 0.44 cm | 4 (`P19_9`, falling past the edge) |
+| `probes/ledges.ues` | 0.0001 cm | none |
+| `probes/edges.ues` | 0.04 cm | 12 (`P19_9`, falling past the edge, open difference 3) |
 | `probes/edge_limit.ues` | 0 | none |
-| `probes/step_up.ues` | 1.0 cm | 10 (`Slow44` stops short of the face; steps too high stop 1.01 cm short, open difference 2) |
-| `probes/step_limit.ues` | 1.03 cm | 1 (characters spawned exactly 2.4 cm up: Unreal moves them to 2.15 once they walk; the rest as for `step_up.ues`) |
-| `probes/edge_limit_fine.ues` | 0.44 cm | 4 (characters falling past the edge) |
-| `examples/lob.ues` | 5.4 cm | 92 (first bounce) |
-| `probes/projectile_settle.ues` | 3.6 cm | 1 |
-| `probes/projectile_slide.ues` | 4.7 cm | 1 |
+| `probes/step_up.ues` | 0.48 cm | 10 (`Slow44` stops short of the face, open difference 2) |
+| `probes/step_limit.ues` | 0.25 cm | 1 (characters spawned exactly 2.4 cm up: Unreal moves them to 2.15 once they walk) |
+| `probes/edge_limit_fine.ues` | 0.43 cm | 4 (characters falling past the edge, open difference 3) |
+| `probes/blocked_projectile.ues` | 0.0001 cm | none |
+| `probes/blocked_pullback.ues` | 0.0001 cm | none |
+| `probes/blocked_walk.ues` | 0.81 cm | 6 (open difference 2) |
+| `examples/lob.ues` | 0.0001 cm | none |
+| `probes/projectile_settle.ues` | 0.0001 cm | none |
+| `probes/projectile_slide.ues` | 0.0001 cm | none |
 
-In `walk.ues` the Hero matches exactly while it speeds up and walks (frames 1–65). At the wall it stops
-short and creeps up to it, and slides along it slightly faster than unrealrs (open differences 2 and 3);
-the 2 cm by the end follows from that.
-Characters that fall past an edge slide off its corner; Unreal leaves them a steady 6.6 cm/s
-outward, while unrealrs keeps adding to it, 0.44 cm apart after 20 frames. That is how a blocked
-falling move is deflected, part of open difference 3.
+`walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
+the Hero creeping up to the wall and sliding along it, and for the ball's bounces and slide. Jumping
+along the wall, a falling move blocked by it makes the rest of the frame at the frame's final velocity
+rather than its average (0.136 cm lower that frame), and a move closing on the wall at 0.056° counts as
+a hit. Characters falling past an edge still slide off its corner differently (open difference 3).
 
 Open differences:
 
@@ -92,19 +97,34 @@ Open differences:
    frame 352), braking left it 1.2 cm/s above its cap, and Unreal capped the speed at the cap rather
    than at the braked speed, unlike every other over-speed frame recorded. The model does not explain
    it; the error is 0.02 cm that frame.
-2. **Stopping at obstacles it cannot walk up.** Walking at 10 cm a frame, Unreal stops 0.10 cm short of
-   a vertical wall (x = 279.90 in `walk.ues` when it arrives at full speed; arriving while still speeding up it stops 0.8 cm short and creeps to 279.95 over a few frames) and 1.01 cm short of a 60° ramp (`ledges.ues`); unrealrs
-   stops 0.01 cm short of both. Sliding along the wall, unrealrs also covers slightly less ground per
-   frame (7.064 against 7.071 cm). The same 1.01 cm appears whenever a step-up fails (steps just over
-   `MaxStepHeight` in `step_up.ues` and `step_limit.ues`), and 0.10 cm when the character then pushes on;
-   it is part of open difference 3 and not modelled.
-3. **Where a blocked move stops.** Unreal's projectiles also stop short of what they hit by more than
-   unrealrs' 0.01 cm: right after the first bounce in `lob.ues` the ball is 1.2 cm higher (0.1 cm lower
-   in x), the dropped balls in `projectile_settle.ues` come to rest about 0.1 cm above the floor, and a
-   ball resting 0.01 cm above the floor without `bounce=` does not move at all before it stops. Most of
-   the remaining projectile error follows from this. It is not modelled yet. Unreal's source for this
-   mechanism was read once during development, before the clean-room rule was applied, so the model
-   needs a derivation from recordings like these by someone who has not seen that source.
+2. **Stopping at obstacles it cannot walk up.** Walking into a wall or a step too high to climb is
+   now modelled (see 3), but three cases still differ. In one lane of `blocked_walk.ues` (`Wf9`, a wall
+   9 cm away at 10 cm a frame) Unreal does not make the rest of the blocked move again, where every
+   other lane does: 0.81 cm for a frame. Against a 60 cm step (`blocked_walk.ues` `H*` lanes) Unreal
+   sometimes ends up to 0.9 cm nearer than its own pull-back allows after a failed step-up (for example
+   0.376 cm from the face where 1.01 would be expected); what moves it is not known. In `step_up.ues`,
+   `Slow44`, walking 0.5 cm a frame until it would touch a 44 cm step exactly, stops 0.1005 cm short;
+   unrealrs's step-up instead lands it on the floor right against the face, 0.1 cm further on, and it
+   climbs a frame later with that lead (0.48 cm apart while climbing). This predates the change. In `blocked_walk.ues`, `A60` slides along the
+   wall up to 0.02 cm apart after 30 frames.
+3. **Where a blocked move stops.** Derived from recordings alone (`blocked_projectile.ues`,
+   `blocked_pullback.ues`, `blocked_walk.ues`, then checked against every scene here). A swept move
+   that something blocks stops short of the contact, back along the move, by
+   `clamp(0.1 × L, 0.1, 1.0) + 0.001 × L` cm for a move of length L (0.1003 cm at L = 0.3, 1.01 at 10,
+   2.0 at 1000), the same for projectiles and characters, any shape and any angle of approach; if that
+   is behind the start, or less than about 0.0004 cm ahead of it, the mover stays put. That is the
+   0.10 cm short of a wall (repeated small moves converge on 0.1006), the 1.01 cm short of a ramp or
+   step at 10 cm a frame, and the projectiles' rest heights. After a blocked move:
+   - a walking character makes the rest of the move again, lifted as for a step-up, stopping short a
+     second time and sliding along the wall if at an angle; its velocity becomes the ground it covered;
+   - a falling character makes the rest at the frame's final velocity instead of its average;
+   - a projectile's bounce uses the velocity and the time left at where it stopped, not at the contact.
+     A hit costs `Friction` of the speed along the surface even with no speed into it; a bounce leaving
+     less than about 1 cm/s along the normal (0.68 slides, 1.06 bounces), or a hit on a floor it was
+     moving away from, becomes a slide; a slide moves first and brakes after.
+   Still unexplained: characters falling past an edge slide off its corner faster in Unreal (`edges.ues`,
+   `edge_limit_fine.ues`: 9.27 against 8.67 cm/s outward for `R10_in0_09`, and in some lanes a jump of
+   0.28 cm outward on the frame of contact), up to 0.43 cm after 20 frames, erratically from lane to lane.
 4. **Projectiles and KillZ.** Characters are destroyed the frame after the one that carries them below
    `kill_z` (`walk.ues`: frame 216), and unrealrs does the same. No recorded scene has carried a
    projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.

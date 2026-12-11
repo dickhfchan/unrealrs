@@ -235,11 +235,14 @@ pub struct ProjectileMovementComponent {
 
 impl ProjectileMovementComponent {
     /// Below this speed (cm/s) a bounce ends the simulation instead, and so does
-    /// a slide (UE 5.8.4: sliding balls stop on the frame they would drop below 5).
+    /// a slide (UE 5.8.4: a sliding ball stops once braking leaves it below 5).
     pub const BOUNCE_STOP_SPEED: f64 = 5.0;
     /// A bounce off a walkable surface that leaves less speed than this (cm/s)
-    /// along its normal becomes a slide. Fitted to UE 5.8.4 recordings.
-    pub const SLIDE_SPEED: f64 = 4.0;
+    /// along its normal becomes a slide, and so does a hit on one the projectile
+    /// was moving away from (blocked only because gravity carried the move into
+    /// it). UE 5.8.4 (`examples/lob.ues`, `conformance/unreal/probes/projectile_settle.ues`,
+    /// `projectile_slide.ues`): bounces leaving 0.68 cm/s or less slide, 1.06 bounces.
+    pub const SLIDE_SPEED: f64 = 1.0;
     /// Surfaces at least this level (normal Z) can be slid on.
     const SLIDE_FLOOR_Z: f64 = 0.71;
 
@@ -262,26 +265,30 @@ impl ProjectileMovementComponent {
         world.log(format!("ProjectileStop {}", world.actor_name(owner)));
     }
 
-    /// Slides along the surface with normal `n` for `dt`: the speed first drops
-    /// by `friction` times the gravity pressing into the surface, then the
-    /// projectile moves at the new speed (as measured in UE 5.8.4). Returns false
-    /// once it has stopped, or has left the surface and should fly instead.
+    /// Slides along the surface with normal `n` for `dt`: the projectile moves at
+    /// its speed along the surface, then the speed drops by `friction` times the
+    /// gravity pressing into the surface over `dt`, and the projectile stops if
+    /// that leaves less than `BOUNCE_STOP_SPEED`. UE 5.8.4 does the same, on the
+    /// frame a bounce turns into a slide for the rest of that frame
+    /// (`conformance/unreal/probes/projectile_settle.ues`, `projectile_slide.ues`).
+    /// Returns false once it has stopped, or has left the surface and should fly instead.
     fn slide(&mut self, owner: ActorId, world: &mut World, n: Vector, dt: f64) -> bool {
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let pressing = (-gravity * n.z).max(0.0);
         let along = self.velocity - n * self.velocity.dot(n);
+        self.velocity = along;
+        if let Some(hit) = world.move_actor(owner, along * dt, true) {
+            // Something in the way: leave the slide and handle it as a bounce next tick.
+            world.notify_hit(owner, &hit);
+            self.sliding_on = None;
+            return false;
+        }
         let speed = along.size() - self.friction * pressing * dt;
         if speed < Self::BOUNCE_STOP_SPEED {
             self.stop(owner, world);
             return false;
         }
         self.velocity = along * (speed / along.size());
-        if let Some(hit) = world.move_actor(owner, self.velocity * dt, true) {
-            // Something in the way: leave the slide and handle it as a bounce next tick.
-            world.notify_hit(owner, &hit);
-            self.sliding_on = None;
-            return false;
-        }
         // Still on a surface? Look a little below; without one, fly (and fall) again.
         let probe = world.sweep_actor(owner, n * -0.5);
         if !probe.is_some_and(|hit| hit.normal.z >= Self::SLIDE_FLOOR_Z) {
@@ -318,6 +325,9 @@ impl Component for ProjectileMovementComponent {
                 self.velocity = v0 + accel * remaining;
                 break;
             };
+            // The velocity and the time left are those of where the projectile
+            // stopped, short of the contact, not of the contact itself (UE 5.8.4:
+            // `examples/lob.ues` matches to 0.0001 cm only this way).
             let incoming = v0 + accel * (remaining * hit.time);
             remaining *= 1.0 - hit.time;
             // A ball settling on a surface touches it in every sub-step; report one hit a frame.
@@ -332,8 +342,11 @@ impl Component for ProjectileMovementComponent {
                 self.stop(owner, world);
                 return;
             }
+            // A hit costs `friction` of the speed along the surface even with no
+            // speed into it: a ball resting 0.01 cm above a floor and pushed along it
+            // loses 20% at once (UE 5.8.4, `projectile_settle.ues` lane S100).
             let into = incoming.dot(hit.normal);
-            let outgoing = if into < 0.0 {
+            let outgoing = if into <= 0.0 {
                 let along_normal = hit.normal * into;
                 let along_surface = incoming - along_normal;
                 along_surface * (1.0 - self.friction).clamp(0.0, 1.0)
@@ -346,7 +359,9 @@ impl Component for ProjectileMovementComponent {
                 return;
             }
             self.velocity = outgoing;
-            if hit.normal.z >= Self::SLIDE_FLOOR_Z && outgoing.dot(hit.normal) < Self::SLIDE_SPEED {
+            if hit.normal.z >= Self::SLIDE_FLOOR_Z
+                && (outgoing.dot(hit.normal) < Self::SLIDE_SPEED || into > 0.0)
+            {
                 self.sliding_on = Some(hit.normal);
                 self.slide(owner, world, hit.normal, remaining);
                 return;
@@ -641,13 +656,25 @@ impl CharacterMovementComponent {
     }
 
     /// Moves by `delta`, sliding along whatever blocks the way. On landing, returns
-    /// the fraction of the move made before touching down.
-    fn slide(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> Option<f64> {
+    /// the fraction of the move made before touching down. What is left after the
+    /// first blocking hit is that share of `after_hit` rather than of `delta`:
+    /// falling, `delta` moves at the frame's average velocity, `after_hit` at its
+    /// final one (UE 5.8.4, `examples/walk.ues` frames 118-121 and
+    /// `conformance/unreal/probes/edges.ues`: a character jumping along a wall that
+    /// it touches rises g * dt * dt / 2 less, 0.136 cm, in a frame it is blocked
+    /// at the start of).
+    fn slide(
+        &mut self,
+        owner: ActorId,
+        world: &mut World,
+        delta: Vector,
+        after_hit: Vector,
+    ) -> Option<f64> {
         let mut remaining = delta;
         let mut blocker = None;
         // Fraction of the move made so far, each slide taking up part of what was left.
         let mut used = 0.0;
-        for _ in 0..3 {
+        for attempt in 0..3 {
             if remaining.size() < 1e-9 {
                 break;
             }
@@ -679,11 +706,15 @@ impl CharacterMovementComponent {
                 }
                 normal = flat / flat.size();
             }
-            let left = remaining * (1.0 - hit.time);
-            // A step-up redoes the whole blocked move, losing none of it to the stop.
+            let left = if attempt == 0 {
+                after_hit * (1.0 - hit.time)
+            } else {
+                remaining * (1.0 - hit.time)
+            };
+            // A step-up makes the rest of the blocked move, so the climb loses none of it.
             if !self.falling
                 && hit.normal.z < Self::WALKABLE_FLOOR_Z
-                && self.step_up(owner, world, before, remaining)
+                && self.step_up(owner, world, left)
             {
                 break;
             }
@@ -706,31 +737,51 @@ impl CharacterMovementComponent {
         None
     }
 
-    /// Tries to climb onto what blocked a walking move of `delta` from `from`:
-    /// lift by up to `max_step_height`, make the move horizontally, then look down for a floor (an edge counts, as in
+    /// Tries to climb onto what blocked a walking move, from where the move
+    /// stopped: lift by up to `max_step_height`, make the rest of the move
+    /// (`delta`) horizontally, stopping short of anything in the way as every
+    /// blocked move does, then look down for a floor (an edge counts, as in
     /// `find_floor`). The step is kept if that floor is at most `max_step_height`
-    /// above the one the character stood on, and nothing blocked the lifted move;
-    /// otherwise the character goes back to where it was blocked. UE 5.8.4
-    /// (`conformance/unreal/probes/step_up.ues`, `step_limit.ues`): a step whose
-    /// top is 45.0 cm above the floor is climbed in one frame, 45.2 is not, however
-    /// high the character stands within its floor band; the climb keeps the whole
-    /// move, so a character ends the frame perched on the step's edge.
-    fn step_up(&self, owner: ActorId, world: &mut World, from: Vector, delta: Vector) -> bool {
+    /// above the one the character stood on; otherwise the character goes back to
+    /// where it was blocked. UE 5.8.4 (`conformance/unreal/probes/step_up.ues`,
+    /// `step_limit.ues`): a step whose top is 45.0 cm above the floor is climbed
+    /// in one frame, 45.2 is not, however high the character stands within its
+    /// floor band; the climb keeps the whole move, so a character ends the frame
+    /// perched on the step's edge.
+    ///
+    /// Against a wall too high to climb, the lifted move is blocked by the wall
+    /// and the floor found is the one the character was on, so the step is kept:
+    /// UE 5.8.4 makes the rest of a blocked move again, stopping short of the
+    /// wall a second time (`conformance/unreal/probes/blocked_walk.ues`: walking
+    /// 10 cm a frame into a wall 5 cm away ends 0.607 cm from it, the pull-back of
+    /// the 6.01 cm left after first stopping 1.01 cm short; `examples/walk.ues`
+    /// frame 67 likewise). In one lane there (`Wf9`, 9 cm away) Unreal does
+    /// not make that second move; what decides it is not known, and unrealrs always
+    /// makes it.
+    fn step_up(&self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
         let Some(old) = Self::find_floor_within(owner, world, Self::FLOOR_REACH, true) else {
             return false;
         };
         let start = world.location(owner);
-        world.set_location(owner, from);
         world.move_actor(owner, Vector::new(0.0, 0.0, self.max_step_height), true);
-        let blocked = world
-            .move_actor(owner, Vector::new(delta.x, delta.y, 0.0), true)
-            .is_some();
+        let forward = Vector::new(delta.x, delta.y, 0.0);
+        if let Some(hit) = world.move_actor(owner, forward, true) {
+            // Blocked while lifted: slide what is left along the obstacle, as a
+            // vertical wall (UE 5.8.4, `blocked_walk.ues`: walking at 30 degrees into
+            // a wall, the frame that reaches it still covers the move's full length along it).
+            let flat = Vector::new(hit.normal.x, hit.normal.y, 0.0);
+            if flat.size() > 1e-6 {
+                let normal = flat / flat.size();
+                let left = forward * (1.0 - hit.time);
+                world.move_actor(owner, left - normal * left.dot(normal), true);
+            }
+        }
         let moved = world.location(owner);
         let reach = moved.z - start.z + Self::FLOOR_REACH;
         // It must come to rest on what it stepped onto: a slope too steep to
         // stand on does not count, whatever lies below it.
         let stepped = match Self::find_floor_within(owner, world, reach, false) {
-            Some(floor) if !blocked => {
+            Some(floor) => {
                 let rise = floor.height - old.height;
                 (rise <= self.max_step_height + Self::ROUNDING_SLACK).then_some(floor.gap)
             }
@@ -750,7 +801,16 @@ impl CharacterMovementComponent {
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         self.velocity = self.next_lateral_velocity(&self.walking_settings(), dt);
-        self.slide(owner, world, self.velocity * dt);
+        let before = world.location(owner);
+        self.slide(owner, world, self.velocity * dt, self.velocity * dt);
+        // After a blocked move the velocity becomes the ground covered this frame
+        // (UE 5.8.4, `conformance/unreal/probes/blocked_walk.ues`: after covering
+        // 4.39 cm of a 10 cm move, the next move is (4.39 * 60 + 2048 / 60) / 60 cm,
+        // and after a frame without moving it is 2048 / 60 / 60 cm).
+        if self.last_blocker.is_some() && dt > 0.0 && world.is_valid(owner) {
+            let moved = world.location(owner) - before;
+            self.velocity = Vector::new(moved.x, moved.y, 0.0) / dt;
+        }
         // Stay on the floor: follow it down a slope or step, or start falling
         // (from the next tick) where there is none within reach.
         match Self::find_floor(owner, world) {
@@ -769,7 +829,12 @@ impl CharacterMovementComponent {
         self.velocity = Vector::new(lateral.x, lateral.y, v0.z + gravity * dt);
         // A falling character moves by the average of its old and new velocity
         // (UE 5.8.4: half of each frame's change in speed shows in that frame's move).
-        if let Some(used) = self.slide(owner, world, (v0 + self.velocity) * (0.5 * dt)) {
+        if let Some(used) = self.slide(
+            owner,
+            world,
+            (v0 + self.velocity) * (0.5 * dt),
+            self.velocity * dt,
+        ) {
             self.falling = false;
             self.velocity.z = 0.0;
             world.log(format!("Landed {}", world.actor_name(owner)));

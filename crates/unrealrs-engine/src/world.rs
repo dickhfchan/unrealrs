@@ -109,8 +109,12 @@ macro_rules! properties {
 pub struct Hit {
     /// The actor that was hit.
     pub actor: ActorId,
-    /// Fraction of the cast travelled before the hit, 0..=1.
+    /// Fraction of the cast travelled before the hit, 0..=1. For a hit returned
+    /// by `World::move_actor`, the fraction the actor actually moved.
     pub time: f64,
+    /// Fraction of the cast travelled when the shapes touched: `time`, except in a
+    /// hit returned by `World::move_actor`, which stops short of the contact.
+    pub impact_time: f64,
     /// Where the trace point or swept sphere's centre was at the hit.
     pub location: Vector,
     /// Surface normal at the contact, pointing away from the hit shape.
@@ -673,11 +677,13 @@ impl World {
                 // leaving a wall it rests against. (A cast that starts inside a shape
                 // reports a normal straight back along `delta`, so it still blocks.)
                 // At an exactly tangent contact the solved normal carries rounding
-                // error (about 2e-4 seen), hence the tolerance of about 0.06 degrees.
+                // error (about 2e-4 seen), hence the tolerance of about 0.03 degrees;
+                // UE 5.8.4 does count a move closing on a wall at 0.056 degrees as a hit
+                // (`examples/walk.ues`, frame 121), and so does this.
                 // A move that really does go into the shape at such a shallow angle
                 // (ending more than `TOUCHING` inside it) still blocks, so as not to
                 // leave the mover stuck inside.
-                if normal.dot(delta) > -1e-3 * delta.size()
+                if normal.dot(delta) > -5e-4 * delta.size()
                     && !(time > 0.0 && Self::ends_inside(&solid, mover, delta, normal))
                 {
                     continue;
@@ -686,6 +692,7 @@ impl World {
                     best = Some(Hit {
                         actor: id,
                         time,
+                        impact_time: time,
                         location: origin + delta * time,
                         normal,
                         distance: delta.size() * time,
@@ -776,31 +783,58 @@ impl World {
         true
     }
 
+    /// How far (cm) a swept move that is blocked stops short of the contact, back
+    /// along the move, for a move of `length` cm: a tenth of the move, at least
+    /// 0.1 and at most 1 cm, plus a thousandth of the move. UE 5.8.4 stops
+    /// projectiles and characters this far short whatever the speed, angle of
+    /// approach or shape (`conformance/unreal/probes/blocked_projectile.ues`,
+    /// `blocked_pullback.ues`: moves of 0.3 to 1000 cm a frame stop 0.1003 to
+    /// 2.0 cm short, a move of 10 cm 1.01 cm short).
+    pub fn blocked_move_pullback(length: f64) -> f64 {
+        (0.1 * length).clamp(0.1, 1.0) + 0.001 * length
+    }
+
+    /// A blocked move that would advance less than this (cm) toward the contact
+    /// does not move at all (UE 5.8.4, moves of 0.5, 1 and 10 cm: advances of
+    /// 0.000399 cm are not made, 0.0005 are, `conformance/unreal/probes/blocked_pullback.ues`;
+    /// walking, 0.000347 is not made and 0.000400 is, `blocked_walk.ues`).
+    const MIN_BLOCKED_ADVANCE: f64 = 0.0004;
+
     /// `AddActorWorldOffset`. With `sweep`, the actor's first blocking shape is
-    /// swept along `delta` and the actor stops just short of the first blocking
-    /// shape in the way, which is returned. Without it the actor teleports.
+    /// swept along `delta` and, if something blocks it, the actor stops
+    /// `blocked_move_pullback` short of the contact, back along `delta` (and does
+    /// not move if that is behind where it started, or less than
+    /// `MIN_BLOCKED_ADVANCE` ahead). The hit is returned with `time`, `location`
+    /// and `distance` describing where the actor stopped, so `1 - time` is the
+    /// share of the move left over. Without `sweep` the actor teleports.
     pub fn move_actor(&mut self, id: ActorId, delta: Vector, sweep: bool) -> Option<Hit> {
-        /// Gap (cm) left between a swept shape and what it hit, so the next sweep starts clear.
-        const SKIN: f64 = 0.01;
         let start = self.location(id);
         let hit = match self.blocking_solid(id) {
             Some(solid) if sweep => self.cast(&solid, start, delta, &[id]),
             _ => None,
         };
-        let travelled = match &hit {
-            Some(hit) => {
-                let length = delta.size();
-                let skin = if length > 1e-9 {
-                    (SKIN / length).min(hit.time)
-                } else {
-                    0.0
-                };
-                hit.time - skin
-            }
-            None => 1.0,
+        let Some(hit) = hit else {
+            self.set_location(id, start + delta);
+            return None;
         };
-        self.set_location(id, start + delta * travelled);
-        hit
+        let length = delta.size();
+        let mut travelled = hit.distance - Self::blocked_move_pullback(length);
+        if travelled < Self::MIN_BLOCKED_ADVANCE {
+            travelled = 0.0;
+        }
+        let time = if length > 0.0 {
+            travelled / length
+        } else {
+            0.0
+        };
+        let location = start + delta * time;
+        self.set_location(id, location);
+        Some(Hit {
+            time,
+            location,
+            distance: travelled,
+            ..hit
+        })
     }
 
     /// Logs a blocking hit and dispatches `Behavior::hit` to both actors.

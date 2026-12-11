@@ -63,7 +63,8 @@ macro. The release binary is about 0.5 MB.
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
   location, normal and distance. Sphere sweeps use closed forms; box and capsule sweeps use GJK distance
   with conservative advancement.
-- `move_actor` offsets an actor, optionally sweeping its first blocking shape so it stops at obstacles.
+- `move_actor` offsets an actor, optionally sweeping its first blocking shape so it stops at obstacles,
+  short of them by a tenth of the move (0.1 to 1 cm) plus a thousandth, as measured in UE 5.8.4.
 - A sort-and-sweep broad phase on bounding boxes, so only nearby actors are tested shape by shape.
 - `ProjectileMovementComponent` sweeps its owner's blocking shape: it stops at the first blocking shape or
   bounces (bounciness, friction), raises a hit event on both actors, and comes to rest when slow enough.
@@ -127,7 +128,7 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges, step-up and KillZ, and bouncing and sliding projectiles. Behaviour learned from
+  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges, step-up and KillZ, bouncing and sliding projectiles, and where a blocked move stops. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
@@ -148,7 +149,8 @@ not "a drop-in replacement for Unreal".
 
 ## Suggested next steps
 
-1. Derive, from recordings, where Unreal stops a blocked move (see `conformance/unreal/README.md`).
+1. Explain how Unreal deflects a character falling past an edge's corner, and the remaining step-up
+   cases (open differences 2 and 3 in `conformance/unreal/README.md`).
 2. Component-to-component attachment.
 3. Rigid-body dynamics (rotation, resting contact, stacking).
 4. Only then: decide whether `.uasset` import is worth its cost.

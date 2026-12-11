@@ -148,16 +148,18 @@ fn character_stops_at_a_wall_and_slides_along_it() {
     );
     walk(&mut w, hero, 1.0, 0.0, 60);
     let x = w.location(hero).x;
+    // UE 5.8.4 creeps up to about 0.1 cm short of a wall: each blocked move stops
+    // a tenth of its length (at least 0.1 cm) short (`conformance/unreal/probes/blocked_walk.ues`).
     assert!(
-        (279.9..280.0).contains(&x),
-        "stops one capsule radius short of the wall, got {x}"
+        (279.89..279.9).contains(&x),
+        "stops about 0.1 cm short of the wall, got {x}"
     );
     assert_eq!(w.location(hero).y, 0.0);
     // Pushing diagonally into the wall slides along it.
     walk(&mut w, hero, 1.0, 1.0, 60);
     let loc = w.location(hero);
     assert!(
-        (279.9..280.0).contains(&loc.x) && (300.0..600.0 / 2.0_f64.sqrt()).contains(&loc.y),
+        (279.89..280.0).contains(&loc.x) && (300.0..600.0 / 2.0_f64.sqrt()).contains(&loc.y),
         "{loc:?}"
     );
     // The wall is reported once, not on every frame the character leans on it.
@@ -364,12 +366,14 @@ fn move_actor_sweeps_or_teleports() {
                  spawn Actor Crate loc=0,0,0 box=25,25,25 collision=block";
     assert_eq!(s.run_script(setup).1, None);
     let out = s.exec_line("move Crate 1000,0,0 sweep=true").unwrap();
-    assert_eq!(out, ["Hit Wall time=0.2750 distance=275.000 location=275.000,0.000,0.000 normal=-1.000,0.000,0.000"]);
+    // Contact is 275 cm along; a blocked 1000 cm move stops 1 + 1000 / 1000 = 2 cm
+    // short of it, and the hit reports where the crate stopped.
+    assert_eq!(out, ["Hit Wall time=0.2730 distance=273.000 location=273.000,0.000,0.000 normal=-1.000,0.000,0.000"]);
     let crate_id = s.world.find_actor("Crate").unwrap();
     let x = s.world.location(crate_id).x;
     assert!(
-        (274.98..275.0).contains(&x),
-        "stops just short of the wall, at {x}"
+        (x - 273.0).abs() < 1e-9,
+        "stops 2 cm short of the wall, at {x}"
     );
     // Pushing again from rest against the wall goes nowhere.
     assert_eq!(
@@ -395,7 +399,9 @@ fn a_box_projectile_comes_to_rest_flat_on_the_floor() {
     assert_eq!(out.len(), 2, "{out:?}");
     assert!(out[0].ends_with("Hit Crate Floor") && out[1].ends_with("ProjectileStop Crate"));
     let z = s.world.location(s.world.find_actor("Crate").unwrap()).z;
-    assert!((10.0..10.02).contains(&z), "{z}");
+    // Flat on the floor, short of it by the pull-back of its last move (0.1..=1 cm
+    // plus a thousandth of the move).
+    assert!((10.1..11.1).contains(&z), "{z}");
 }
 
 #[test]
@@ -806,4 +812,108 @@ fn bouncing_ball_on_a_floor_slides_to_a_stop_under_friction() {
     assert!((travelled - 148.8).abs() < 4.0, "slid {travelled} cm");
     let p = w.component::<ProjectileMovementComponent>(ball).unwrap();
     assert!(p.stopped, "comes to rest");
+}
+
+/// Runs `frames` single frames of a script session, returning `name`'s location after each.
+fn trail(s: &mut Session, name: &str, frames: usize) -> Vec<Vector> {
+    (0..frames)
+        .map(|_| {
+            s.exec_line("run 1").unwrap();
+            s.world.location(s.world.find_actor(name).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn a_blocked_move_stops_short_by_a_tenth_of_its_length() {
+    // UE 5.8.4, conformance/unreal/probes/blocked_pullback.ues.
+    for (length, pullback) in [
+        (0.3, 0.1003),
+        (0.8, 0.1008),
+        (1.5, 0.1515),
+        (7.0, 0.707),
+        (10.0, 1.01),
+        (15.0, 1.015),
+        (200.0, 1.2),
+        (1000.0, 2.0),
+    ] {
+        let got = World::blocked_move_pullback(length);
+        assert!((got - pullback).abs() < 1e-9, "{length}: {got}");
+    }
+}
+
+#[test]
+fn projectiles_stop_short_of_a_wall_along_their_path() {
+    // UE 5.8.4, conformance/unreal/probes/blocked_projectile.ues and blocked_pullback.ues:
+    // balls moving 10 cm a frame, the wall's face at x = 0.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Wall loc=10,0,0 box=10,2000,500 collision=block\n\
+        spawn Actor Head loc=-30,0,100 radius=25 collision=block vel=600,0,0 gravity=0\n\
+        spawn Actor Near loc=-26,200,100 radius=25 collision=block vel=600,0,0 gravity=0\n\
+        spawn Actor Edge4 loc=-26.01035,400,100 radius=25 collision=block vel=600,0,0 gravity=0\n\
+        spawn Actor Edge5 loc=-26.0105,600,100 radius=25 collision=block vel=600,0,0 gravity=0\n\
+        spawn Actor Slant loc=-27.5,800,100 radius=25 collision=block \
+        vel=300,519.6152,0 gravity=0";
+    assert_eq!(s.run_script(script).1, None);
+    s.exec_line("run 1").unwrap();
+    let gap =
+        |s: &Session, name: &str| -(s.world.location(s.world.find_actor(name).unwrap()).x + 25.0);
+    // Contact 5 cm into a 10 cm move: 1.01 cm short.
+    assert!((gap(&s, "Head") - 1.01).abs() < 1e-6, "{}", gap(&s, "Head"));
+    // Contact 1 cm away, nearer than the pull-back: the ball does not move.
+    assert!((gap(&s, "Near") - 1.0).abs() < 1e-6, "{}", gap(&s, "Near"));
+    // 0.00035 cm of advance is not made, 0.0005 is.
+    assert!(
+        (gap(&s, "Edge4") - 1.01035).abs() < 1e-6,
+        "{}",
+        gap(&s, "Edge4")
+    );
+    assert!(
+        (gap(&s, "Edge5") - 1.01).abs() < 1e-6,
+        "{}",
+        gap(&s, "Edge5")
+    );
+    // At 60 degrees from the wall's normal the pull-back is still along the path:
+    // 1.01 * cos 60 from the wall.
+    assert!(
+        (gap(&s, "Slant") - 0.505).abs() < 1e-4,
+        "{}",
+        gap(&s, "Slant")
+    );
+}
+
+#[test]
+fn a_character_walking_into_a_wall_creeps_up_to_it() {
+    // UE 5.8.4, conformance/unreal/probes/blocked_walk.ues lane Wf5: walking 10 cm a
+    // frame, 5 cm from the wall at the start of the frame. The blocked move stops
+    // 1.01 cm short, the rest of it (6.01 cm) is made again and stops 0.607 cm short;
+    // the velocity becomes the ground covered, so the next frames close in to 0.1007.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+        spawn Actor Wall loc=10,0,200 box=10,1000,200 collision=block\n\
+        spawn Pawn Hero loc=-75,0,52.15 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=600 Velocity=600,0,0";
+    assert_eq!(s.run_script(script).1, None);
+    let gaps: Vec<f64> = trail(&mut s, "Hero", 8)
+        .iter()
+        .map(|p| -(p.x + 20.0))
+        .collect();
+    for (got, want) in gaps[4..].iter().zip([5.0, 0.607011, 0.490458, 0.100686]) {
+        assert!((got - want).abs() < 2e-5, "{gaps:?}");
+    }
+}
+
+#[test]
+fn a_ball_pushed_along_the_floor_it_rests_on_slides_at_once() {
+    // UE 5.8.4, conformance/unreal/probes/projectile_settle.ues lane S100: a ball
+    // 0.01 cm above the floor cannot move toward it, loses 20% of its speed to the
+    // contact, and slides the whole first frame at 80 cm/s, braking only afterwards.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block\n\
+        spawn Actor Ball loc=0,0,25.01 radius=25 collision=block vel=100,0,0 bounce=0.5";
+    assert_eq!(s.run_script(script).1, None);
+    let xs: Vec<f64> = trail(&mut s, "Ball", 3).iter().map(|p| p.x).collect();
+    for (got, want) in xs.iter().zip([1.333333, 2.612222, 3.836667]) {
+        assert!((got - want).abs() < 1e-5, "{xs:?}");
+    }
 }

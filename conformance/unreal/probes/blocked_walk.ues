@@ -1,0 +1,43 @@
+# Probe: where a walking character stops against a wall, and against things
+# it cannot walk up. Each starts at full speed s cm a frame (Velocity and
+# MaxWalkSpeed set) and starts its last approach frame f cm from contact.
+# Wall face at x = 0. A*: walking at an angle to the wall. H*: a 60 cm step
+# (too high to climb) with its face at x = 0; R*: a 60 degree ramp.
+set kill_z=-5000
+spawn Actor Floor loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor Wall loc=10,-2000,200 box=10,4000,200 collision=block
+spawn Actor High loc=200,2900,30 box=200,900,30 collision=block
+spawn Pawn Ws0_5 loc=-22.7500,-5800,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=30.0000 Velocity=30.0000,0.0000,0
+spawn Pawn Ws1 loc=-25.5000,-5650,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=60.0000 Velocity=60.0000,0.0000,0
+spawn Pawn Ws2_5 loc=-33.7500,-5500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=150.0000 Velocity=150.0000,0.0000,0
+spawn Pawn Ws5 loc=-47.5000,-5350,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=300.0000 Velocity=300.0000,0.0000,0
+spawn Pawn Ws10 loc=-75.0000,-5200,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Ws20 loc=-130.0000,-5050,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=1200.0000 Velocity=1200.0000,0.0000,0
+spawn Pawn Wf0_02 loc=-70.0200,-4900,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf0_05 loc=-70.0500,-4750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf0_1 loc=-70.1000,-4600,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf0_2 loc=-70.2000,-4450,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf0_5 loc=-70.5000,-4300,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf1 loc=-71.0000,-4150,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf2 loc=-72.0000,-4000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf5 loc=-75.0000,-3850,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf9 loc=-79.0000,-3700,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Wf9_9 loc=-79.9000,-3550,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn A30 loc=-67.6314,-3400,52.15 capsule=20,50 collision=block walk=0.866025,0.500000 MaxWalkSpeed=600.0000 Velocity=519.6152,300.0000,0
+spawn Pawn A45 loc=-58.8909,-3250,52.15 capsule=20,50 collision=block walk=0.707107,0.707107 MaxWalkSpeed=600.0000 Velocity=424.2641,424.2641,0
+spawn Pawn A60 loc=-47.5000,-3100,52.15 capsule=20,50 collision=block walk=0.500000,0.866025 MaxWalkSpeed=600.0000 Velocity=300.0000,519.6152,0
+spawn Pawn Hs1 loc=-25.5000,2200,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=60.0000 Velocity=60.0000,0.0000,0
+spawn Pawn Hs5 loc=-47.5000,2350,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=300.0000 Velocity=300.0000,0.0000,0
+spawn Pawn Hs10 loc=-75.0000,2500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Hs20 loc=-130.0000,2650,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=1200.0000 Velocity=1200.0000,0.0000,0
+spawn Pawn Hf0_05 loc=-70.0500,2800,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Hf0_5 loc=-70.5000,2950,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Hf2 loc=-72.0000,3100,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Hf9 loc=-79.0000,3250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Actor Ramp loc=300,4500,247.8 rot=60,0,0 box=300,600,10 collision=block
+# ramp lanes: approach distances are only nominal (ramp foot is not a plane face)
+spawn Pawn Rs1 loc=-25.5000,4000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=60.0000 Velocity=60.0000,0.0000,0
+spawn Pawn Rs5 loc=-47.5000,4150,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=300.0000 Velocity=300.0000,0.0000,0
+spawn Pawn Rs10 loc=-75.0000,4300,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Rs20 loc=-130.0000,4450,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=1200.0000 Velocity=1200.0000,0.0000,0
+run 40

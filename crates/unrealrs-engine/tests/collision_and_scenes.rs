@@ -44,10 +44,13 @@ fn projectile_stops_on_blocking_floor() {
         w.tick(DT);
     }
     assert_eq!(messages(&w), ["Hit Ball Floor", "ProjectileStop Ball"]);
+    // A blocked move stops short of the contact by a tenth of the move (0.1..=1 cm)
+    // plus a thousandth of it, as in UE 5.8.4: the last move of a 100 cm fall is
+    // several cm long, so the ball rests most of a cm above the floor.
     let z = w.location(ball).z;
     assert!(
-        (10.0..10.02).contains(&z),
-        "rests just above the floor, got {z}"
+        (10.1..11.1).contains(&z),
+        "rests short of the floor, got {z}"
     );
     let movement = w.component::<ProjectileMovementComponent>(ball).unwrap();
     assert!(movement.stopped);
@@ -71,8 +74,9 @@ fn bounce_keeps_the_configured_fraction_of_normal_speed() {
     }
     // A 100 cm fall lands at sqrt(2*980*100) = 442.7 cm/s; half of that carries the
     // ball back up 25 cm, so its centre peaks 35 cm above the floor.
+    // It bounces from where it stopped short of the floor, under 1 cm up.
     assert!(
-        (apex_after_bounce - 35.0).abs() < 0.2,
+        (35.0..36.0).contains(&apex_after_bounce),
         "apex {apex_after_bounce}"
     );
     // With no friction, speed along the floor is untouched by the bounce.
@@ -81,7 +85,7 @@ fn bounce_keeps_the_configured_fraction_of_normal_speed() {
         .unwrap()
         .velocity;
     assert!((v.x - 120.0).abs() < 1e-9);
-    // The 0.01 cm gap left at each contact costs a little distance along the path.
+    // Stopping short at the bounce costs a little distance along the path.
     assert!((w.location(ball).x - 120.0).abs() < 0.01);
 }
 
@@ -101,7 +105,8 @@ fn bouncing_ball_eventually_comes_to_rest() {
             .unwrap()
             .stopped
     );
-    assert!((10.0..10.1).contains(&w.location(ball).z));
+    let z = w.location(ball).z;
+    assert!((10.0..10.2).contains(&z), "rests at {z}");
 }
 
 #[test]

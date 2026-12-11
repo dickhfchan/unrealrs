@@ -1,0 +1,43 @@
+# Probe: the pull-back from a blocking hit as a function of the move's length L
+# (L*: moves of L cm a frame, contact half-way), and the smallest advance that is
+# still made (T<L>_<d>: contact d/10000 cm further than the pull-back for L).
+# Balls of radius 25 without bounce= and with gravity off; wall face at x = 0.
+set kill_z=-5000
+spawn Actor Wall loc=10,0,0 box=10,4000,500 collision=block
+spawn Actor L0_3 loc=-25.450000,-3900,100 radius=25 collision=block vel=18.000000,0,0 gravity=0
+spawn Actor L0_8 loc=-26.200000,-3800,100 radius=25 collision=block vel=48.000000,0,0 gravity=0
+spawn Actor L1_5 loc=-27.250000,-3700,100 radius=25 collision=block vel=90.000000,0,0 gravity=0
+spawn Actor L3_3 loc=-29.950000,-3600,100 radius=25 collision=block vel=198.000000,0,0 gravity=0
+spawn Actor L7 loc=-35.500000,-3500,100 radius=25 collision=block vel=420.000000,0,0 gravity=0
+spawn Actor L9_5 loc=-39.250000,-3400,100 radius=25 collision=block vel=570.000000,0,0 gravity=0
+spawn Actor L10_5 loc=-40.750000,-3300,100 radius=25 collision=block vel=630.000000,0,0 gravity=0
+spawn Actor L15 loc=-47.500000,-3200,100 radius=25 collision=block vel=900.000000,0,0 gravity=0
+spawn Actor L200 loc=-325.000000,-3100,100 radius=25 collision=block vel=12000.000000,0,0 gravity=0
+spawn Actor L500 loc=-775.000000,-3000,100 radius=25 collision=block vel=30000.000000,0,0 gravity=0
+spawn Actor L1000 loc=-1525.000000,-2900,100 radius=25 collision=block vel=60000.000000,0,0 gravity=0
+spawn Actor T10_2 loc=-36.010200,-2800,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_3 loc=-36.010300,-2700,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_4 loc=-36.010400,-2600,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_5 loc=-36.010500,-2500,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_10 loc=-36.011000,-2400,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_30 loc=-36.013000,-2300,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_60 loc=-36.016000,-2200,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_65 loc=-36.016500,-2100,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_72 loc=-36.017200,-2000,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_80 loc=-36.018000,-1900,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T10_100 loc=-36.020000,-1800,100 radius=25 collision=block vel=600.000000,0,0 gravity=0
+spawn Actor T1_2 loc=-26.101200,-1700,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T1_3 loc=-26.101300,-1600,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T1_4 loc=-26.101400,-1500,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T1_5 loc=-26.101500,-1400,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T1_6 loc=-26.101600,-1300,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T1_7 loc=-26.101700,-1200,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T1_8 loc=-26.101800,-1100,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T1_10 loc=-26.102000,-1000,100 radius=25 collision=block vel=60.000000,0,0 gravity=0
+spawn Actor T0_5_2 loc=-25.600700,-900,100 radius=25 collision=block vel=30.000000,0,0 gravity=0
+spawn Actor T0_5_3 loc=-25.600800,-800,100 radius=25 collision=block vel=30.000000,0,0 gravity=0
+spawn Actor T0_5_4 loc=-25.600900,-700,100 radius=25 collision=block vel=30.000000,0,0 gravity=0
+spawn Actor T0_5_5 loc=-25.601000,-600,100 radius=25 collision=block vel=30.000000,0,0 gravity=0
+spawn Actor T0_5_6 loc=-25.601100,-500,100 radius=25 collision=block vel=30.000000,0,0 gravity=0
+spawn Actor T0_5_8 loc=-25.601300,-400,100 radius=25 collision=block vel=30.000000,0,0 gravity=0
+run 6

@@ -1,0 +1,39 @@
+# Probe: where a projectile without bounce= stops against what it hits.
+# Lanes along y; a wall face at x = 0 (normal -x); gravity off. Each ball
+# moves s cm a frame and starts its last approach frame f cm from contact.
+# W*: walls head-on (speed s, gap f); A*: at an angle; B*/C*: box and capsule
+# movers; F*: falling straight onto a floor (top z = 0).
+set kill_z=-5000
+spawn Actor Wall loc=10,0,0 box=10,6000,500 collision=block
+spawn Actor Floor loc=-3000,0,-10 box=1000,6000,10 collision=block
+spawn Actor Ws0_5 loc=-27.7500,-5800,100 radius=25 collision=block vel=30.0000,0.0000,0 gravity=0
+spawn Actor Ws1 loc=-30.5000,-5650,100 radius=25 collision=block vel=60.0000,0.0000,0 gravity=0
+spawn Actor Ws2_5 loc=-38.7500,-5500,100 radius=25 collision=block vel=150.0000,0.0000,0 gravity=0
+spawn Actor Ws5 loc=-52.5000,-5350,100 radius=25 collision=block vel=300.0000,0.0000,0 gravity=0
+spawn Actor Ws10 loc=-80.0000,-5200,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Ws20 loc=-135.0000,-5050,100 radius=25 collision=block vel=1200.0000,0.0000,0 gravity=0
+spawn Actor Ws50 loc=-300.0000,-4900,100 radius=25 collision=block vel=3000.0000,0.0000,0 gravity=0
+spawn Actor Ws100 loc=-575.0000,-4750,100 radius=25 collision=block vel=6000.0000,0.0000,0 gravity=0
+spawn Actor Wf0_02 loc=-75.0200,-4600,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf0_05 loc=-75.0500,-4450,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf0_1 loc=-75.1000,-4300,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf0_2 loc=-75.2000,-4150,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf0_5 loc=-75.5000,-4000,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf1 loc=-76.0000,-3850,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf2 loc=-77.0000,-3700,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf5 loc=-80.0000,-3550,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf9 loc=-84.0000,-3400,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor Wf9_9 loc=-84.9000,-3250,100 radius=25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor A30 loc=-72.6314,-3100,100 radius=25 collision=block vel=519.6152,300.0000,0 gravity=0
+spawn Actor A45 loc=-63.8909,-2950,100 radius=25 collision=block vel=424.2641,424.2641,0 gravity=0
+spawn Actor A60 loc=-52.5000,-2800,100 radius=25 collision=block vel=300.0000,519.6152,0 gravity=0
+spawn Actor A80 loc=-34.5506,-2650,100 radius=25 collision=block vel=104.1889,590.8847,0 gravity=0
+spawn Actor B10 loc=-80.0000,-2500,100 box=25,25,25 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor B1 loc=-30.5000,-2350,100 box=25,25,25 collision=block vel=60.0000,0.0000,0 gravity=0
+spawn Actor C10 loc=-80.0000,-2200,100 capsule=25,50 collision=block vel=600.0000,0.0000,0 gravity=0
+spawn Actor C1 loc=-30.5000,-2050,100 capsule=25,50 collision=block vel=60.0000,0.0000,0 gravity=0
+spawn Actor F10_5 loc=-3500,-5000,80 radius=25 collision=block vel=0,0,-600 gravity=0
+spawn Actor F1_0_5 loc=-3350,-5000,30.5 radius=25 collision=block vel=0,0,-60 gravity=0
+spawn Actor F20_10 loc=-3200,-5000,135 radius=25 collision=block vel=0,0,-1200 gravity=0
+spawn Actor F10_0_5 loc=-3050,-5000,75.5 radius=25 collision=block vel=0,0,-600 gravity=0
+run 30
