@@ -151,6 +151,6 @@ not "a drop-in replacement for Unreal".
 ## Suggested next steps
 
 1. Explain how Unreal deflects a character falling past an edge's corner, and the remaining step-up
-   cases (open differences 2 and 3 in `conformance/unreal/README.md`).
+   cases (open differences 1 and 2 in `conformance/unreal/README.md`).
 2. Rigid-body dynamics (rotation, resting contact, stacking).
 3. Only then: decide whether `.uasset` import is worth its cost.

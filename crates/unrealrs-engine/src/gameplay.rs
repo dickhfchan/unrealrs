@@ -581,6 +581,12 @@ impl CharacterMovementComponent {
     /// How far above its maximum speed (cm/s) a character must be to count as
     /// over it, so that sitting at the maximum is not decided by rounding error.
     const OVER_SPEED_SLACK: f64 = 0.01;
+    /// After over-speed braking, how far above the maximum, as a ratio of squared
+    /// speeds, a character must still be to keep its braked speed as its limit;
+    /// nearer the maximum it is held to the maximum (UE 5.8.4,
+    /// `overspeed_cap.ues` and `overspeed_cap_fine.ues`:
+    /// 1.004985 times the maximum is held to it, 1.004988 keeps its speed).
+    const OVER_SPEED_KEPT_SQUARED: f64 = 1.01;
 
     /// The settings that drive horizontal velocity while walking.
     fn walking_settings(&self) -> Lateral {
@@ -653,7 +659,13 @@ impl CharacterMovementComponent {
                 if v.dot(dir) > 0.0 {
                     braked = braked.max(max_speed);
                 }
-                (v * (braked / speed), braked.max(max_speed))
+                let limit =
+                    if braked * braked > Self::OVER_SPEED_KEPT_SQUARED * max_speed * max_speed {
+                        braked
+                    } else {
+                        max_speed
+                    };
+                (v * (braked / speed), limit)
             } else {
                 let pull = (how.friction * dt).min(1.0);
                 (v - (v - dir * speed) * pull, max_speed)

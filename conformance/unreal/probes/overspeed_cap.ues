@@ -1,0 +1,49 @@
+# Over-speed braking that ends just above the cap: characters at 600 cm/s along +x
+# switch to analog input of length m (cap 600 m) at an angle to their motion. One
+# frame of braking leaves 405.8667 cm/s, D cm/s above the new cap.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Pawn A80D0_1 loc=-7000,-7500,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D0_5 loc=-7000,-6950,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D1 loc=-7000,-6400,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D1_22 loc=-7000,-5850,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D1_5 loc=-7000,-5300,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D2 loc=-7000,-4750,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D3 loc=-7000,-4200,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D4 loc=-7000,-3650,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D5 loc=-7000,-3100,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D6 loc=-7000,-2550,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A80D8 loc=-7000,-2000,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A45D0_5 loc=-7000,-1450,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A45D1 loc=-7000,-900,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A45D2 loc=-7000,-350,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A45D4 loc=-7000,200,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A45D8 loc=-7000,750,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A0D0_5 loc=-7000,1300,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A0D1 loc=-7000,1850,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A0D2 loc=-7000,2400,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A0D4 loc=-7000,2950,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn A0D8 loc=-7000,3500,52.15 capsule=20,50 collision=block walk=1,0
+run 40
+input A80D0_1 walk=0.117434404,0.666003599
+input A80D0_5 walk=0.117318638,0.665347061
+input A80D1 walk=0.117173932,0.664526388
+input A80D1_22 walk=0.117110261,0.664165291
+input A80D1_5 walk=0.117029225,0.663705715
+input A80D2 walk=0.116884518,0.662885041
+input A80D3 walk=0.116595104,0.661243695
+input A80D4 walk=0.116305691,0.659602349
+input A80D5 walk=0.116016277,0.657961003
+input A80D6 walk=0.115726863,0.656319656
+input A80D8 walk=0.115148036,0.653036964
+input A45D0_5 walk=0.477729199,0.477729199
+input A45D1 walk=0.477139943,0.477139943
+input A45D2 walk=0.475961432,0.475961432
+input A45D4 walk=0.473604409,0.473604409
+input A45D8 walk=0.468890364,0.468890364
+input A0D0_5 walk=0.675611112,0.000000000
+input A0D1 walk=0.674777778,0.000000000
+input A0D2 walk=0.673111112,0.000000000
+input A0D4 walk=0.669777778,0.000000000
+input A0D8 walk=0.663111112,0.000000000
+run 30

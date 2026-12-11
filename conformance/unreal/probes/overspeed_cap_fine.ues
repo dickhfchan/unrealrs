@@ -1,0 +1,29 @@
+# Over-speed braking near the cap, finely: characters at 6000 cm/s switch to input at
+# 80 degrees whose cap is the braked speed (4365.8667) divided by R, R from 1.00497
+# to 1.00502 (lanes R0..R10), to pin the ratio at which the braked speed is kept.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Pawn R0 loc=-7000,-7000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R1 loc=-7000,-5800,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R2 loc=-7000,-4600,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R3 loc=-7000,-3400,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R4 loc=-7000,-2200,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R5 loc=-7000,-1000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R6 loc=-7000,200,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R7 loc=-7000,1400,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R8 loc=-7000,2600,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R9 loc=-7000,3800,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+spawn Pawn R10 loc=-7000,5000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=6000 MaxAcceleration=100000
+run 10
+input R0 walk=0.125729257358,0.713046051449
+input R1 walk=0.125728006296,0.713038956323
+input R2 walk=0.125727380774,0.713035408812
+input R3 walk=0.125727005464,0.713033280323
+input R4 walk=0.125726755259,0.713031861337
+input R5 walk=0.125726379952,0.713029732869
+input R6 walk=0.125726004648,0.713027604413
+input R7 walk=0.125725629346,0.713025475971
+input R8 walk=0.125725254047,0.713023347541
+input R9 walk=0.125724878749,0.713021219123
+input R10 walk=0.125723002296,0.713010577227
+run 3

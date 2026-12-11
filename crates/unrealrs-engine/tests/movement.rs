@@ -136,6 +136,24 @@ fn character_over_its_max_speed_brakes_down_to_it() {
 }
 
 #[test]
+fn braking_that_ends_just_above_the_cap_is_held_to_it() {
+    // UE 5.8.4 (conformance/unreal/probes/overspeed_cap.ues): from 600 cm/s, one
+    // frame of braking leaves 405.867 cm/s. With the new cap 2 cm/s below that
+    // (inside 1.01 in squared speed) the character is held to the cap; 3 cm/s
+    // below it, it keeps the braked speed.
+    for (margin, expected) in [(2.0, 403.867), (3.0, 405.867)] {
+        let mut w = World::new();
+        let hero = landed_hero(&mut w, 4000.0);
+        walk(&mut w, hero, 1.0, 0.0, 30);
+        let m = (405.866_667 - margin) / 600.0;
+        let a = 80f64.to_radians();
+        walk(&mut w, hero, m * a.cos(), m * a.sin(), 1);
+        let speed = ground_speed(&w, hero);
+        assert!((speed - expected).abs() < 1e-3, "{margin}: {speed}");
+    }
+}
+
+#[test]
 fn character_stops_at_a_wall_and_slides_along_it() {
     let mut w = World::new();
     let hero = landed_hero(&mut w, 2000.0);
