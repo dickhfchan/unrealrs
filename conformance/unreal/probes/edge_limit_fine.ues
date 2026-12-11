@@ -1,0 +1,23 @@
+# The edge limit between 0.15 and 0.10 cm from the capsule's side (see edge_limit.ues).
+set kill_z=-1000
+spawn Actor Top loc=-300,0,-10 box=300,3000,10 collision=block
+spawn Actor Low loc=300,0,-210 box=600,3000,10 collision=block
+spawn Pawn R10_in0_14 loc=9.86,-2900,43.8175 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_in0_13 loc=9.87,-2600,43.7572 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_in0_12 loc=9.88,-2300,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_in0_11 loc=9.89,-2000,43.6292 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_in0_1 loc=9.9,-1700,43.5607 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_in0_09 loc=9.91,-1400,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn R20_in0_14 loc=19.86,-1100,34.5123 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_in0_13 loc=19.87,-800,34.4266 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_in0_12 loc=19.88,-500,34.3376 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_in0_11 loc=19.89,-200,34.2447 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_in0_1 loc=19.9,100,34.1475 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_in0_09 loc=19.91,400,34.0452 capsule=20,50 collision=block walk=0,0
+spawn Pawn R40_in0_14 loc=39.86,700,25.4937 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_in0_13 loc=39.87,1000,25.3723 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_in0_12 loc=39.88,1300,25.2461 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_in0_11 loc=39.89,1600,25.1144 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_in0_1 loc=39.9,1900,24.9767 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_in0_09 loc=39.91,2200,24.8318 capsule=40,60 collision=block walk=0,0
+run 20

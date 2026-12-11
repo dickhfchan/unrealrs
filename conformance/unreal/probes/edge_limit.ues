@@ -1,0 +1,30 @@
+# The edge limit in finer steps, for capsule radii 10, 20 and 40: characters
+# start at rest perched on the corner of a platform ending at x = 0, centre d cm
+# past it, over a floor 200 cm below.
+set kill_z=-1000
+spawn Actor Top loc=-300,0,-10 box=300,3000,10 collision=block
+spawn Actor Low loc=300,0,-210 box=600,3000,10 collision=block
+spawn Pawn R10_9_0 loc=9.0,-2900,46.5089 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_9_3 loc=9.3,-2650,45.8256 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_9_5 loc=9.5,-2400,45.2725 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_9_6 loc=9.6,-2150,44.9500 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_9_7 loc=9.7,-1900,44.5810 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_9_75 loc=9.75,-1650,44.3720 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_9_8 loc=9.8,-1400,44.1400 capsule=10,50 collision=block walk=0,0
+spawn Pawn R10_9_85 loc=9.85,-1150,43.8755 capsule=10,50 collision=block walk=0,0
+spawn Pawn R20_19_55 loc=19.55,-900,36.3687 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_19_6 loc=19.6,-650,36.1299 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_19_65 loc=19.65,-400,35.8753 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_19_7 loc=19.7,-150,35.6011 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_19_75 loc=19.75,100,35.3024 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_19_8 loc=19.8,350,34.9713 capsule=20,50 collision=block walk=0,0
+spawn Pawn R20_19_85 loc=19.85,600,34.5949 capsule=20,50 collision=block walk=0,0
+spawn Pawn R40_38_5 loc=38.5,850,33.0013 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_39_0 loc=39.0,1100,31.0382 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_39_2 loc=39.2,1350,30.1099 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_39_4 loc=39.4,1600,29.0522 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_39_5 loc=39.5,1850,28.4548 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_39_6 loc=39.6,2100,27.7927 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_39_7 loc=39.7,2350,27.0398 capsule=40,60 collision=block walk=0,0
+spawn Pawn R40_39_8 loc=39.8,2600,26.1450 capsule=40,60 collision=block walk=0,0
+run 20

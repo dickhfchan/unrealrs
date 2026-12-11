@@ -696,6 +696,41 @@ impl World {
         self.line_trace(start, start - Vector::new(0.0, 0.0, reach), &[id])
     }
 
+    /// For a hit from sweeping the actor's round blocking shape (a capsule or
+    /// sphere) straight down: how far inside the shape's rim the contact is,
+    /// horizontally, the contact's height, and what a line straight down finds just past the contact,
+    /// away from the shape's axis: the top of a platform whose edge was hit, or
+    /// the slope itself if a slope was. The line starts level with the actor's
+    /// location and reaches `reach` cm below the shape. `None` for other shapes.
+    pub fn surface_past_contact(
+        &self,
+        id: ActorId,
+        hit: &Hit,
+        reach: f64,
+    ) -> Option<(f64, f64, Option<Hit>)> {
+        let solid = self.blocking_solid(id)?;
+        let Solid::Round { a, b, radius } = solid else {
+            return None;
+        };
+        let contact_z = a.z.min(b.z) - hit.distance - hit.normal.z * radius;
+        let side = Vector::new(hit.normal.x, hit.normal.y, 0.0);
+        let sin = side.size().min(1.0);
+        let inset = radius * (1.0 - sin);
+        let outward = if sin > 1e-9 {
+            side / -sin
+        } else {
+            Vector::ZERO
+        };
+        let location = self.location(id);
+        let past = location + outward * (radius * sin + Self::PAST_CONTACT);
+        let start = Vector::new(past.x, past.y, location.z);
+        let end = Vector::new(past.x, past.y, solid.aabb().min.z - reach);
+        Some((inset, contact_z, self.line_trace(start, end, &[id])))
+    }
+
+    /// How far past a contact (cm) `surface_past_contact` looks.
+    const PAST_CONTACT: f64 = 0.1;
+
     /// `AActor::CheckStillInWorld`: destroys the actor if it is below `KillZ`.
     /// Movement components call it at the start of their tick, so an actor is
     /// destroyed on the frame after the one that carried it below `KillZ`, and

@@ -127,7 +127,7 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, walking, falling, floors, ledges and KillZ, and bouncing and sliding projectiles. Behaviour learned from
+  acceleration and braking, walking, falling, floors, ledges, standing on edges and KillZ, and bouncing and sliding projectiles. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications

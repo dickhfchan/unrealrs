@@ -1,0 +1,27 @@
+# Standing on edges. A platform ends at x = 0 (top z = 0) over a floor 200 cm
+# below. P<d> characters start at rest, perched on the corner with their centre
+# d cm past the edge (capsule 20,50, 2.15 cm floor gap). W200/W30 walk off slowly
+# (MaxWalkSpeed 30, 0.5 cm a frame) over a 200 cm and a 30 cm drop.
+set kill_z=-1000
+spawn Actor Top loc=-300,0,-10 box=300,1500,10 collision=block
+spawn Actor Low loc=300,0,-210 box=600,1500,10 collision=block
+spawn Actor Step loc=300,1700,-40 box=300,150,10 collision=block
+spawn Actor Top2 loc=-300,1700,-10 box=300,150,10 collision=block
+spawn Pawn P10 loc=10,-1400,49.4705 capsule=20,50 collision=block walk=0,0
+spawn Pawn P12 loc=12,-1200,48.1500 capsule=20,50 collision=block walk=0,0
+spawn Pawn P14 loc=14,-1000,46.4329 capsule=20,50 collision=block walk=0,0
+spawn Pawn P14_5 loc=14.5,-800,45.9250 capsule=20,50 collision=block walk=0,0
+spawn Pawn P15 loc=15,-600,45.3788 capsule=20,50 collision=block walk=0,0
+spawn Pawn P16 loc=16,-400,44.1500 capsule=20,50 collision=block walk=0,0
+spawn Pawn P17 loc=17,-200,42.6857 capsule=20,50 collision=block walk=0,0
+spawn Pawn P18 loc=18,0,40.8678 capsule=20,50 collision=block walk=0,0
+spawn Pawn P19 loc=19,200,38.3950 capsule=20,50 collision=block walk=0,0
+spawn Pawn P19_5 loc=19.5,400,36.5941 capsule=20,50 collision=block walk=0,0
+spawn Pawn P19_9 loc=19.9,600,34.1475 capsule=20,50 collision=block walk=0,0
+spawn Pawn P20_5 loc=20.5,800,32.1500 capsule=20,50 collision=block walk=0,0
+spawn Pawn W200 loc=-10,1000,52.15 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=30
+spawn Pawn W30 loc=-10,1700,52.15 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=30
+run 5
+input W200 walk=1,0
+input W30 walk=1,0
+run 120

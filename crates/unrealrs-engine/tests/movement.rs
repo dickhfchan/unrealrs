@@ -172,7 +172,7 @@ fn character_walks_off_a_ledge_and_falls_out_of_the_world() {
     let mut w = World::new();
     w.settings.kill_z = -400.0;
     let hero = landed_hero(&mut w, 100.0);
-    walk(&mut w, hero, 1.0, 0.0, 20);
+    walk(&mut w, hero, 1.0, 0.0, 25);
     assert!(movement(&w, hero).falling);
     assert_eq!(
         movement(&w, hero).velocity.x,
@@ -540,10 +540,53 @@ fn character_beyond_floor_reach_starts_out_falling() {
 }
 
 #[test]
+fn character_stands_on_an_edge_until_it_is_at_the_rim_of_its_capsule() {
+    // UE 5.8.4 (conformance/unreal/probes/edge_limit*.ues): perched on the corner of a
+    // platform over a 200 cm drop, a character stays put while the edge is at least
+    // 0.15 cm inside its capsule's rim, however steep the contact; at 0.14 it falls.
+    for (radius, half_height) in [(10.0, 50.0), (20.0, 50.0), (40.0, 60.0)] {
+        for (inside, stays) in [(5.0, true), (0.15, true), (0.14, false)] {
+            let mut w = World::new();
+            solid_box(
+                &mut w,
+                "Top",
+                at(-300.0, 0.0, -10.0),
+                Vector::new(300.0, 300.0, 10.0),
+            );
+            solid_box(
+                &mut w,
+                "Low",
+                at(300.0, 0.0, -210.0),
+                Vector::new(600.0, 300.0, 10.0),
+            );
+            let d: f64 = radius - inside;
+            let z = half_height - radius + (radius * radius - d * d).sqrt() + 2.15;
+            let hero = w.spawn("Pawn", at(d, 0.0, z), Some("Hero")).unwrap();
+            w.add_component(
+                hero,
+                ShapeComponent::capsule(radius, half_height).with_response(BLOCK),
+            );
+            w.add_component(hero, CharacterMovementComponent::default());
+            for _ in 0..20 {
+                w.tick(DT);
+            }
+            let moved = (w.location(hero).z - z).abs();
+            assert_eq!(
+                moved < 1e-6,
+                stays,
+                "radius {radius}, {inside} cm inside: moved {moved}"
+            );
+        }
+    }
+}
+
+#[test]
 fn walking_character_steps_down_ledges_within_reach() {
-    // UE 5.8.4 (conformance/unreal/probes/ledges.ues): drops up to 46 cm are stepped
-    // down in one frame; 50 cm is walked off and fallen.
-    for (drop, steps_down) in [(10.0, true), (46.0, true), (50.0, false)] {
+    // UE 5.8.4 (conformance/unreal/probes/ledges.ues), walking at 600 cm/s: the
+    // character stands on the edge until its centre is 17 cm past it, 9.5 cm lower,
+    // then steps down onto floors within reach: a 50 cm drop is walked down in one
+    // frame, a 60 cm drop is fallen.
+    for (drop, steps_down) in [(10.0, true), (46.0, true), (50.0, true), (60.0, false)] {
         let mut w = World::new();
         solid_box(
             &mut w,

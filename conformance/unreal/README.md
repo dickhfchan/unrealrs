@@ -42,6 +42,8 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 | `floor_band.ues` | where a character standing just above a floor settles; whether a non-moving actor below `kill_z` is destroyed | floor gaps of 1.9–2.4 cm are kept, any other gap becomes 2.15 cm; the buried box survives |
 | `floor_reach.ues` | the edges of that band, and how far below a character a floor may be for it to start out walking | 1.88 cm is corrected, 1.9 kept; 47.4 cm snaps down, 47.5 falls (with gravity from the first frame) |
 | `ledges.ues` | walking off ledges 3–60 cm high; walking into a 60° ramp | drops up to 46 cm are stepped down in one frame, 50 and 60 are fallen; on landing mid-frame the character still covers the frame's full walking distance |
+| `edges.ues` | characters at rest perched on a platform's corner 10–20.5 cm past it; characters walking off at 0.5 cm a frame over 200 and 30 cm drops | a character stands on the corner, however steep the contact with its rounded bottom, until the corner is less than 0.15 cm inside its rim; then it falls or steps down |
+| `edge_limit.ues`, `edge_limit_fine.ues` | the same limit for capsule radii 10, 20 and 40, in steps of 0.01 cm | 0.15 cm inside the rim stands, 0.14 falls, for all three radii |
 | `projectile_settle.ues` | balls dropped onto a floor from 1–100 cm; balls resting on it given 30–300 cm/s along it | bounces end below 5 cm/s, as in unrealrs; a sliding ball loses 20% of its speed at the first contact, then 0.2 × 980 cm/s² (3.267 cm/s a frame), and stops on the frame it would drop below 5 cm/s; it rests about 0.1 cm above the floor |
 | `acceleration.ues` | nine characters with different `MaxAcceleration`, `GroundFriction`, `BrakingDecelerationWalking` and `MaxWalkSpeed` speeding up, letting go, reversing, turning 90° and walking at half input | speed rises by `MaxAcceleration` × input length (2048 cm/s² by default) up to `MaxWalkSpeed` × input length; with input, friction turns the velocity toward it (`v -= (v − dir·|v|) · min(GroundFriction·dt, 1)`) before acceleration is added; without input, speed falls by `GroundFriction × 2 × speed + BrakingDecelerationWalking` per second |
 | `overspeed.ues` | characters at 600 cm/s switched to half input (a 300 cm/s cap) along, at 45° to, across and against their motion, under three frictions | over the cap they brake as without input, with acceleration added; braking stops at the cap only if the velocity points at all along the input |
@@ -63,18 +65,20 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/braking_stop.ues` | 0.0001 cm | none |
 | `probes/floor_band.ues` | 0 | none |
 | `probes/floor_reach.ues` | 0 | none |
-| `probes/ledges.ues` | 48.6 cm | 59 (walks over the edges) |
+| `probes/ledges.ues` | 1.0 cm | 62 (reaches the ramp) |
+| `probes/edges.ues` | 0.44 cm | 4 (`P19_9`, falling past the edge) |
+| `probes/edge_limit.ues` | 0 | none |
+| `probes/edge_limit_fine.ues` | 0.44 cm | 4 (characters falling past the edge) |
 | `examples/lob.ues` | 5.4 cm | 92 (first bounce) |
 | `probes/projectile_settle.ues` | 3.6 cm | 1 |
 | `probes/projectile_slide.ues` | 4.7 cm | 1 |
 
 In `walk.ues` the Hero matches exactly while it speeds up and walks (frames 1–65). At the wall it stops
 short and creeps up to it (open differences 2 and 3), and after the jump Unreal keeps steering it in the air,
-which unrealrs does not (open difference 5); that is most of the 124 cm. In `ledges.ues` the
-characters pass the edge at frame 59 with their centres 17 cm beyond it, on the steep part of the
-capsule's rounded bottom: Unreal still stands them on the edge (z = 42.62) and then steps them down
-as much as 40 cm, so `Drop50` walks down rather than falling; unrealrs finds no floor there
-(open difference 6).
+which unrealrs does not (open difference 5); that is most of the 124 cm.
+Characters that fall past an edge slide off its corner; Unreal leaves them a steady 6.6 cm/s
+outward, while unrealrs keeps adding to it, 0.44 cm apart after 20 frames. That is how a blocked
+falling move is deflected, part of open difference 3.
 
 Open differences:
 
@@ -99,6 +103,3 @@ Open differences:
    projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.
 5. **Air control.** A falling Unreal character with input keeps accelerating sideways (in `walk.ues` it
    drifts 64 cm away from the wall and gains speed along it); unrealrs keeps its take-off velocity.
-6. **Standing on edges.** Unreal keeps a character standing on an edge's corner where the contact is
-   steeper than walkable (`ledges.ues`, frame 59); unrealrs only stands on walkable contacts and
-   otherwise looks straight down for a floor. Not yet probed.

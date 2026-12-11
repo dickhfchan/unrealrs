@@ -440,15 +440,39 @@ impl CharacterMovementComponent {
     /// right on an edge is not decided by rounding error.
     const ROUNDING_SLACK: f64 = 1e-6;
 
-    /// The gap down to the walkable floor within `FLOOR_REACH`, if any. When the
-    /// swept shape first meets a surface too steep to stand on (such as a steep
-    /// slope beside the character), a line straight down from the bottom of the
-    /// shape decides instead.
+    /// A character stands on the edge of a walkable surface, however steep the
+    /// contact with its rounded bottom, if the edge is at least this far (cm)
+    /// inside the rim of its capsule, horizontally (UE 5.8.4, capsule radii 10,
+    /// 20 and 40: 0.15 stands, 0.14 falls; `conformance/unreal/probes/edge_limit*.ues`).
+    const EDGE_INSET: f64 = 0.145;
+    /// How far (cm) the surface past an edge contact may be from the contact's
+    /// height and still count as the surface the edge belongs to.
+    const EDGE_SURFACE_TOLERANCE: f64 = 1.0;
+
+    /// Whether a steep downward contact is the edge of a walkable surface the
+    /// character can stand on: far enough inside its rim, with walkable ground
+    /// just past the contact at the contact's height.
+    fn stands_on_edge(owner: ActorId, world: &World, hit: &Hit, reach: f64) -> bool {
+        let Some((inset, contact_z, Some(surface))) = world.surface_past_contact(owner, hit, reach)
+        else {
+            return false;
+        };
+        inset >= Self::EDGE_INSET
+            && surface.normal.z >= Self::WALKABLE_FLOOR_Z
+            && (surface.location.z - contact_z).abs() <= Self::EDGE_SURFACE_TOLERANCE
+    }
+
+    /// The gap down to the walkable floor within `FLOOR_REACH`, if any. A steep
+    /// contact still counts if it is the edge of a walkable surface the character
+    /// is perched on (`stands_on_edge`). Otherwise, when the swept shape first
+    /// meets a surface too steep to stand on (such as a steep slope beside the
+    /// character), a line straight down from the bottom of the shape decides.
     fn find_floor(owner: ActorId, world: &World) -> Option<f64> {
         let walkable = |hit: &Hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z;
         let reach = Self::FLOOR_REACH + Self::ROUNDING_SLACK;
         match world.sweep_actor(owner, Vector::new(0.0, 0.0, -reach))? {
             hit if walkable(&hit) => Some(hit.distance),
+            hit if Self::stands_on_edge(owner, world, &hit, reach) => Some(hit.distance),
             _ => world
                 .line_trace_below(owner, reach)
                 .filter(walkable)
