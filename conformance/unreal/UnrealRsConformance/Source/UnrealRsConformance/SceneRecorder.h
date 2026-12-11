@@ -1,0 +1,72 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "SceneRecorder.generated.h"
+
+class ACharacter;
+
+/**
+ * Replays an unrealrs scene script (.ues) in a real Unreal world and writes
+ * every actor's pose after each frame, in the JSONL format `unrealrs compare` reads.
+ *
+ * Command line:
+ *   -UnrealRsScene=<scene.ues>  the script to replay
+ *   -UnrealRsOut=<out.jsonl>    where to write the recording
+ *   -UnrealRsInstantAccel       give characters effectively instant acceleration and
+ *                               turning, to isolate that difference from the rest
+ * Run with -benchmark -fps=60 so every frame has the script's 1/60 s step.
+ *
+ * Supported script subset: set kill_z/gravity_z; spawn Actor with box= and
+ * collision=; spawn Pawn with capsule= collision=block walk=; input walk=/jump=;
+ * run <frames>. Anything else stops the run with an error.
+ *
+ * The recorder ticks in TG_PrePhysics ahead of every character's movement
+ * component. Each tick it first records the pose left by the previous frame,
+ * then applies this frame's input, so frame N in the output is the world after
+ * N ticks, as in `unrealrs run --frames`.
+ */
+UCLASS()
+class ASceneRecorder : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ASceneRecorder();
+
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+private:
+	struct FWalker
+	{
+		TWeakObjectPtr<ACharacter> Character;
+		FVector WalkInput = FVector::ZeroVector;
+		bool bJump = false;
+	};
+
+	/** Runs commands until the next `run`. Returns false at the end of the script. */
+	bool RunCommandsUntilFrames();
+	bool RunCommand(const FString& Line);
+	bool Spawn(const TArray<FString>& Tokens);
+	bool Input(const TArray<FString>& Tokens);
+	bool Set(const TArray<FString>& Tokens);
+
+	void RecordFrame();
+	void Finish();
+	void Fail(const FString& Message);
+
+	TArray<FString> Lines;
+	int32 NextLine = 0;
+	int32 FramesLeft = 0;
+	int64 Frame = 0;
+	double Time = 0.0;
+	bool bInstantAccel = false;
+	bool bDone = false;
+	FString OutPath;
+
+	/** Scene actors in spawn order, by script name. */
+	TArray<TPair<FString, TWeakObjectPtr<AActor>>> Actors;
+	TMap<FString, FWalker> Walkers;
+	TArray<FString> Recording;
+};

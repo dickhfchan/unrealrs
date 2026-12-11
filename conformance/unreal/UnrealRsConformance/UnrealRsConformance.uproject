@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.8",
+	"Category": "",
+	"Description": "Records unrealrs scene scripts in real Unreal Engine for conformance comparison.",
+	"Modules": [
+		{
+			"Name": "UnrealRsConformance",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}
