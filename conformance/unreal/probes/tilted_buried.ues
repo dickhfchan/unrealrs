@@ -1,0 +1,32 @@
+# Probe: how deep a tilted character's upright capsule may start inside the
+# floor and still stand on it. Characters lie on their side (pitch 90) clear
+# of the floor, centre z cm up, so an upright capsule there would be buried
+# (half height - z) cm deep. Lane L<radius>_<halfheight>z<z>.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=1000,4000,10 collision=block
+spawn Pawn L20_50z20_5 loc=0,-3800,20.5 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z25 loc=0,-3600,25 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z30 loc=0,-3400,30 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z32 loc=0,-3200,32 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z34 loc=0,-3000,34 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z36 loc=0,-2800,36 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z38 loc=0,-2600,38 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z40 loc=0,-2400,40 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z42 loc=0,-2200,42 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z44 loc=0,-2000,44 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z46 loc=0,-1800,46 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z48 loc=0,-1600,48 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L20_50z50 loc=0,-1400,50 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn L10_50z10_5 loc=0,-1200,10.5 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L10_50z20 loc=0,-1000,20 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L10_50z30 loc=0,-800,30 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L10_50z35 loc=0,-600,35 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L10_50z40 loc=0,-400,40 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L10_50z45 loc=0,-200,45 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L40_80z40_5 loc=0,0,40.5 rot=90,0,0 capsule=40,80 collision=block walk=0,0
+spawn Pawn L40_80z50 loc=0,200,50 rot=90,0,0 capsule=40,80 collision=block walk=0,0
+spawn Pawn L40_80z60 loc=0,400,60 rot=90,0,0 capsule=40,80 collision=block walk=0,0
+spawn Pawn L40_80z65 loc=0,600,65 rot=90,0,0 capsule=40,80 collision=block walk=0,0
+spawn Pawn L40_80z70 loc=0,800,70 rot=90,0,0 capsule=40,80 collision=block walk=0,0
+spawn Pawn L40_80z75 loc=0,1000,75 rot=90,0,0 capsule=40,80 collision=block walk=0,0
+run 30

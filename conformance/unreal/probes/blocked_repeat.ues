@@ -1,0 +1,36 @@
+# Probe: blocked_walk.ues lane Wf9 (a wall 9 cm away at 10 cm a frame) repeated
+# at positions along the same wall, in the same scene geometry.
+set kill_z=-5000
+spawn Actor Floor loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor Wall loc=10,-2000,200 box=10,4000,200 collision=block
+spawn Pawn Q0 loc=-79.0000,-5750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q1 loc=-79.0000,-5500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q2 loc=-79.0000,-5250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q3 loc=-79.0000,-5000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q4 loc=-79.0000,-4750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q5 loc=-79.0000,-4500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q6 loc=-79.0000,-4250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q7 loc=-79.0000,-4000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q8 loc=-79.0000,-3750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q9 loc=-79.0000,-3500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q10 loc=-79.0000,-3250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q11 loc=-79.0000,-3000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q12 loc=-79.0000,-2750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q13 loc=-79.0000,-2500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q14 loc=-79.0000,-2250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q15 loc=-79.0000,-2000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q16 loc=-79.0000,-1750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q17 loc=-79.0000,-1500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q18 loc=-79.0000,-1250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q19 loc=-79.0000,-1000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q20 loc=-79.0000,-750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q21 loc=-79.0000,-500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q22 loc=-79.0000,-250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q23 loc=-79.0000,0,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q24 loc=-79.0000,250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q25 loc=-79.0000,500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q26 loc=-79.0000,750,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q27 loc=-79.0000,1000,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q28 loc=-79.0000,1250,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+spawn Pawn Q29 loc=-79.0000,1500,52.15 capsule=20,50 collision=block walk=1.000000,0.000000 MaxWalkSpeed=600.0000 Velocity=600.0000,0.0000,0
+run 12

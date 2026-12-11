@@ -1,0 +1,38 @@
+# Probe: characters (capsule 20,50) spawned tilted (rot=pitch,yaw,roll) on or
+# over a floor: standing (S*), walking at 5 cm a frame into a wall whose face
+# is at x = 0 (W*), falling from 100 cm up (F*), starting 10 cm above the
+# floor (G*), and levelling out with bOrientRotationToMovement (O*).
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=1000,4000,10 collision=block
+spawn Actor Wall loc=10,0,200 box=10,4000,200 collision=block
+spawn Pawn SP20 loc=-300,-3800,52.15 rot=20,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn SP60 loc=-300,-3650,52.15 rot=60,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn SP90 loc=-300,-3500,52.15 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn SR30 loc=-300,-3350,52.15 rot=0,0,30 capsule=20,50 collision=block walk=0,0
+spawn Pawn SR60 loc=-300,-3200,52.15 rot=0,0,60 capsule=20,50 collision=block walk=0,0
+spawn Pawn SY45 loc=-300,-3050,52.15 rot=0,45,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn SP20R30 loc=-300,-2900,52.15 rot=20,0,30 capsule=20,50 collision=block walk=0,0
+spawn Pawn SPm45 loc=-300,-2750,52.15 rot=-45,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn WP20 loc=-60,-2600,52.15 rot=20,0,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn WP60 loc=-60,-2450,52.15 rot=60,0,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn WP90 loc=-60,-2300,52.15 rot=90,0,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn WR30 loc=-60,-2150,52.15 rot=0,0,30 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn WR60 loc=-60,-2000,52.15 rot=0,0,60 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn WY45 loc=-60,-1850,52.15 rot=0,45,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn WP20R30 loc=-60,-1700,52.15 rot=20,0,30 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn WPm45 loc=-60,-1550,52.15 rot=-45,0,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn FP20 loc=-300,-1400,152.15 rot=20,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn FP60 loc=-300,-1250,152.15 rot=60,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn FP90 loc=-300,-1100,152.15 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn FR30 loc=-300,-950,152.15 rot=0,0,30 capsule=20,50 collision=block walk=0,0
+spawn Pawn FR60 loc=-300,-800,152.15 rot=0,0,60 capsule=20,50 collision=block walk=0,0
+spawn Pawn FP20R30 loc=-300,-650,152.15 rot=20,0,30 capsule=20,50 collision=block walk=0,0
+spawn Pawn GP20 loc=-300,-500,62.15 rot=20,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn GP60 loc=-300,-350,62.15 rot=60,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn GP90 loc=-300,-200,62.15 rot=90,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn GR30 loc=-300,-50,62.15 rot=0,0,30 capsule=20,50 collision=block walk=0,0
+spawn Pawn GR60 loc=-300,100,62.15 rot=0,0,60 capsule=20,50 collision=block walk=0,0
+spawn Pawn GP20R30 loc=-300,250,62.15 rot=20,0,30 capsule=20,50 collision=block walk=0,0
+spawn Pawn OP20R30 loc=-300,400,52.15 rot=20,0,30 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=45,360,90
+spawn Pawn OP60 loc=-300,550,52.15 rot=60,0,0 capsule=20,50 collision=block walk=0,0 bOrientRotationToMovement=true RotationRate=90,360,0
+run 60

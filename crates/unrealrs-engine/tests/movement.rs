@@ -973,3 +973,107 @@ fn character_without_orient_rotation_keeps_its_yaw() {
     walk(&mut w, hero, 0.0, 1.0, 30);
     assert_eq!(yaw(&w, hero), 0.0);
 }
+
+#[test]
+fn a_step_too_high_is_met_by_the_lifted_capsule_where_its_edge_meets_it() {
+    // UE 5.8.4, conformance/unreal/probes/step_fail.ues: walking 10 cm a frame into
+    // steps too high to climb, from 0.5 or 2 cm away. The step-up lifts the capsule's
+    // bottom to 45 cm: a 60 cm step's edge meets its rounded bottom 19.36 cm out from
+    // its axis, so the rest of the move ends 0.375 cm from the face; a 55 cm step's
+    // edge would be stood on, too high, so the rest of the move is undone (1.01 cm);
+    // a 65 cm step is a wall (0.91 cm, the rest of the move made again).
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+        spawn Actor S60 loc=200,-300,30 box=200,40,30 collision=block\n\
+        spawn Pawn H60 loc=-60.5,-300,52.15 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=600 Velocity=600,0,0\n\
+        spawn Actor S55 loc=200,0,27.5 box=200,40,27.5 collision=block\n\
+        spawn Pawn H55 loc=-62,0,52.15 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=600 Velocity=600,0,0\n\
+        spawn Actor S65 loc=200,300,32.5 box=200,40,32.5 collision=block\n\
+        spawn Pawn H65 loc=-62,300,52.15 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=600 Velocity=600,0,0";
+    assert_eq!(s.run_script(script).1, None);
+    s.exec_line("run 5").unwrap();
+    let gap =
+        |s: &Session, name: &str| -(s.world.location(s.world.find_actor(name).unwrap()).x + 20.0);
+    for (name, want) in [("H60", 0.3749), ("H55", 1.01), ("H65", 0.91)] {
+        let got = gap(&s, name);
+        assert!((got - want).abs() < 1e-3, "{name}: {got}");
+    }
+}
+
+#[test]
+fn a_step_whose_edge_only_grazes_the_capsule_is_not_climbed_that_frame() {
+    // UE 5.8.4, conformance/unreal/probes/step_touch.ues lane H44e0 (and step_up.ues
+    // Slow44): walking 0.5 cm a frame until it touches a 44 cm step's face exactly,
+    // the character stops 0.1005 cm short and climbs on the next frame from there.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+        spawn Actor Step loc=200,0,22 box=200,40,22 collision=block\n\
+        spawn Pawn Hero loc=-25,0,52.15 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=30";
+    assert_eq!(s.run_script(script).1, None);
+    let path = trail(&mut s, "Hero", 11);
+    for (got, want) in
+        path[8..]
+            .iter()
+            .zip([(-20.5, 52.15), (-20.1005, 52.15), (-19.6005, 80.1275)])
+    {
+        assert!(
+            (got.x - want.0).abs() < 1e-4 && (got.z - want.1).abs() < 1e-3,
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn a_tilted_character_stands_upright_but_moves_tilted() {
+    // UE 5.8.4, conformance/unreal/probes/tilted.ues: pitched 60 degrees, a 20/50
+    // capsule stands at its upright height, 52.15 cm, and walking into a wall stops
+    // 30 sin 60 + 20 + 0.10 cm from it.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+        spawn Actor Wall loc=10,0,200 box=10,1000,200 collision=block\n\
+        spawn Pawn Stand loc=-300,-300,52.15 rot=60,0,0 capsule=20,50 collision=block walk=0,0\n\
+        spawn Pawn Walk loc=-60,300,52.15 rot=60,0,0 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=300\n\
+        run 30";
+    assert_eq!(s.run_script(script).1, None);
+    let at = |name: &str| s.world.location(s.world.find_actor(name).unwrap());
+    assert!((at("Stand").z - 52.15).abs() < 1e-6, "{:?}", at("Stand"));
+    assert!((at("Walk").x + 46.0813).abs() < 1e-3, "{:?}", at("Walk"));
+    assert!((at("Walk").z - 52.15).abs() < 1e-6, "{:?}", at("Walk"));
+}
+
+#[test]
+fn a_tilted_character_lands_only_on_a_contact_inside_its_radius() {
+    // UE 5.8.4, conformance/unreal/probes/tilted_land.ues: 20/50 capsules falling
+    // onto a floor. Pitched 40 degrees the contact is 19.28 cm out from the axis: it
+    // lands and stands up to 52.15 cm. Pitched 45 (21.21 cm) it stays falling and
+    // comes to rest lying on the floor, 0.1 cm above it.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-100 box=1000,1000,100 collision=block\n\
+        spawn Pawn P40 loc=0,-300,142.98 rot=40,0,0 capsule=20,50 collision=block walk=0,0\n\
+        spawn Pawn P45 loc=0,300,141.21 rot=45,0,0 capsule=20,50 collision=block walk=0,0\n\
+        run 40";
+    assert_eq!(s.run_script(script).1, None);
+    let z = |name: &str| s.world.location(s.world.find_actor(name).unwrap()).z;
+    assert!((z("P40") - 52.15).abs() < 1e-4, "{}", z("P40"));
+    assert!((z("P45") - 41.3133).abs() < 1e-3, "{}", z("P45"));
+}
+
+#[test]
+fn a_tilted_character_whose_upright_capsule_is_buried_rises_by_its_radius_a_check() {
+    // UE 5.8.4, conformance/unreal/probes/tilted_buried.ues lane L10_50z10_5: a 10/50
+    // capsule lying on the floor rises 12.15 cm a floor check, two checks on the first
+    // frame, until its upright capsule stands 2.15 cm above the floor.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+        spawn Pawn Hero loc=0,0,10.5 rot=90,0,0 capsule=10,50 collision=block walk=0,0";
+    assert_eq!(s.run_script(script).1, None);
+    let zs: Vec<f64> = trail(&mut s, "Hero", 4).iter().map(|p| p.z).collect();
+    for (got, want) in zs.iter().zip([34.8, 46.95, 52.15, 52.15]) {
+        assert!((got - want).abs() < 1e-4, "{zs:?}");
+    }
+}

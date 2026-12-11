@@ -1,0 +1,54 @@
+# Probe: slow walkers (0.5 cm a frame) reaching a step face (x = 0) at
+# offsets: lane H<h>e<e> starts e cm nearer than one that touches the face
+# exactly at the end of frame 10. Step heights 30, 44 and 45.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=1000,4000,10 collision=block
+spawn Actor StepH30e0 loc=200,-3800,15 box=200,40,15 collision=block
+spawn Pawn H30e0 loc=-25.0000,-3800,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH30e0_02 loc=200,-3680,15 box=200,40,15 collision=block
+spawn Pawn H30e0_02 loc=-24.9800,-3680,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH30e0_05 loc=200,-3560,15 box=200,40,15 collision=block
+spawn Pawn H30e0_05 loc=-24.9500,-3560,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH30e0_1 loc=200,-3440,15 box=200,40,15 collision=block
+spawn Pawn H30e0_1 loc=-24.9000,-3440,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH30e0_15 loc=200,-3320,15 box=200,40,15 collision=block
+spawn Pawn H30e0_15 loc=-24.8500,-3320,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH30e0_2 loc=200,-3200,15 box=200,40,15 collision=block
+spawn Pawn H30e0_2 loc=-24.8000,-3200,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH30e0_3 loc=200,-3080,15 box=200,40,15 collision=block
+spawn Pawn H30e0_3 loc=-24.7000,-3080,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH30e0_4 loc=200,-2960,15 box=200,40,15 collision=block
+spawn Pawn H30e0_4 loc=-24.6000,-2960,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0 loc=200,-2840,22 box=200,40,22 collision=block
+spawn Pawn H44e0 loc=-25.0000,-2840,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0_02 loc=200,-2720,22 box=200,40,22 collision=block
+spawn Pawn H44e0_02 loc=-24.9800,-2720,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0_05 loc=200,-2600,22 box=200,40,22 collision=block
+spawn Pawn H44e0_05 loc=-24.9500,-2600,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0_1 loc=200,-2480,22 box=200,40,22 collision=block
+spawn Pawn H44e0_1 loc=-24.9000,-2480,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0_15 loc=200,-2360,22 box=200,40,22 collision=block
+spawn Pawn H44e0_15 loc=-24.8500,-2360,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0_2 loc=200,-2240,22 box=200,40,22 collision=block
+spawn Pawn H44e0_2 loc=-24.8000,-2240,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0_3 loc=200,-2120,22 box=200,40,22 collision=block
+spawn Pawn H44e0_3 loc=-24.7000,-2120,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH44e0_4 loc=200,-2000,22 box=200,40,22 collision=block
+spawn Pawn H44e0_4 loc=-24.6000,-2000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0 loc=200,-1880,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0 loc=-25.0000,-1880,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0_02 loc=200,-1760,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0_02 loc=-24.9800,-1760,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0_05 loc=200,-1640,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0_05 loc=-24.9500,-1640,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0_1 loc=200,-1520,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0_1 loc=-24.9000,-1520,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0_15 loc=200,-1400,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0_15 loc=-24.8500,-1400,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0_2 loc=200,-1280,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0_2 loc=-24.8000,-1280,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0_3 loc=200,-1160,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0_3 loc=-24.7000,-1160,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+spawn Actor StepH45e0_4 loc=200,-1040,22.5 box=200,40,22.5 collision=block
+spawn Pawn H45e0_4 loc=-24.6000,-1040,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=30
+run 30

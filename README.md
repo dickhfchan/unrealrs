@@ -150,7 +150,8 @@ not "a drop-in replacement for Unreal".
 
 ## Suggested next steps
 
-1. Explain how Unreal deflects a character falling past an edge's corner, and the remaining step-up
-   cases (open differences 1 and 2 in `conformance/unreal/README.md`).
+1. Explain how a tilted character walking into a wall is placed the frame it makes the rest of its
+   move again (open difference 4 in `conformance/unreal/README.md`); what is left of open differences
+   1 and 2 varies with where a lane is and looks like rounding inside Unreal.
 2. Rigid-body dynamics (rotation, resting contact, stacking).
 3. Only then: decide whether `.uasset` import is worth its cost.

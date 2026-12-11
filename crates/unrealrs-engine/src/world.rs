@@ -669,7 +669,7 @@ impl World {
             b: start,
             radius,
         };
-        self.cast(&mover, start, end - start, ignore)
+        self.cast(&mover, start, end - start, ignore, false)
     }
 
     /// `SweepSingle` with any shape: the first blocking shape that `shape`,
@@ -682,7 +682,13 @@ impl World {
         ignore: &[ActorId],
     ) -> Option<Hit> {
         let mover = Solid::new(shape, start);
-        self.cast(&mover, start.translation, end - start.translation, ignore)
+        self.cast(
+            &mover,
+            start.translation,
+            end - start.translation,
+            ignore,
+            false,
+        )
     }
 
     /// How far (cm) a mover may end up overlapping a shape and still count as
@@ -705,6 +711,7 @@ impl World {
         origin: Vector,
         delta: Vector,
         ignore: &[ActorId],
+        grazes_block: bool,
     ) -> Option<Hit> {
         let swept = mover.aabb().union(&mover.translated(delta).aabb());
         let mut best: Option<Hit> = None;
@@ -730,7 +737,11 @@ impl World {
                 // A move that really does go into the shape at such a shallow angle
                 // (ending more than `TOUCHING` inside it) still blocks, so as not to
                 // leave the mover stuck inside.
-                if normal.dot(delta) > -5e-4 * delta.size()
+                // With `grazes_block`, a contact the mover only slides along does block.
+                let along = normal.dot(delta);
+                let grazes = grazes_block && along.abs() <= 5e-4 * delta.size();
+                if along > -5e-4 * delta.size()
+                    && !grazes
                     && !(time > 0.0 && Self::ends_inside(&solid, mover, delta, normal))
                 {
                     continue;
@@ -755,14 +766,108 @@ impl World {
     /// without moving it. The hit's distance is the exact distance to contact.
     pub fn sweep_actor(&self, id: ActorId, delta: Vector) -> Option<Hit> {
         let solid = self.blocking_solid(id)?;
-        self.cast(&solid, self.location(id), delta, &[id])
+        self.cast(&solid, self.location(id), delta, &[id], false)
+    }
+
+    /// The actor's own blocking shape as a character's floor checks see it: a
+    /// capsule stood upright at the same place, whatever the actor's rotation.
+    /// UE 5.8.4 keeps a tilted character at its upright standing height on the
+    /// ground (52.15 cm for a 20/50 capsule pitched 20-90 degrees, rolled 30 or
+    /// 60, or both) while its moves sweep the tilted capsule: walking into a wall
+    /// pitched 60 degrees it stops 46.08 cm from the wall, `30 sin 60 + 20 + 0.10`
+    /// (`conformance/unreal/probes/tilted.ues`).
+    fn floor_solid(&self, id: ActorId) -> Option<Solid> {
+        match self.blocking_solid(id)? {
+            Solid::Round { a, b, radius } => {
+                let mid = (a + b) * 0.5;
+                let half = Vector::new(0.0, 0.0, (b - a).size() * 0.5);
+                Some(Solid::Round {
+                    a: mid - half,
+                    b: mid + half,
+                    radius,
+                })
+            }
+            other => Some(other),
+        }
+    }
+
+    /// A character's floor sweep: the actor's upright shape (`floor_solid`) swept
+    /// by `delta` from where it stands. With `grazes_block`, a shape it only
+    /// slides along, touching it side on (such as a step's edge passing a
+    /// capsule's straight side), blocks it too; a character's floor check after a
+    /// step-up counts such a contact (UE 5.8.4,
+    /// `conformance/unreal/probes/step_touch.ues`).
+    ///
+    /// An upright capsule that starts inside something (a tilted character lying
+    /// on the floor, whose upright capsule would be buried) is swept again from
+    /// its radius higher, and the hit's distance measured from where it stands,
+    /// so it is negative; if that start is inside too, the distance is minus the
+    /// radius. UE 5.8.4 lifts such a character by its radius plus the 2.15 cm
+    /// floor gap per floor check until it stands clear (capsules 5/50 to 30/100
+    /// lying on a floor: 7.15, 12.15, 22.15 and 32.15 cm a check,
+    /// `conformance/unreal/probes/tilted_buried.ues`).
+    pub fn sweep_floor(&self, id: ActorId, delta: Vector, grazes_block: bool) -> Option<Hit> {
+        let solid = self.floor_solid(id)?;
+        let location = self.location(id);
+        let hit = self.cast(&solid, location, delta, &[id], grazes_block)?;
+        let Solid::Round { radius, .. } = solid else {
+            return Some(hit);
+        };
+        if !hit.start_penetrating || !self.buried(&solid, location, id) {
+            return Some(hit);
+        }
+        let up = Vector::new(0.0, 0.0, radius);
+        let hit = self.cast(
+            &solid.translated(up),
+            location + up,
+            delta - up,
+            &[id],
+            grazes_block,
+        )?;
+        Some(Hit {
+            distance: hit.distance - radius,
+            ..hit
+        })
+    }
+
+    /// Whether `solid` (the actor's, at `location`) overlaps a blocking shape
+    /// below it by more than `TOUCHING`, rather than only touching it.
+    fn buried(&self, solid: &Solid, location: Vector, id: ActorId) -> bool {
+        let up = Vector::new(0.0, 0.0, Self::TOUCHING);
+        self.cast(&solid.translated(up), location + up, -up, &[id], false)
+            .is_some_and(|hit| hit.time == 0.0)
+    }
+
+    /// How far (cm), horizontally, the point where the actor's own shape touched
+    /// what `hit` reports is from the actor's location: for a capsule, its end
+    /// nearer the surface, pushed out by its radius along `-hit.normal`. `None`
+    /// for other shapes.
+    pub fn contact_offset(&self, id: ActorId, hit: &Hit) -> Option<f64> {
+        let Solid::Round { a, b, radius } = self.blocking_solid(id)? else {
+            return None;
+        };
+        let end = if a.dot(hit.normal) <= b.dot(hit.normal) {
+            a
+        } else {
+            b
+        };
+        let contact = end - hit.normal * radius - self.location(id);
+        Some(Vector::new(contact.x, contact.y, 0.0).size())
+    }
+
+    /// The radius of the actor's own shape if it is a capsule or sphere.
+    pub fn round_radius(&self, id: ActorId) -> Option<f64> {
+        match self.blocking_solid(id)? {
+            Solid::Round { radius, .. } => Some(radius),
+            Solid::Box { .. } => None,
+        }
     }
 
     /// A line trace straight down for up to `reach` cm, from the lowest point of
     /// the actor's first blocking shape, below its location. The hit's distance
     /// is measured from that lowest point.
     pub fn line_trace_below(&self, id: ActorId, reach: f64) -> Option<Hit> {
-        let solid = self.blocking_solid(id)?;
+        let solid = self.floor_solid(id)?;
         let location = self.location(id);
         let start = Vector::new(location.x, location.y, solid.aabb().min.z);
         self.line_trace(start, start - Vector::new(0.0, 0.0, reach), &[id])
@@ -771,7 +876,7 @@ impl World {
     /// The height of the contact point of a hit from sweeping the actor's round
     /// blocking shape (a capsule or sphere) straight down. `None` for other shapes.
     pub fn sweep_contact_z(&self, id: ActorId, hit: &Hit) -> Option<f64> {
-        match self.blocking_solid(id)? {
+        match self.floor_solid(id)? {
             Solid::Round { a, b, radius } => {
                 Some(a.z.min(b.z) - hit.distance - hit.normal.z * radius)
             }
@@ -791,7 +896,7 @@ impl World {
         hit: &Hit,
         reach: f64,
     ) -> Option<(f64, f64, Option<Hit>)> {
-        let solid = self.blocking_solid(id)?;
+        let solid = self.floor_solid(id)?;
         let Solid::Round { radius, .. } = solid else {
             return None;
         };
@@ -857,7 +962,7 @@ impl World {
     pub fn move_actor(&mut self, id: ActorId, delta: Vector, sweep: bool) -> Option<Hit> {
         let start = self.location(id);
         let hit = match self.blocking_solid(id) {
-            Some(solid) if sweep => self.cast(&solid, start, delta, &[id]),
+            Some(solid) if sweep => self.cast(&solid, start, delta, &[id], false),
             _ => None,
         };
         let Some(hit) = hit else {

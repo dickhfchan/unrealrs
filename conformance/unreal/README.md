@@ -63,6 +63,15 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 | `blocked_walk.ues` | characters at full speed (0.5–20 cm a frame) walking into a wall from 0.02–9.9 cm away, at 30–60° to it, and into a 60 cm step and a 60° ramp | each blocked move stops short as above; the rest of the move is then made again (lifted, as a step-up) and stops short again, sliding along the wall if at an angle; the velocity becomes the ground covered, so the character creeps up to about 0.1006 cm from the wall |
 | `orient_rotation.ues` | characters with `bOrientRotationToMovement` turning 90°, 135° and 180° either way, across ±180°, under rates of 0, 90, 200, 360 (default), 720 and −1 deg/s, with analog input, letting go, falling, starting tilted, and with the property off | yaw turns toward the input direction (not the velocity) by `RotationRate.Yaw × dt` a frame, the shorter way, stopping exactly on it; exactly half a turn goes toward lower yaw; with no input yaw holds though the character is still moving; pitch and roll level out at their own rates, input or not; 0 never turns, a negative rate turns at once; the same while falling; off, the character never turns |
 | `attach_components.ues` | shapes added to actors, chained three deep with rotation, offset and uniform or non-uniform scale, on still and moving actors; blocking shapes carried ahead of, behind and on overlap-only or shapeless actors moving into a wall | every shape's world transform is its relative transform composed up the chain; only the actor's own (root) shape is swept: a blocking shape attached to it passes into the wall, and an actor whose root does not block passes through. Other movers still stop at an attached blocking shape |
+| `floor_band_walk.ues` | the floor band for characters walking, coasting or standing 1.89–2.4 cm up | walking makes no difference: 2.3–2.4 and 1.9 are kept, 1.89 becomes 2.15 |
+| `floor_band_top.ues` | the band's top, 2.39–2.44 cm, on floors of four sizes, standing and walking | 2.39 is kept and 2.41 corrected everywhere; exactly 2.4 is a rounding tie, kept on 3000 × 3000 floors (as in `floor_band.ues`) and corrected on 1000 × 6000, 6000 × 1000 and 200 × 200 ones (as in `step_limit.ues`) |
+| `blocked_redo.ues`, `blocked_repeat.ues` | `blocked_walk.ues`'s `Wf9` (a wall 9 cm away at 10 cm a frame) repeated along two walls, and approaches from 6–9.9 cm | the rest of the blocked move is made again in every lane but one place along `blocked_walk.ues`'s wall: y = −3500 there (and −3700 in `blocked_walk.ues`) skips it, 29 other places and all 24 lanes before another wall do not |
+| `step_fail.ues` | walking at 10 cm a frame into steps 46–200 cm high from 0.5–9 cm away, and into a 60 cm step at 1–20 cm a frame | the step-up lifts the capsule until its bottom is `MaxStepHeight` above the floor (42.85 cm from a 2.15 cm gap), then makes the rest of the move: up to 55 cm the lifted capsule gets over far enough to stand on the edge, which is too high, so the rest of the move is undone (1.01 cm from the face); at 60 cm the edge meets its rounded bottom 19.36 cm out from its axis and the move ends that much nearer (0.375 cm from the face after a move of 10 cm from 0.5 cm away); from 65 cm the face meets its straight side, as a wall |
+| `step_touch.ues` | slow walkers (0.5 cm a frame) reaching 30, 44 and 45 cm steps exactly, or up to 0.4 cm further | a move ending exactly against the face is blocked (0.1005 cm short), and the step-up from there, whose capsule slides down past the edge touching it side on, fails; it climbs the next frame. 0.02–0.1 cm further, the edge is less than 0.145 cm inside the rim, so that step-up fails too; from 0.15 cm it climbs at once |
+| `tilted.ues` | characters pitched 20–90°, rolled 30–60° or both, standing, walking into a wall, falling 100 cm, starting 10 cm up, and levelling out | standing, they keep the upright capsule's height (52.15 cm); their moves sweep the tilted capsule (pitched 60°, one stops `30 sin 60 + 20 + 0.10` = 46.08 cm from a wall) |
+| `tilted_land.ues` | 10/50, 20/50 and 30/50 capsules pitched 20–90° falling onto a floor | a falling character lands only if it touches the floor less than its radius out from its axis: 20/50 pitched 40° (19.28 cm out) lands and stands up to 52.15, pitched 45° (21.21) does not, falls on, and lies 0.1 cm above the floor; 10/50 at 20° (13.7 of 10) does not; 30/50 at 90° (20 of 30) does |
+| `tilted_buried.ues`, `tilted_buried_sizes.ues` | characters lying on a floor (pitch 90) whose upright capsule would be buried, radii 5–40 | each floor check lifts them by at most their radius plus 2.15 cm (7.15 for radius 5, 12.15 for 10, 22.15 for 20, 32.15 for 30), two checks on the first frame, until the upright capsule stands 2.15 cm above the floor |
+| `edge_repeat.ues` | `edge_limit_fine.ues` lanes `R10_in0_09` and `R10_in0_12` repeated at 24 places along the edge | the same fall gives different results at different places: 9 of 24 lanes are pushed 0.27–0.29 cm out along the contact normal on the contact frame, and the outward speed after it ranges 8.67–10.5 cm/s (unrealrs: 8.66 and 9.97) |
 
 These are observations of a black box: unrealrs is clean-room (see the top-level README), so its
 behaviour is designed from recordings like these and from public documentation, not engine source.
@@ -84,13 +93,23 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/floor_reach.ues` | 0 | none |
 | `probes/ledges.ues` | 0.0001 cm | none |
 | `probes/edges.ues` | 0.04 cm | 12 (`P19_9`, falling past the edge, open difference 2) |
+| `probes/edge_repeat.ues` | 0.30 cm | 4 (rounding in Unreal, open difference 2) |
 | `probes/edge_limit.ues` | 0 | none |
-| `probes/step_up.ues` | 0.48 cm | 10 (`Slow44` stops short of the face, open difference 1) |
-| `probes/step_limit.ues` | 0.25 cm | 1 (characters spawned exactly 2.4 cm up: Unreal moves them to 2.15 once they walk) |
+| `probes/step_up.ues` | 0.03 cm | 129 (`H30` falling off the far end of the floor, open difference 2) |
+| `probes/step_fail.ues` | 0.0004 cm | none |
+| `probes/step_touch.ues` | 0.0001 cm | none |
+| `probes/step_limit.ues` | 0.25 cm | 1 (characters spawned exactly 2.4 cm up, a rounding tie in Unreal; 0.0001 cm without them) |
+| `probes/floor_band_walk.ues` | 0 | none |
+| `probes/floor_band_top.ues` | 0.25 cm | 1 (exactly 2.4 cm up, as in `step_limit.ues`; 0 without them) |
 | `probes/edge_limit_fine.ues` | 0.43 cm | 4 (characters falling past the edge, open difference 2) |
 | `probes/blocked_projectile.ues` | 0.0001 cm | none |
 | `probes/blocked_pullback.ues` | 0.0001 cm | none |
-| `probes/blocked_walk.ues` | 0.81 cm | 6 (open difference 1) |
+| `probes/blocked_walk.ues` | 0.81 cm | 6 (`Wf9`, open difference 1; 0.019 cm without it) |
+| `probes/blocked_redo.ues` | 0 | none |
+| `probes/blocked_repeat.ues` | 0.81 cm | 6 (`Q9`, at y = −3500, open difference 1) |
+| `probes/tilted.ues` | 4.0 cm | 7 (walking tilted into a wall, open difference 4) |
+| `probes/tilted_land.ues` | 0.0001 cm | none |
+| `probes/tilted_buried.ues`, `tilted_buried_sizes.ues` | 0 | none |
 | `probes/attach_components.ues` | 0.0001 cm | none |
 | `probes/orient_rotation.ues` | 0.0001 cm, 0.0003° | none |
 | `examples/lob.ues` | 0.0001 cm | none |
@@ -105,16 +124,27 @@ a hit. Characters falling past an edge still slide off its corner differently (o
 
 Open differences:
 
-1. **Stopping at obstacles it cannot walk up.** Walking into a wall or a step too high to climb is
-   now modelled (see 2), but three cases still differ. In one lane of `blocked_walk.ues` (`Wf9`, a wall
-   9 cm away at 10 cm a frame) Unreal does not make the rest of the blocked move again, where every
-   other lane does: 0.81 cm for a frame. Against a 60 cm step (`blocked_walk.ues` `H*` lanes) Unreal
-   sometimes ends up to 0.9 cm nearer than its own pull-back allows after a failed step-up (for example
-   0.376 cm from the face where 1.01 would be expected); what moves it is not known. In `step_up.ues`,
-   `Slow44`, walking 0.5 cm a frame until it would touch a 44 cm step exactly, stops 0.1005 cm short;
-   unrealrs's step-up instead lands it on the floor right against the face, 0.1 cm further on, and it
-   climbs a frame later with that lead (0.48 cm apart while climbing). This predates the change. In `blocked_walk.ues`, `A60` slides along the
-   wall up to 0.02 cm apart after 30 frames.
+1. **Stopping at obstacles it cannot walk up.** Mostly explained now; what is left looks like
+   rounding inside Unreal rather than a rule.
+   - Against a 60 cm step (`blocked_walk.ues` `H*`), Unreal ending up to 0.9 cm nearer the face than
+     its pull-back allows was the step-up's lift: it lifts the capsule until its bottom is
+     `MaxStepHeight` above the floor (42.85 cm from the usual 2.15 cm gap), not by `MaxStepHeight`, so
+     the lifted capsule's rounded bottom meets the 60 cm edge 19.36 cm out from its axis and the rest of
+     the move ends that much nearer (`step_fail.ues`, steps 46–200 cm, all matched).
+   - `step_up.ues` `Slow44`: a move that ends exactly against the face is blocked, and the step-up from
+     there fails because the capsule's straight side slides down past the step's edge touching it; a
+     step-up's floor check counts such a grazing contact, walking off a ledge does not (`step_touch.ues`,
+     all matched). `step_up.ues` is now 0.03 cm, from `H30` falling off the far end of its floor (open
+     difference 2).
+   - `blocked_walk.ues` `Wf9` (a wall 9 cm away at 10 cm a frame), where Unreal does not make the rest of
+     the blocked move again, depends only on where the lane is: the same approach repeated at 30 places
+     along the same wall skips it only at y = −3500 (`blocked_repeat.ues`), and 24 lanes at 6–9.9 cm
+     before another wall all make it (`blocked_redo.ues`). unrealrs always makes it (0.81 cm for a frame).
+   - `blocked_walk.ues` `A60` still slides along the wall up to 0.02 cm apart after 30 frames.
+   - A character spawned exactly 2.4 cm above the floor, the top of the floor band, is a rounding tie in
+     Unreal: kept on 3000 × 3000 floors, moved to 2.15 on 1000 × 6000, 6000 × 1000 and 200 × 200 ones,
+     standing or walking (`floor_band_top.ues`; 2.39 is always kept, 2.41 always moved). unrealrs keeps
+     it, so `step_limit.ues` lane `G2_4*` and `floor_band_top.ues` differ by 0.25 cm.
 2. **Where a blocked move stops.** Derived from recordings alone (`blocked_projectile.ues`,
    `blocked_pullback.ues`, `blocked_walk.ues`, then checked against every scene here). A swept move
    that something blocks stops short of the contact, back along the move, by
@@ -130,14 +160,28 @@ Open differences:
      A hit costs `Friction` of the speed along the surface even with no speed into it; a bounce leaving
      less than about 1 cm/s along the normal (0.68 slides, 1.06 bounces), or a hit on a floor it was
      moving away from, becomes a slide; a slide moves first and brakes after.
-   Still unexplained: characters falling past an edge slide off its corner faster in Unreal (`edges.ues`,
-   `edge_limit_fine.ues`: 9.27 against 8.67 cm/s outward for `R10_in0_09`, and in some lanes a jump of
-   0.28 cm outward on the frame of contact), up to 0.43 cm after 20 frames, erratically from lane to lane.
+   Characters falling past an edge's corner (`edges.ues`, `edge_limit_fine.ues`) slide off it at a
+   speed that varies erratically from lane to lane in Unreal, and in some lanes jump 0.27–0.29 cm
+   outward along the contact normal on the frame of contact. That too depends on where the lane is,
+   not on how it falls: the same fall repeated at 24 places along one edge (`edge_repeat.ues`) jumps in
+   9 of them, and leaves the corner at 8.67–10.5 cm/s; the lanes that do not jump leave at 8.67–8.71
+   cm/s for `R10_in0_09`, where unrealrs gives 8.66. It looks like the precision of Unreal's contact
+   normal (its height component varies by about 0.01) and an occasional push out of a contact it
+   finds itself inside, neither of which unrealrs reproduces: up to 0.43 cm after 20 frames.
 3. **Projectiles and KillZ.** Characters are destroyed the frame after the one that carries them below
    `kill_z` (`walk.ues`: frame 216), and unrealrs does the same. No recorded scene has carried a
    projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.
 
-4. **Tilted characters on the ground.** A character spawned standing on a floor with pitch 20° and
-   roll 30° stays at its upright standing height in Unreal (52.15 cm) while it levels out; unrealrs
-   sweeps its capsule tilted and sits it up to 5 cm lower. `orient_rotation.ues` therefore starts its
-   tilted character in the air.
+4. **Tilted characters.** Explained, except walking into a wall. A tilted character's moves sweep
+   its tilted capsule, but its floor checks use the same capsule stood upright at the same place
+   (`tilted.ues`: it stands at 52.15 cm pitched 20–90° or rolled 30–60°, and walking pitched 60° stops
+   46.08 cm from a wall). An upright capsule that would start buried in the floor is checked from its
+   radius higher, so each floor check lifts the character by at most its radius plus 2.15 cm, two
+   checks on the first frame (`tilted_buried*.ues`). A falling character lands only if its contact is
+   less than its radius out from its axis; otherwise it falls on and lies on the floor
+   (`tilted_land.ues`). Still different: the frame a tilted character walking into a wall makes the
+   rest of its move again, Unreal sits it at the tilted capsule's height above the floor for one frame
+   (pitched 20°: 50.34 cm, rolled 30°: 48.13), or, where the tilted capsule is far from the floor
+   (pitched 90°, or 20° and rolled 30°), does not move it at all on the next frame, as if its velocity
+   had not become the ground covered (`tilted.ues` `WP20`, `WR30`, `WP90`, `WP20R30`: up to 4 cm for a
+   frame). `orient_rotation.ues` still starts its tilted character in the air.

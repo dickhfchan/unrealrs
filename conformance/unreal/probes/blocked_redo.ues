@@ -1,0 +1,44 @@
+# Probe: which blocked walking moves are made again (lifted, as a step-up).
+# Characters at 10 cm a frame (capsule 20,50) start their last approach frame
+# f cm from a wall face at x = 0: Y* lanes all at f = 9 along one long wall,
+# F* lanes at f = 6-9.9, S* lanes at f = 9 each before its own short wall.
+set kill_z=-5000
+spawn Actor Floor loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor Wall loc=10,-2000,200 box=10,3000,200 collision=block
+spawn Pawn Y0 loc=-79.0000,-4900,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y1 loc=-79.0000,-4800,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y2 loc=-79.0000,-4700,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y3 loc=-79.0000,-4600,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y4 loc=-79.0000,-4500,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y5 loc=-79.0000,-4400,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y6 loc=-79.0000,-4300,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y7 loc=-79.0000,-4200,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y8 loc=-79.0000,-4100,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn Y9 loc=-79.0000,-4000,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F6 loc=-76.0000,-3900,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F6_5 loc=-76.5000,-3800,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F7 loc=-77.0000,-3700,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F7_5 loc=-77.5000,-3600,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F8 loc=-78.0000,-3500,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F8_25 loc=-78.2500,-3400,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F8_5 loc=-78.5000,-3300,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F8_75 loc=-78.7500,-3200,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F8_9 loc=-78.9000,-3100,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F9_1 loc=-79.1000,-3000,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F9_25 loc=-79.2500,-2900,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F9_5 loc=-79.5000,-2800,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F9_75 loc=-79.7500,-2700,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Pawn F9_9 loc=-79.9000,-2600,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Actor SW0 loc=10,2000,200 box=10,50,200 collision=block
+spawn Pawn S0 loc=-79.0000,2000,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Actor SW1 loc=10,2300,200 box=10,50,200 collision=block
+spawn Pawn S1 loc=-79.0000,2300,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Actor SW2 loc=10,2600,200 box=10,50,200 collision=block
+spawn Pawn S2 loc=-79.0000,2600,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Actor SW3 loc=10,2900,200 box=10,50,200 collision=block
+spawn Pawn S3 loc=-79.0000,2900,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Actor SW4 loc=10,3200,200 box=10,50,200 collision=block
+spawn Pawn S4 loc=-79.0000,3200,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+spawn Actor SW5 loc=10,3500,200 box=10,50,200 collision=block
+spawn Pawn S5 loc=-79.0000,3500,52.15 capsule=20,50 collision=block walk=1,0 Velocity=600,0,0
+run 20

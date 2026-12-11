@@ -1,0 +1,86 @@
+# Probe: walking into steps too high to climb (46-200 cm), at full speed
+# s cm a frame, starting the last approach frame f cm from the face (x = 0).
+# Each lane has its own step; lane name H<height>s<s>f<f>.
+set kill_z=-5000
+spawn Actor Floor loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor StepH46s10f0_5 loc=200,-5800,23 box=200,40,23 collision=block
+spawn Pawn H46s10f0_5 loc=-60.5000,-5800,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH46s10f2 loc=200,-5680,23 box=200,40,23 collision=block
+spawn Pawn H46s10f2 loc=-62.0000,-5680,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH46s10f5 loc=200,-5560,23 box=200,40,23 collision=block
+spawn Pawn H46s10f5 loc=-65.0000,-5560,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH46s10f9 loc=200,-5440,23 box=200,40,23 collision=block
+spawn Pawn H46s10f9 loc=-69.0000,-5440,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH50s10f0_5 loc=200,-5320,25 box=200,40,25 collision=block
+spawn Pawn H50s10f0_5 loc=-60.5000,-5320,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH50s10f2 loc=200,-5200,25 box=200,40,25 collision=block
+spawn Pawn H50s10f2 loc=-62.0000,-5200,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH50s10f5 loc=200,-5080,25 box=200,40,25 collision=block
+spawn Pawn H50s10f5 loc=-65.0000,-5080,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH50s10f9 loc=200,-4960,25 box=200,40,25 collision=block
+spawn Pawn H50s10f9 loc=-69.0000,-4960,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH55s10f0_5 loc=200,-4840,27.5 box=200,40,27.5 collision=block
+spawn Pawn H55s10f0_5 loc=-60.5000,-4840,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH55s10f2 loc=200,-4720,27.5 box=200,40,27.5 collision=block
+spawn Pawn H55s10f2 loc=-62.0000,-4720,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH55s10f5 loc=200,-4600,27.5 box=200,40,27.5 collision=block
+spawn Pawn H55s10f5 loc=-65.0000,-4600,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH55s10f9 loc=200,-4480,27.5 box=200,40,27.5 collision=block
+spawn Pawn H55s10f9 loc=-69.0000,-4480,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH60s10f0_5 loc=200,-4360,30 box=200,40,30 collision=block
+spawn Pawn H60s10f0_5 loc=-60.5000,-4360,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH60s10f2 loc=200,-4240,30 box=200,40,30 collision=block
+spawn Pawn H60s10f2 loc=-62.0000,-4240,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH60s10f5 loc=200,-4120,30 box=200,40,30 collision=block
+spawn Pawn H60s10f5 loc=-65.0000,-4120,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH60s10f9 loc=200,-4000,30 box=200,40,30 collision=block
+spawn Pawn H60s10f9 loc=-69.0000,-4000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH65s10f0_5 loc=200,-3880,32.5 box=200,40,32.5 collision=block
+spawn Pawn H65s10f0_5 loc=-60.5000,-3880,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH65s10f2 loc=200,-3760,32.5 box=200,40,32.5 collision=block
+spawn Pawn H65s10f2 loc=-62.0000,-3760,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH65s10f5 loc=200,-3640,32.5 box=200,40,32.5 collision=block
+spawn Pawn H65s10f5 loc=-65.0000,-3640,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH65s10f9 loc=200,-3520,32.5 box=200,40,32.5 collision=block
+spawn Pawn H65s10f9 loc=-69.0000,-3520,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH70s10f0_5 loc=200,-3400,35 box=200,40,35 collision=block
+spawn Pawn H70s10f0_5 loc=-60.5000,-3400,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH70s10f2 loc=200,-3280,35 box=200,40,35 collision=block
+spawn Pawn H70s10f2 loc=-62.0000,-3280,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH70s10f5 loc=200,-3160,35 box=200,40,35 collision=block
+spawn Pawn H70s10f5 loc=-65.0000,-3160,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH70s10f9 loc=200,-3040,35 box=200,40,35 collision=block
+spawn Pawn H70s10f9 loc=-69.0000,-3040,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH80s10f0_5 loc=200,-2920,40 box=200,40,40 collision=block
+spawn Pawn H80s10f0_5 loc=-60.5000,-2920,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH80s10f2 loc=200,-2800,40 box=200,40,40 collision=block
+spawn Pawn H80s10f2 loc=-62.0000,-2800,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH80s10f5 loc=200,-2680,40 box=200,40,40 collision=block
+spawn Pawn H80s10f5 loc=-65.0000,-2680,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH80s10f9 loc=200,-2560,40 box=200,40,40 collision=block
+spawn Pawn H80s10f9 loc=-69.0000,-2560,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH100s10f0_5 loc=200,-2440,50 box=200,40,50 collision=block
+spawn Pawn H100s10f0_5 loc=-60.5000,-2440,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH100s10f2 loc=200,-2320,50 box=200,40,50 collision=block
+spawn Pawn H100s10f2 loc=-62.0000,-2320,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH100s10f5 loc=200,-2200,50 box=200,40,50 collision=block
+spawn Pawn H100s10f5 loc=-65.0000,-2200,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH100s10f9 loc=200,-2080,50 box=200,40,50 collision=block
+spawn Pawn H100s10f9 loc=-69.0000,-2080,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH200s10f0_5 loc=200,-1960,100 box=200,40,100 collision=block
+spawn Pawn H200s10f0_5 loc=-60.5000,-1960,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH200s10f2 loc=200,-1840,100 box=200,40,100 collision=block
+spawn Pawn H200s10f2 loc=-62.0000,-1840,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH200s10f5 loc=200,-1720,100 box=200,40,100 collision=block
+spawn Pawn H200s10f5 loc=-65.0000,-1720,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH200s10f9 loc=200,-1600,100 box=200,40,100 collision=block
+spawn Pawn H200s10f9 loc=-69.0000,-1600,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor StepH60s1f0_5 loc=200,-1480,30 box=200,40,30 collision=block
+spawn Pawn H60s1f0_5 loc=-24.5000,-1480,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60 Velocity=60,0,0
+spawn Actor StepH60s2_5f0_3 loc=200,-1360,30 box=200,40,30 collision=block
+spawn Pawn H60s2_5f0_3 loc=-30.3000,-1360,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=150 Velocity=150,0,0
+spawn Actor StepH60s20f0_5 loc=200,-1240,30 box=200,40,30 collision=block
+spawn Pawn H60s20f0_5 loc=-100.5000,-1240,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=1200 Velocity=1200,0,0
+spawn Actor StepH60s20f10 loc=200,-1120,30 box=200,40,30 collision=block
+spawn Pawn H60s20f10 loc=-110.0000,-1120,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=1200 Velocity=1200,0,0
+run 20

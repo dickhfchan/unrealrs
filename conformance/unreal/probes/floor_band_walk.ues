@@ -1,0 +1,23 @@
+# Probe: the floor band for a moving character. Characters stand g cm above
+# a floor (capsule 20,50) and walk, coast or stand; floor_band.ues has them still.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Pawn W2_3 loc=-2500,-2800,52.300 capsule=20,50 collision=block walk=1,0
+spawn Pawn W2_35 loc=-2500,-2600,52.350 capsule=20,50 collision=block walk=1,0
+spawn Pawn W2_38 loc=-2500,-2400,52.380 capsule=20,50 collision=block walk=1,0
+spawn Pawn W2_39 loc=-2500,-2200,52.390 capsule=20,50 collision=block walk=1,0
+spawn Pawn W2_395 loc=-2500,-2000,52.395 capsule=20,50 collision=block walk=1,0
+spawn Pawn W2_4 loc=-2500,-1800,52.400 capsule=20,50 collision=block walk=1,0
+spawn Pawn W1_9 loc=-2500,-1600,51.900 capsule=20,50 collision=block walk=1,0
+spawn Pawn W1_89 loc=-2500,-1400,51.890 capsule=20,50 collision=block walk=1,0
+spawn Pawn Slow2_4 loc=-2500,-1200,52.400 capsule=20,50 collision=block walk=0.01,0
+spawn Pawn Coast2_4 loc=-2500,-1000,52.400 capsule=20,50 collision=block walk=0,0 Velocity=100,0,0
+spawn Pawn Tiny2_4 loc=-2500,-800,52.400 capsule=20,50 collision=block walk=0,0 Velocity=0.5,0,0
+spawn Pawn Still2_4 loc=-2500,-600,52.400 capsule=20,50 collision=block walk=0,0
+spawn Pawn Late2_4 loc=-2500,-400,52.400 capsule=20,50 collision=block walk=0,0
+spawn Pawn Late2_3 loc=-2500,-200,52.300 capsule=20,50 collision=block walk=0,0
+spawn Pawn Side2_4 loc=-2500,0,52.400 capsule=20,50 collision=block walk=0,1
+run 10
+input Late2_4 walk=1,0
+input Late2_3 walk=1,0
+run 20

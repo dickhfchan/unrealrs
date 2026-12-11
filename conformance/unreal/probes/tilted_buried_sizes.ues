@@ -1,0 +1,18 @@
+# Probe: tilted characters lying on a floor (pitch 90), clear of it, whose
+# upright capsule would start buried: how far each floor check lifts them, by
+# capsule size. Lane L<radius>_<halfheight>z<z>; tilted_buried.ues has more depths.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-100 box=1000,4000,100 collision=block
+spawn Pawn L5_50z5_5 loc=0,-3800,5.5 rot=90,0,0 capsule=5,50 collision=block walk=0,0
+spawn Pawn L5_50z15 loc=0,-3550,15 rot=90,0,0 capsule=5,50 collision=block walk=0,0
+spawn Pawn L10_30z10_5 loc=0,-3300,10.5 rot=90,0,0 capsule=10,30 collision=block walk=0,0
+spawn Pawn L10_30z20 loc=0,-3050,20 rot=90,0,0 capsule=10,30 collision=block walk=0,0
+spawn Pawn L10_50z10_5 loc=0,-2800,10.5 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L10_50z20 loc=0,-2550,20 rot=90,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn L15_60z15_5 loc=0,-2300,15.5 rot=90,0,0 capsule=15,60 collision=block walk=0,0
+spawn Pawn L15_60z25 loc=0,-2050,25 rot=90,0,0 capsule=15,60 collision=block walk=0,0
+spawn Pawn L20_100z20_5 loc=0,-1800,20.5 rot=90,0,0 capsule=20,100 collision=block walk=0,0
+spawn Pawn L20_100z30 loc=0,-1550,30 rot=90,0,0 capsule=20,100 collision=block walk=0,0
+spawn Pawn L30_100z30_5 loc=0,-1300,30.5 rot=90,0,0 capsule=30,100 collision=block walk=0,0
+spawn Pawn L30_100z40 loc=0,-1050,40 rot=90,0,0 capsule=30,100 collision=block walk=0,0
+run 20

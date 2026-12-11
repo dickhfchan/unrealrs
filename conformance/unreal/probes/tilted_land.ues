@@ -1,0 +1,22 @@
+# Probe: tilted characters (pitch p) falling 100 cm onto a floor: whether
+# they stand up to upright standing height on landing, by how deep an upright
+# capsule would be buried where the tilted one lands. Lane F<radius>_<halfheight>p<p>.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-100 box=1000,4000,100 collision=block
+spawn Pawn F20_50p25 loc=0,-3800,147.19 rot=25,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn F20_50p30 loc=0,-3550,145.98 rot=30,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn F20_50p35 loc=0,-3300,144.57 rot=35,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn F20_50p40 loc=0,-3050,142.98 rot=40,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn F20_50p45 loc=0,-2800,141.21 rot=45,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn F20_50p50 loc=0,-2550,139.28 rot=50,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn F20_50p55 loc=0,-2300,137.21 rot=55,0,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn F10_50p20 loc=0,-2050,147.59 rot=20,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn F10_50p30 loc=0,-1800,144.64 rot=30,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn F10_50p40 loc=0,-1550,140.64 rot=40,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn F10_50p50 loc=0,-1300,135.71 rot=50,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn F10_50p60 loc=0,-1050,130.00 rot=60,0,0 capsule=10,50 collision=block walk=0,0
+spawn Pawn F30_50p30 loc=0,-800,147.32 rot=30,0,0 capsule=30,50 collision=block walk=0,0
+spawn Pawn F30_50p50 loc=0,-550,142.86 rot=50,0,0 capsule=30,50 collision=block walk=0,0
+spawn Pawn F30_50p70 loc=0,-300,136.84 rot=70,0,0 capsule=30,50 collision=block walk=0,0
+spawn Pawn F30_50p90 loc=0,-50,130.00 rot=90,0,0 capsule=30,50 collision=block walk=0,0
+run 40

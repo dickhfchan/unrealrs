@@ -1,0 +1,31 @@
+# Probe: the same fall past an edge, repeated at different positions along it.
+# A*: edge_limit_fine.ues R10_in0_09 (corner 0.09 cm inside a 10/50 capsule rim),
+# B*: R10_in0_12, C*: as A with y offsets of 0.37 cm per lane.
+set kill_z=-1000
+spawn Actor Top loc=-300,0,-10 box=300,3000,10 collision=block
+spawn Actor Low loc=300,0,-210 box=600,3000,10 collision=block
+spawn Pawn A0 loc=9.91,-2900,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn A1 loc=9.91,-2800,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn A2 loc=9.91,-2700,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn A3 loc=9.91,-2600,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn A4 loc=9.91,-2500,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn A5 loc=9.91,-2400,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn A6 loc=9.91,-2300,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn A7 loc=9.91,-2200,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn B0 loc=9.88,-2100,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn B1 loc=9.88,-2000,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn B2 loc=9.88,-1900,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn B3 loc=9.88,-1800,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn B4 loc=9.88,-1700,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn B5 loc=9.88,-1600,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn B6 loc=9.88,-1500,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn B7 loc=9.88,-1400,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn C0 loc=9.91,-1300.00,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn C1 loc=9.91,-1199.63,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn C2 loc=9.91,-1099.26,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn C3 loc=9.91,-998.89,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn C4 loc=9.91,-898.52,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn C5 loc=9.91,-798.15,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn C6 loc=9.91,-697.78,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn C7 loc=9.91,-597.41,43.4886 capsule=10,50 collision=block walk=0,0
+run 8

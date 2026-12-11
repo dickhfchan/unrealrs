@@ -1,0 +1,56 @@
+# Probe: the top of the floor band (2.4 cm) on floors of different sizes,
+# for characters standing still (S) and walking (W) at gaps 2.39-2.44 cm.
+set kill_z=-1000
+spawn Actor FloorA loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor FloorB loc=5000,0,-10 box=3000,3000,10 collision=block
+spawn Actor FloorC loc=0,9000,-10 box=200,200,10 collision=block
+spawn Actor FloorD loc=-4000,-9000,-10 box=6000,1000,10 collision=block
+spawn Pawn AS2_39 loc=-500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn AW2_39 loc=-500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn AS2_4 loc=-500,-400,52.40 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn AW2_4 loc=-500,-350,52.40 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn AS2_41 loc=-500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn AW2_41 loc=-500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn AS2_42 loc=-500,-200,52.42 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn AW2_42 loc=-500,-150,52.42 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn AS2_43 loc=-500,-100,52.43 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn AW2_43 loc=-500,-50,52.43 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn AS2_44 loc=-500,0,52.44 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn AW2_44 loc=-500,50,52.44 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn BS2_39 loc=4500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn BW2_39 loc=4500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn BS2_4 loc=4500,-400,52.40 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn BW2_4 loc=4500,-350,52.40 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn BS2_41 loc=4500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn BW2_41 loc=4500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn BS2_42 loc=4500,-200,52.42 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn BW2_42 loc=4500,-150,52.42 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn BS2_43 loc=4500,-100,52.43 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn BW2_43 loc=4500,-50,52.43 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn BS2_44 loc=4500,0,52.44 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn BW2_44 loc=4500,50,52.44 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn CS2_39 loc=-150,8850,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn CW2_39 loc=-150,9000,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn CS2_4 loc=-100,8850,52.40 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn CW2_4 loc=-100,9000,52.40 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn CS2_41 loc=-50,8850,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn CW2_41 loc=-50,9000,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn CS2_42 loc=0,8850,52.42 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn CW2_42 loc=0,9000,52.42 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn CS2_43 loc=50,8850,52.43 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn CW2_43 loc=50,9000,52.43 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn CS2_44 loc=100,8850,52.44 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn CW2_44 loc=100,9000,52.44 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn DS2_39 loc=-4500,-9500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn DW2_39 loc=-4500,-9450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn DS2_4 loc=-4500,-9400,52.40 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn DW2_4 loc=-4500,-9350,52.40 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn DS2_41 loc=-4500,-9300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn DW2_41 loc=-4500,-9250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn DS2_42 loc=-4500,-9200,52.42 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn DW2_42 loc=-4500,-9150,52.42 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn DS2_43 loc=-4500,-9100,52.43 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn DW2_43 loc=-4500,-9050,52.43 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn DS2_44 loc=-4500,-9000,52.44 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn DW2_44 loc=-4500,-8950,52.44 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+run 10

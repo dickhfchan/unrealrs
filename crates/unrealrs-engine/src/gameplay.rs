@@ -542,16 +542,20 @@ impl CharacterMovementComponent {
     /// meets a surface too steep to stand on (such as a steep slope beside the
     /// character), a line straight down from the bottom of the shape decides.
     fn find_floor(owner: ActorId, world: &World) -> Option<f64> {
-        Self::find_floor_within(owner, world, Self::FLOOR_REACH, true).map(|floor| floor.gap)
+        Self::find_floor_within(owner, world, Self::FLOOR_REACH, false).map(|floor| floor.gap)
     }
 
-    /// `find_floor`, looking down `reach` cm. Without `look_below`, only what the
-    /// swept shape itself comes to rest on counts.
+    /// `find_floor`, looking down `reach` cm. After a step-up (`stepped_up`), only
+    /// what the swept shape itself comes to rest on counts, and a shape it passes
+    /// touching side on stops it: UE 5.8.4 does not climb a step whose edge the
+    /// capsule's straight side slides down exactly against
+    /// (`conformance/unreal/probes/step_touch.ues`, the `e0` lanes; walking off a
+    /// ledge, such a contact does not count, `step_up.ues` `H30`).
     fn find_floor_within(
         owner: ActorId,
         world: &World,
         reach: f64,
-        look_below: bool,
+        stepped_up: bool,
     ) -> Option<Floor> {
         let walkable = |hit: &Hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z;
         let reach = reach + Self::ROUNDING_SLACK;
@@ -559,10 +563,10 @@ impl CharacterMovementComponent {
             gap: hit.distance,
             height: world.sweep_contact_z(owner, &hit).unwrap_or(hit.location.z),
         };
-        match world.sweep_actor(owner, Vector::new(0.0, 0.0, -reach))? {
+        match world.sweep_floor(owner, Vector::new(0.0, 0.0, -reach), stepped_up)? {
             hit if walkable(&hit) => Some(swept(hit)),
             hit if Self::stands_on_edge(owner, world, &hit, reach) => Some(swept(hit)),
-            _ if !look_below => None,
+            _ if stepped_up => None,
             _ => world
                 .line_trace_below(owner, reach)
                 .filter(walkable)
@@ -570,6 +574,20 @@ impl CharacterMovementComponent {
                     gap: hit.distance,
                     height: hit.location.z,
                 }),
+        }
+    }
+
+    /// Whether a falling character's contact with what it fell onto is inside its
+    /// radius, horizontally, so that it can land there. UE 5.8.4
+    /// (`conformance/unreal/probes/tilted_land.ues`, tilted capsules falling onto a
+    /// floor): a 20/50 capsule pitched 40 degrees, touching 19.28 cm from its axis,
+    /// lands and stands up; pitched 45 (21.21 cm) it does not, and stays falling,
+    /// lying on the floor; a 10/50 capsule pitched 20 (13.7 cm) does not, a 30/50
+    /// one pitched 90 (20 cm) does. An upright capsule always touches inside it.
+    fn touches_within_radius(owner: ActorId, world: &World, hit: &Hit) -> bool {
+        match (world.contact_offset(owner, hit), world.round_radius(owner)) {
+            (Some(offset), Some(radius)) => offset < radius,
+            _ => true,
         }
     }
 
@@ -725,7 +743,11 @@ impl CharacterMovementComponent {
                 return None;
             }
             used += (1.0 - used) * hit.time;
-            if self.falling && self.velocity.z <= 0.0 && hit.normal.z >= Self::WALKABLE_FLOOR_Z {
+            if self.falling
+                && self.velocity.z <= 0.0
+                && hit.normal.z >= Self::WALKABLE_FLOOR_Z
+                && Self::touches_within_radius(owner, world, &hit)
+            {
                 self.last_blocker = blocker;
                 return Some(used);
             }
@@ -771,7 +793,8 @@ impl CharacterMovementComponent {
     }
 
     /// Tries to climb onto what blocked a walking move, from where the move
-    /// stopped: lift by up to `max_step_height`, make the rest of the move
+    /// stopped: lift until the bottom of the capsule is `max_step_height` above
+    /// the floor (by `max_step_height` less the floor gap), make the rest of the move
     /// (`delta`) horizontally, stopping short of anything in the way as every
     /// blocked move does, then look down for a floor (an edge counts, as in
     /// `find_floor`). The step is kept if that floor is at most `max_step_height`
@@ -789,14 +812,28 @@ impl CharacterMovementComponent {
     /// 10 cm a frame into a wall 5 cm away ends 0.607 cm from it, the pull-back of
     /// the 6.01 cm left after first stopping 1.01 cm short; `examples/walk.ues`
     /// frame 67 likewise). In one lane there (`Wf9`, 9 cm away) Unreal does
-    /// not make that second move; what decides it is not known, and unrealrs always
-    /// makes it.
+    /// not make that second move. That is down to where the lane is, not to how
+    /// it moves: the same approach repeated at 30 places along the same wall
+    /// skips it only at y = -3500 (`blocked_repeat.ues`), and 24 lanes before
+    /// another wall all make it (`blocked_redo.ues`); unrealrs always makes it.
+    ///
+    /// The lift is what decides a step too high to climb whose edge is still
+    /// below the lifted capsule's middle (UE 5.8.4, `step_fail.ues`, a 20/50
+    /// capsule 2.15 cm above the floor): lifted 42.85 cm, the capsule's rounded
+    /// bottom meets the edge of a 60 cm step 5 cm below the centre of its lower
+    /// hemisphere, 19.36 cm out from its axis, so the rest of the move ends
+    /// nearer the face than a flat wall allows (0.375 cm from it for a move of
+    /// 10 cm begun 0.5 cm away); a 55 cm step's edge is met far enough in for the
+    /// capsule to stand on it, too high, so the step and the rest of the move are
+    /// both undone (1.01 cm); from 65 cm up the edge meets the capsule's straight
+    /// side and it is a wall.
     fn step_up(&self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
-        let Some(old) = Self::find_floor_within(owner, world, Self::FLOOR_REACH, true) else {
+        let Some(old) = Self::find_floor_within(owner, world, Self::FLOOR_REACH, false) else {
             return false;
         };
         let start = world.location(owner);
-        world.move_actor(owner, Vector::new(0.0, 0.0, self.max_step_height), true);
+        let lift = (self.max_step_height - old.gap).max(0.0);
+        world.move_actor(owner, Vector::new(0.0, 0.0, lift), true);
         let forward = Vector::new(delta.x, delta.y, 0.0);
         if let Some(hit) = world.move_actor(owner, forward, true) {
             // Blocked while lifted: slide what is left along the obstacle, as a
@@ -813,7 +850,7 @@ impl CharacterMovementComponent {
         let reach = moved.z - start.z + Self::FLOOR_REACH;
         // It must come to rest on what it stepped onto: a slope too steep to
         // stand on does not count, whatever lies below it.
-        let stepped = match Self::find_floor_within(owner, world, reach, false) {
+        let stepped = match Self::find_floor_within(owner, world, reach, true) {
             Some(floor) => {
                 let rise = floor.height - old.height;
                 (rise <= self.max_step_height + Self::ROUNDING_SLACK).then_some(floor.gap)
@@ -936,8 +973,14 @@ impl Component for CharacterMovementComponent {
         }
         if !self.started {
             self.started = true;
-            if self.falling && Self::find_floor(owner, world).is_some() {
-                self.falling = false;
+            // The first floor check already keeps the floor gap (UE 5.8.4: a
+            // tilted character whose upright capsule starts buried rises two
+            // checks' worth on the first frame, `tilted_buried.ues`).
+            if self.falling {
+                if let Some(gap) = Self::find_floor(owner, world) {
+                    self.falling = false;
+                    Self::keep_floor_gap(owner, world, gap);
+                }
             }
         }
         if self.jump_pressed && !self.falling {
