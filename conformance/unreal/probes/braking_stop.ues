@@ -1,0 +1,28 @@
+# Where braking stops: characters released from 600 cm/s under slow, steady
+# braking, so the last speeds before they stop are finely spaced.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=8000,3000,10 collision=block
+spawn Pawn B97F0 loc=-7000,-2700,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=97 GroundFriction=0
+spawn Pawn B61F0 loc=-7000,-1800,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=61 GroundFriction=0
+spawn Pawn B300F0 loc=-7000,-900,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=300 GroundFriction=0
+spawn Pawn B1000F0 loc=-7000,0,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=1000 GroundFriction=0
+spawn Pawn B0F05 loc=-7000,900,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=0 GroundFriction=0.5
+spawn Pawn B0F3 loc=-7000,1800,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=0 GroundFriction=3
+spawn Pawn B20F1 loc=-7000,2700,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=20 GroundFriction=1
+run 10
+input B97F0 walk=1,0
+input B61F0 walk=1,0
+input B300F0 walk=1,0
+input B1000F0 walk=1,0
+input B0F05 walk=1,0
+input B0F3 walk=1,0
+input B20F1 walk=1,0
+run 40
+input B97F0 walk=0,0
+input B61F0 walk=0,0
+input B300F0 walk=0,0
+input B1000F0 walk=0,0
+input B0F05 walk=0,0
+input B0F3 walk=0,0
+input B20F1 walk=0,0
+run 420

@@ -13,13 +13,12 @@ class ACharacter;
  * Command line:
  *   -UnrealRsScene=<scene.ues>  the script to replay
  *   -UnrealRsOut=<out.jsonl>    where to write the recording
- *   -UnrealRsInstantAccel       give characters effectively instant acceleration and
- *                               turning, to isolate that difference from the rest
  * Run with -benchmark -fps=60 so every frame has the script's 1/60 s step.
  *
  * Supported script subset: set kill_z/gravity_z; spawn Actor/StaticMeshActor
  * with box=, capsule= or radius=, collision=, lifespan=, and projectile vel=,
- * gravity=, bounce=; spawn Pawn with capsule= collision=block walk=; attach;
+ * gravity=, bounce=; spawn Pawn with capsule= collision=block walk= and character movement
+ * properties by their Unreal names (MaxAcceleration=2048, GroundFriction=8, ...); attach;
  * input walk=/jump=; run <frames>. gamemode, PlayerStart, trace and dump are
  * skipped. Anything else stops the run with an error.
  *
@@ -51,6 +50,8 @@ private:
 	bool RunCommandsUntilFrames();
 	bool RunCommand(const FString& Line);
 	bool Spawn(const TArray<FString>& Tokens);
+	static bool SetMovementProperty(class UCharacterMovementComponent* Movement, const FString& Key,
+		const FString& Value);
 	bool Input(const TArray<FString>& Tokens);
 	bool Set(const TArray<FString>& Tokens);
 	bool Attach(const TArray<FString>& Tokens);
@@ -64,7 +65,6 @@ private:
 	int32 FramesLeft = 0;
 	int64 Frame = 0;
 	double Time = 0.0;
-	bool bInstantAccel = false;
 	bool bDone = false;
 	FString OutPath;
 

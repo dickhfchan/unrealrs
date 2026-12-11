@@ -68,29 +68,71 @@ fn character_falls_and_lands_on_the_floor() {
     assert_eq!(movement(&w, hero).velocity, Vector::ZERO);
 }
 
+fn ground_speed(w: &World, id: ActorId) -> f64 {
+    let v = movement(w, id).velocity;
+    Vector::new(v.x, v.y, 0.0).size()
+}
+
 #[test]
-fn character_walks_at_max_walk_speed_and_clamps_input() {
+fn character_accelerates_to_max_walk_speed_and_brakes_to_a_stop() {
+    // Speeds from UE 5.8.4 with default settings (conformance/unreal/probes/acceleration.ues).
     let mut w = World::new();
-    let hero = landed_hero(&mut w, 2000.0);
-    walk(&mut w, hero, 1.0, 0.0, 60);
-    assert!((w.location(hero).x - 600.0).abs() < 1e-6);
+    let hero = landed_hero(&mut w, 4000.0);
+    let x0 = w.location(hero).x;
+    walk(&mut w, hero, 1.0, 0.0, 1);
+    assert!((ground_speed(&w, hero) - 2048.0 * DT).abs() < 1e-9);
+    assert!((w.location(hero).x - x0 - 2048.0 * DT * DT).abs() < 1e-9);
+    walk(&mut w, hero, 1.0, 0.0, 17);
+    assert!(
+        (ground_speed(&w, hero) - 600.0).abs() < 1e-9,
+        "capped at MaxWalkSpeed"
+    );
+    // Letting go brakes by friction (times BrakingFrictionFactor) and deceleration.
+    for expected in [405.867, 263.502, 159.102, 82.541, 26.397, 0.0] {
+        walk(&mut w, hero, 0.0, 0.0, 1);
+        let speed = ground_speed(&w, hero);
+        assert!((speed - expected).abs() < 1e-3, "{speed} != {expected}");
+    }
     // Input longer than 1 is clamped, so a diagonal is no faster.
-    walk(&mut w, hero, -5.0, 5.0, 60);
+    walk(&mut w, hero, -5.0, 5.0, 120);
+    let v = movement(&w, hero).velocity;
     let step = 600.0 / 2.0_f64.sqrt();
-    assert!(w
-        .location(hero)
-        .equals(Vector::new(600.0 - step, step, w.location(hero).z), 1e-6));
-    // Half input is half speed; no input stands still.
-    walk(&mut w, hero, 0.0, -0.5, 60);
-    assert!((w.location(hero).y - (step - 300.0)).abs() < 1e-6);
-    let before = w.location(hero);
+    assert!(v.equals(Vector::new(-step, step, 0.0), 1e-3), "{v:?}");
+    // Half input: half the acceleration, and half the speed.
     walk(&mut w, hero, 0.0, 0.0, 30);
-    assert_eq!(w.location(hero), before);
+    walk(&mut w, hero, 0.0, -0.5, 1);
+    assert!((ground_speed(&w, hero) - 1024.0 * DT).abs() < 1e-9);
+    walk(&mut w, hero, 0.0, -0.5, 60);
+    assert!((ground_speed(&w, hero) - 300.0).abs() < 1e-9);
     assert_eq!(
         messages(&w),
         ["Hit Hero Floor", "Landed Hero"],
         "walking raises no events"
     );
+}
+
+#[test]
+fn character_over_its_max_speed_brakes_down_to_it() {
+    // UE 5.8.4 (conformance/unreal/probes/overspeed.ues): at 600 cm/s, half input
+    // (a 300 cm/s cap) along the motion brakes to the cap and no further; across
+    // the motion, braking carries on past it.
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 4000.0);
+    walk(&mut w, hero, 1.0, 0.0, 30);
+    walk(&mut w, hero, 0.5, 0.0, 1);
+    assert!((ground_speed(&w, hero) - 405.867).abs() < 1e-3);
+    walk(&mut w, hero, 0.5, 0.0, 1);
+    assert!((ground_speed(&w, hero) - 300.0).abs() < 1e-9);
+
+    let mut w = World::new();
+    let hero = landed_hero(&mut w, 4000.0);
+    w.component_mut::<CharacterMovementComponent>(hero)
+        .unwrap()
+        .ground_friction = 20.0;
+    walk(&mut w, hero, 1.0, 0.0, 30);
+    walk(&mut w, hero, 0.0, 0.5, 1);
+    let v = movement(&w, hero).velocity;
+    assert!(v.equals(Vector::new(165.867, 17.067, 0.0), 1e-3), "{v:?}");
 }
 
 #[test]
@@ -115,7 +157,7 @@ fn character_stops_at_a_wall_and_slides_along_it() {
     walk(&mut w, hero, 1.0, 1.0, 60);
     let loc = w.location(hero);
     assert!(
-        (279.9..280.0).contains(&loc.x) && (loc.y - 600.0 / 2.0_f64.sqrt()).abs() < 1.0,
+        (279.9..280.0).contains(&loc.x) && (300.0..600.0 / 2.0_f64.sqrt()).contains(&loc.y),
         "{loc:?}"
     );
     // The wall is reported once, not on every frame the character leans on it.
@@ -208,16 +250,22 @@ fn character_climbs_a_walkable_ramp() {
     let mut w = World::new();
     let hero = landed_hero(&mut w, 2000.0);
     ramp(&mut w, 20.0);
-    walk(&mut w, hero, 1.0, 0.0, 50);
+    walk(&mut w, hero, 1.0, 0.0, 60);
     let loc = w.location(hero);
     assert!(
         loc.x > 350.0 && loc.z > 120.0,
         "should be well up the ramp, at {loc:?}"
     );
     assert!(!movement(&w, hero).falling);
-    // Standing still on the slope does not slip.
+    // Once it has braked to a stop, standing still on the slope does not slip.
+    walk(&mut w, hero, 0.0, 0.0, 10);
+    let stopped = w.location(hero);
+    assert!(
+        stopped.x > loc.x && stopped.z > loc.z,
+        "brakes on up the slope"
+    );
     walk(&mut w, hero, 0.0, 0.0, 30);
-    assert!(w.location(hero).equals(loc, 0.05));
+    assert!(w.location(hero).equals(stopped, 0.05));
     assert!(!messages(&w).contains(&"StartFalling Hero"));
 }
 
@@ -329,6 +377,29 @@ fn a_box_projectile_comes_to_rest_flat_on_the_floor() {
 }
 
 #[test]
+fn script_sets_character_movement_properties_by_their_unreal_names() {
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block\n\
+                  spawn Pawn Hero loc=0,0,52.15 capsule=20,50 collision=block walk=1,0 \
+                  MaxAcceleration=600 GroundFriction=0 MaxWalkSpeed=300\n\
+                  run 1";
+    let (_, err) = s.run_script(script);
+    assert_eq!(err, None);
+    let hero = s.world.find_actor("Hero").unwrap();
+    let m = s
+        .world
+        .component::<CharacterMovementComponent>(hero)
+        .unwrap();
+    assert_eq!(
+        (m.max_acceleration, m.ground_friction, m.max_walk_speed),
+        (600.0, 0.0, 300.0)
+    );
+    assert!((m.velocity.x - 600.0 * DT).abs() < 1e-9);
+    let (_, err) = s.run_script("spawn Pawn B capsule=20,50 collision=block walk=0,0 Nonsense=1");
+    assert!(err.is_some_and(|e| e.contains("no property 'Nonsense'")));
+}
+
+#[test]
 fn script_drives_a_character() {
     let mut s = Session::new(World::new);
     let script = "spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block\n\
@@ -344,7 +415,14 @@ fn script_drives_a_character() {
     // Spawned 10 cm above the floor, within reach of it, the character starts out walking.
     assert_eq!(events, ["Jump Hero"]);
     let loc = s.world.location(s.world.find_actor("Hero").unwrap());
-    assert!((loc.y - 600.0).abs() < 1e-6 && loc.z > 70.0, "{loc:?}");
+    // 60 frames speeding up at 2048 cm/s² to 600 cm/s, then 5 airborne frames at 600.
+    let ramp_up: f64 = (1..=60)
+        .map(|n| (2048.0 * DT * n as f64).min(600.0) * DT)
+        .sum();
+    assert!(
+        (loc.y - (ramp_up + 50.0)).abs() < 1e-6 && loc.z > 70.0,
+        "{loc:?}"
+    );
     for (line, expected) in [
         (
             "spawn Pawn A capsule=20,50 walk=1,0",
@@ -487,7 +565,7 @@ fn walking_character_steps_down_ledges_within_reach() {
             ShapeComponent::capsule(20.0, 50.0).with_response(BLOCK),
         );
         w.add_component(hero, CharacterMovementComponent::default());
-        walk(&mut w, hero, 1.0, 0.0, 25); // to x = 50, past the edge at x = 0
+        walk(&mut w, hero, 1.0, 0.0, 35); // to x = 50, past the edge at x = 0
         let z = w.location(hero).z;
         if steps_down {
             assert!((z - (52.15 - drop)).abs() < 1e-9, "drop {drop}: z {z}");

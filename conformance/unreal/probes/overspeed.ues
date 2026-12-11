@@ -1,0 +1,44 @@
+# Over-speed with input held: characters at 600 cm/s along +x switch to half
+# input (max speed 300) parallel, at 45 degrees, perpendicular or opposite to
+# their motion, under three ground frictions.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=8000,5000,10 collision=block
+spawn Pawn ParF2 loc=-4000,-4400,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=2
+spawn Pawn DiagF2 loc=-4000,-3600,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=2
+spawn Pawn PerpF2 loc=-4000,-2800,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=2
+spawn Pawn OppF2 loc=-4000,-2000,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=2
+spawn Pawn ParF8 loc=-4000,-1200,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=8
+spawn Pawn DiagF8 loc=-4000,-400,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=8
+spawn Pawn PerpF8 loc=-4000,400,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=8
+spawn Pawn OppF8 loc=-4000,1200,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=8
+spawn Pawn ParF20 loc=-4000,2000,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=20
+spawn Pawn DiagF20 loc=-4000,2800,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=20
+spawn Pawn PerpF20 loc=-4000,3600,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=20
+spawn Pawn OppF20 loc=-4000,4400,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=20
+run 10
+input ParF2 walk=1,0
+input DiagF2 walk=1,0
+input PerpF2 walk=1,0
+input OppF2 walk=1,0
+input ParF8 walk=1,0
+input DiagF8 walk=1,0
+input PerpF8 walk=1,0
+input OppF8 walk=1,0
+input ParF20 walk=1,0
+input DiagF20 walk=1,0
+input PerpF20 walk=1,0
+input OppF20 walk=1,0
+run 60
+input ParF2 walk=0.5,0
+input DiagF2 walk=0.353553,0.353553
+input PerpF2 walk=0,0.5
+input OppF2 walk=-0.5,0
+input ParF8 walk=0.5,0
+input DiagF8 walk=0.353553,0.353553
+input PerpF8 walk=0,0.5
+input OppF8 walk=-0.5,0
+input ParF20 walk=0.5,0
+input DiagF20 walk=0.353553,0.353553
+input PerpF20 walk=0,0.5
+input OppF20 walk=-0.5,0
+run 60

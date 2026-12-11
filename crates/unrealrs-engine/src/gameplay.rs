@@ -367,14 +367,14 @@ impl Component for ProjectileMovementComponent {
 /// A much-reduced `UCharacterMovementComponent`: walking and falling for an
 /// actor whose first blocking shape (normally a capsule) is swept through the world.
 ///
-/// Walking moves at `walk_input * max_walk_speed` with no acceleration, slides
-/// along walls, climbs and descends walkable slopes, steps down onto floors up
+/// Walking accelerates toward `walk_input * max_walk_speed` and brakes to a
+/// stop without input (see `update_walking_velocity`), slides along walls, climbs and descends walkable slopes, steps down onto floors up
 /// to `FLOOR_REACH` below, and starts falling when there is none. It hovers
 /// `MIN_FLOOR_DIST`..`MAX_FLOOR_DIST` above its floor, as Unreal's characters
 /// do. Falling applies gravity and lands on walkable surfaces.
 /// There is no step-up, crouching, swimming or air control.
 ///
-/// The floor constants are measured from UE 5.8.4 with the probe scenes in
+/// The floor constants and the acceleration model are measured from UE 5.8.4 with the probe scenes in
 /// `conformance/unreal/probes`.
 pub struct CharacterMovementComponent {
     /// cm/s, world space.
@@ -382,6 +382,15 @@ pub struct CharacterMovementComponent {
     /// Desired direction of travel in the XY plane; length above 1 is clamped (`AddMovementInput`).
     pub walk_input: Vector,
     pub max_walk_speed: f64,
+    /// cm/s² of acceleration at full input (`MaxAcceleration`).
+    pub max_acceleration: f64,
+    /// How quickly walking turns toward the input, and, scaled by
+    /// `braking_friction_factor`, how quickly it brakes (`GroundFriction`).
+    pub ground_friction: f64,
+    /// cm/s² of braking on top of friction, without input (`BrakingDecelerationWalking`).
+    pub braking_deceleration_walking: f64,
+    /// Multiplies `ground_friction` while braking (`BrakingFrictionFactor`).
+    pub braking_friction_factor: f64,
     pub jump_z_velocity: f64,
     pub gravity_scale: f64,
     /// Falling rather than walking (`MOVE_Falling`). On its first tick a
@@ -401,6 +410,10 @@ impl Default for CharacterMovementComponent {
             velocity: Vector::ZERO,
             walk_input: Vector::ZERO,
             max_walk_speed: 600.0,
+            max_acceleration: 2048.0,
+            ground_friction: 8.0,
+            braking_deceleration_walking: 2048.0,
+            braking_friction_factor: 2.0,
             jump_z_velocity: 420.0,
             gravity_scale: 1.0,
             falling: true,
@@ -451,15 +464,70 @@ impl CharacterMovementComponent {
         }
     }
 
-    /// The ground velocity the current input asks for.
-    fn walking_velocity(&self) -> Vector {
+    /// Braking without input stops a character once its speed would fall to
+    /// this (cm/s) or below, when `braking_deceleration_walking` is set
+    /// (UE 5.8.4: 10.0 stops, 10.56 carries on).
+    const BRAKING_STOP_SPEED: f64 = 10.0;
+    /// The same, braking by friction alone (UE 5.8.4: 0.0219 stops, 0.0243 carries on).
+    const FRICTION_STOP_SPEED: f64 = 0.023;
+    /// How far above its maximum speed (cm/s) a character must be to count as
+    /// over it, so that sitting at the maximum is not decided by rounding error.
+    const OVER_SPEED_SLACK: f64 = 0.01;
+
+    /// The speed left after one frame of braking: friction (times
+    /// `braking_friction_factor`) in proportion to speed, plus a constant deceleration.
+    fn braked_speed(&self, speed: f64, dt: f64) -> f64 {
+        let friction = self.ground_friction * self.braking_friction_factor;
+        speed - (friction * speed + self.braking_deceleration_walking) * dt
+    }
+
+    /// Advances the ground velocity by one frame, as UE 5.8.4 does
+    /// (`conformance/unreal/probes/acceleration.ues`, `overspeed.ues`, `braking_stop.ues`).
+    ///
+    /// With input, friction first turns the velocity toward the input direction,
+    /// keeping its speed, then acceleration (scaled by the input's length) is added
+    /// and the speed is capped at `max_walk_speed` times the input's length. A
+    /// character already over that cap brakes instead of turning. If it is moving at
+    /// all along the input, braking stops at the cap; acceleration then steers it
+    /// without raising its speed. Without input it brakes, and stops at
+    /// `BRAKING_STOP_SPEED` (`FRICTION_STOP_SPEED` with no braking deceleration).
+    fn update_walking_velocity(&mut self, dt: f64) {
+        let v = Vector::new(self.velocity.x, self.velocity.y, 0.0);
         let input = Vector::new(self.walk_input.x, self.walk_input.y, 0.0);
-        let scale = if input.size() > 1.0 {
-            1.0 / input.size()
+        let amount = input.size().min(1.0);
+        let speed = v.size();
+        self.velocity = if amount <= 0.0 {
+            let braked = self.braked_speed(speed, dt);
+            let stop = if self.braking_deceleration_walking > 0.0 {
+                Self::BRAKING_STOP_SPEED
+            } else {
+                Self::FRICTION_STOP_SPEED
+            };
+            if speed == 0.0 || braked <= stop {
+                Vector::ZERO
+            } else {
+                v * (braked / speed)
+            }
         } else {
-            1.0
+            let dir = input / input.size();
+            let max_speed = self.max_walk_speed * amount;
+            let (steered, limit) = if speed > max_speed + Self::OVER_SPEED_SLACK {
+                let mut braked = self.braked_speed(speed, dt).max(0.0);
+                if v.dot(dir) > 0.0 {
+                    braked = braked.max(max_speed);
+                }
+                (v * (braked / speed), braked.max(max_speed))
+            } else {
+                let pull = (self.ground_friction * dt).min(1.0);
+                (v - (v - dir * speed) * pull, max_speed)
+            };
+            let next = steered + dir * (self.max_acceleration * amount * dt);
+            if next.size() > limit {
+                next * (limit / next.size())
+            } else {
+                next
+            }
         };
-        input * (scale * self.max_walk_speed)
     }
 
     /// Moves by `delta`, sliding along whatever blocks the way. On landing, returns
@@ -512,7 +580,7 @@ impl CharacterMovementComponent {
     }
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        self.velocity = self.walking_velocity();
+        self.update_walking_velocity(dt);
         self.slide(owner, world, self.velocity * dt);
         // Stay on the floor: follow it down a slope or step, or start falling
         // (from the next tick) where there is none within reach.
@@ -531,7 +599,7 @@ impl CharacterMovementComponent {
         self.velocity = v0 + accel * dt;
         if let Some(used) = self.slide(owner, world, v0 * dt + accel * (0.5 * dt * dt)) {
             self.falling = false;
-            self.velocity = Vector::ZERO;
+            self.velocity.z = 0.0;
             world.log(format!("Landed {}", world.actor_name(owner)));
             // Walk for the rest of the frame, as UE 5.8.4 does: a character landing
             // mid-frame still covers the frame's full walking distance
@@ -557,8 +625,7 @@ impl Component for CharacterMovementComponent {
             }
         }
         if self.jump_pressed && !self.falling {
-            // Take off with the speed the input asks for now, not last frame's.
-            self.velocity = self.walking_velocity();
+            // Take off with the ground velocity it has.
             self.velocity.z = self.jump_z_velocity;
             self.falling = true;
             world.log(format!("Jump {}", world.actor_name(owner)));
@@ -575,6 +642,10 @@ impl Component for CharacterMovementComponent {
         "Velocity" => velocity,
         "WalkInput" => walk_input,
         "MaxWalkSpeed" => max_walk_speed,
+        "MaxAcceleration" => max_acceleration,
+        "GroundFriction" => ground_friction,
+        "BrakingDecelerationWalking" => braking_deceleration_walking,
+        "BrakingFrictionFactor" => braking_friction_factor,
         "JumpZVelocity" => jump_z_velocity,
         "GravityScale" => gravity_scale,
         "bFalling" => falling,

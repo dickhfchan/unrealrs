@@ -532,6 +532,16 @@ impl World {
             .is_some_and(|b| b.set_property(name, value))
     }
 
+    /// Sets a property on the first of the actor's components that has it and accepts the value.
+    pub fn set_component_property(&mut self, id: ActorId, name: &str, value: &Value) -> bool {
+        self.actor_mut(id).is_some_and(|a| {
+            a.components
+                .iter_mut()
+                .flatten()
+                .any(|c| c.set_property(name, value))
+        })
+    }
+
     pub fn add_component(&mut self, id: ActorId, component: impl Component) -> bool {
         match self.actor_mut(id) {
             Some(actor) => {

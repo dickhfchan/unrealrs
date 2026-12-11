@@ -86,7 +86,6 @@ void ASceneRecorder::BeginPlay()
 		Fail(TEXT("pass -UnrealRsScene=<scene.ues> and -UnrealRsOut=<out.jsonl>"));
 		return;
 	}
-	bInstantAccel = FParse::Param(CommandLine, TEXT("UnrealRsInstantAccel"));
 
 	FString Source;
 	if (!FFileHelper::LoadFileToString(Source, *ScenePath))
@@ -95,8 +94,7 @@ void ASceneRecorder::BeginPlay()
 		return;
 	}
 	Source.ParseIntoArrayLines(Lines, false);
-	UE_LOG(LogUnrealRs, Display, TEXT("Replaying %s (%d lines)%s"), *ScenePath, Lines.Num(),
-		bInstantAccel ? TEXT(" with instant acceleration") : TEXT(""));
+	UE_LOG(LogUnrealRs, Display, TEXT("Replaying %s (%d lines)"), *ScenePath, Lines.Num());
 
 	// Build the scene now, so everything it spawns ticks from the first frame on.
 	if (!RunCommandsUntilFrames() && !bDone)
@@ -258,6 +256,37 @@ bool ASceneRecorder::Set(const TArray<FString>& Tokens)
 	return true;
 }
 
+bool ASceneRecorder::SetMovementProperty(UCharacterMovementComponent* Movement, const FString& Key,
+	const FString& Value)
+{
+	FProperty* Property = FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key);
+	double V = 0.0;
+	if (FBoolProperty* Bool = CastField<FBoolProperty>(Property))
+	{
+		if (Value != TEXT("true") && Value != TEXT("false"))
+		{
+			return false;
+		}
+		Bool->SetPropertyValue_InContainer(Movement, Value == TEXT("true"));
+		return true;
+	}
+	if (!ParseNumber(Value, V))
+	{
+		return false;
+	}
+	if (FFloatProperty* Float = CastField<FFloatProperty>(Property))
+	{
+		Float->SetPropertyValue_InContainer(Movement, float(V));
+		return true;
+	}
+	if (FDoubleProperty* Double = CastField<FDoubleProperty>(Property))
+	{
+		Double->SetPropertyValue_InContainer(Movement, V);
+		return true;
+	}
+	return false;
+}
+
 bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 {
 	if (Tokens.Num() < 3 || Tokens[2].Contains(TEXT("=")))
@@ -278,6 +307,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	bool bHasBox = false, bHasCapsule = false, bHasRadius = false, bHasWalk = false;
 	bool bHasVelocity = false, bHasGravity = false, bHasBounce = false;
 	FString Collision = TEXT("overlap");
+	TArray<TPair<FString, FString>> MovementProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
 		FString Key, Value;
@@ -297,6 +327,11 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("bounce")) { bOk = bHasBounce = ParseNumber(Value, Bounciness); }
 		else if (Key == TEXT("lifespan")) { bOk = ParseNumber(Value, LifeSpan); }
 		else if (Key == TEXT("collision")) { Collision = Value; }
+		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
+		{
+			// A character movement property by its Unreal name, such as MaxAcceleration.
+			MovementProps.Emplace(Key, Value);
+		}
 		else
 		{
 			UE_LOG(LogUnrealRs, Error, TEXT("spawn: '%s' is not supported by the recorder"), *Key);
@@ -326,6 +361,11 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	}
 
 	const bool bProjectile = bHasVelocity || bHasGravity || bHasBounce;
+	if (MovementProps.Num() > 0 && !(Class == TEXT("Pawn") && bHasWalk))
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("spawn: movement properties need a walking Pawn"));
+		return false;
+	}
 	AActor* Actor = nullptr;
 	if (Class == TEXT("Pawn") && bHasCapsule && bHasWalk && Collision == TEXT("block") && !bProjectile)
 	{
@@ -343,10 +383,13 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
 		// The script's characters have no controller; move them anyway.
 		Movement->bRunPhysicsWithNoController = true;
-		if (bInstantAccel)
+		for (const TPair<FString, FString>& Prop : MovementProps)
 		{
-			Movement->MaxAcceleration = 1.0e7f;
-			Movement->GroundFriction = 1.0e3f;
+			if (!SetMovementProperty(Movement, Prop.Key, Prop.Value))
+			{
+				UE_LOG(LogUnrealRs, Error, TEXT("spawn: cannot set %s=%s"), *Prop.Key, *Prop.Value);
+				return false;
+			}
 		}
 		Character->FinishSpawning(Transform);
 		if (Movement->MovementMode == MOVE_None)

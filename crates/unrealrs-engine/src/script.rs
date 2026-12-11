@@ -18,6 +18,8 @@ One command per line; # starts a comment.
           [walk=x,y]     character movement (needs a blocking shape); x,y is the
                          direction of travel, length 0..1 of full walking speed
           [lifespan=<s>] [tag=<t>] [<Property>=<value> ...]
+                         a property of the actor, else of its first component
+                         that has it (such as MaxAcceleration=1000)
     attach <Child> <Parent>
     destroy <Name>
     input <Name> [walk=x,y] [jump=true]   steer a character
@@ -363,7 +365,7 @@ impl Session {
             actor.tags = tags;
         }
         for (k, v) in props {
-            if !world.set_property(id, k, &v) {
+            if !world.set_property(id, k, &v) && !world.set_component_property(id, k, &v) {
                 world.destroy(id);
                 return Err(format!(
                     "class '{class}' has no property '{k}' accepting '{v:?}'"

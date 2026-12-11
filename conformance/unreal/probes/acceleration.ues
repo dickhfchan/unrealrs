@@ -1,0 +1,86 @@
+# Ground acceleration and braking. Characters with different movement settings
+# take the same inputs: speed up from rest, let go, reverse, turn 90 degrees,
+# walk at half input, then let go again. Each walks along its own lane.
+set kill_z=-600
+spawn Actor Floor loc=0,0,-10 box=6000,2000,10 collision=block
+spawn Pawn Default loc=0,-1200,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn Accel500 loc=0,-900,52.15 capsule=20,50 collision=block walk=0,0 MaxAcceleration=500
+spawn Pawn Friction0 loc=0,-600,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=0
+spawn Pawn Friction2 loc=0,-300,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=2
+spawn Pawn Friction20 loc=0,0,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=20
+spawn Pawn Brake0 loc=0,300,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=0
+spawn Pawn Brake500 loc=0,600,52.15 capsule=20,50 collision=block walk=0,0 BrakingDecelerationWalking=500
+spawn Pawn Speed300 loc=0,900,52.15 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=300
+spawn Pawn Fast loc=0,1200,52.15 capsule=20,50 collision=block walk=0,0 MaxAcceleration=4000 GroundFriction=4
+
+run 10
+input Default walk=1,0
+input Accel500 walk=1,0
+input Friction0 walk=1,0
+input Friction2 walk=1,0
+input Friction20 walk=1,0
+input Brake0 walk=1,0
+input Brake500 walk=1,0
+input Speed300 walk=1,0
+input Fast walk=1,0
+run 90
+input Default walk=0,0
+input Accel500 walk=0,0
+input Friction0 walk=0,0
+input Friction2 walk=0,0
+input Friction20 walk=0,0
+input Brake0 walk=0,0
+input Brake500 walk=0,0
+input Speed300 walk=0,0
+input Fast walk=0,0
+run 90
+input Default walk=1,0
+input Accel500 walk=1,0
+input Friction0 walk=1,0
+input Friction2 walk=1,0
+input Friction20 walk=1,0
+input Brake0 walk=1,0
+input Brake500 walk=1,0
+input Speed300 walk=1,0
+input Fast walk=1,0
+run 40
+input Default walk=-1,0
+input Accel500 walk=-1,0
+input Friction0 walk=-1,0
+input Friction2 walk=-1,0
+input Friction20 walk=-1,0
+input Brake0 walk=-1,0
+input Brake500 walk=-1,0
+input Speed300 walk=-1,0
+input Fast walk=-1,0
+run 60
+input Default walk=0,1
+input Accel500 walk=0,1
+input Friction0 walk=0,1
+input Friction2 walk=0,1
+input Friction20 walk=0,1
+input Brake0 walk=0,1
+input Brake500 walk=0,1
+input Speed300 walk=0,1
+input Fast walk=0,1
+run 60
+input Default walk=0.5,0
+input Accel500 walk=0.5,0
+input Friction0 walk=0.5,0
+input Friction2 walk=0.5,0
+input Friction20 walk=0.5,0
+input Brake0 walk=0.5,0
+input Brake500 walk=0.5,0
+input Speed300 walk=0.5,0
+input Fast walk=0.5,0
+run 60
+input Default walk=0,0
+input Accel500 walk=0,0
+input Friction0 walk=0,0
+input Friction2 walk=0,0
+input Friction20 walk=0,0
+input Brake0 walk=0,0
+input Brake500 walk=0,0
+input Speed300 walk=0,0
+input Fast walk=0,0
+run 120
