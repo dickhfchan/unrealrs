@@ -1,0 +1,18 @@
+# Rigid boxes (40 cm cubes, physics=true) dropped spinning about y so they land
+# on an edge or a corner: S<deg/s>, from 60 cm (F0: friction 0; V: also moving
+# at 100 cm/s; C: also turned 30 degrees in yaw), to check where a landing
+# impulse acts. Slow bodies to check sleeping: balls rolling at 0.8, 1.5 and
+# 3 cm/s and a box sliding at 30 cm/s.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor S90 loc=-6000,-6000,60 box=20,20,20 collision=block physics=true angvel=0,90,0
+spawn Actor S270 loc=-6000,-5600,60 box=20,20,20 collision=block physics=true angvel=0,270,0
+spawn Actor S540 loc=-6000,-5200,60 box=20,20,20 collision=block physics=true angvel=0,540,0
+spawn Actor S270F0 loc=-6000,-4800,60 box=20,20,20 collision=block physics=true angvel=0,270,0 friction=0
+spawn Actor S270V loc=-6000,-4400,60 box=20,20,20 collision=block physics=true angvel=0,270,0 vel=100,0,0
+spawn Actor S270C loc=-6000,-4000,60 rot=0,30,0 box=20,20,20 collision=block physics=true angvel=0,270,0
+spawn Actor Ball08 loc=-6000,-3000,20.01 radius=20 collision=block physics=true vel=0.8,0,0
+spawn Actor Ball15 loc=-6000,-2600,20.01 radius=20 collision=block physics=true vel=1.5,0,0
+spawn Actor Ball3 loc=-6000,-2200,20.01 radius=20 collision=block physics=true vel=3,0,0
+spawn Actor Box30 loc=-6000,-1800,20.01 box=20,20,20 collision=block physics=true vel=30,0,0
+run 120

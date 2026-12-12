@@ -65,8 +65,10 @@ macro. The release binary is about 0.5 MB.
   and angular damping, spin, contacts found where a move ends and pushed out at up to 1000 cm/s,
   restitution and friction averaged with the other surface's, spheres that roll, and bodies that hit
   each other sharing the push by mass and keeping momentum, all stepped together. Contacts have up
-  to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing. Measured in
-  UE 5.8.4 (`conformance/unreal/probes/rigid_*.ues`).
+  to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing; each
+  contact's friction a step is capped by friction × its normal impulse, shared between the push and
+  the velocity solve; settled bodies fall asleep until something touches them. Measured in UE 5.8.4
+  (`conformance/unreal/probes/rigid_*.ues`).
 - Begin/end overlap events between any shape pair, and hit events for blocked moves, reported in
   the frames UE 5.8.4 reports them (`conformance/unreal/probes/events.ues`).
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
@@ -111,8 +113,8 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 - Gameplay framework: actors, components, world, tick, timers, game mode and controllers (done here).
 - Math and transform conventions, matched to the documented behaviour (done here).
 - Collision queries on primitive shapes, and simulated rigid bodies (done here, matching UE 5.8.4 for
-  spheres, free flight, boxes sliding flat and head-on hits; boxes turning on contact and stacking are
-  approximate).
+  spheres, balls hitting balls, free flight, boxes sliding flat, stacks, sleeping and head-on hits;
+  boxes tumbling after they land out of square are approximate).
 - Navigation, AI (behaviour trees), the replication *model* (roles, RPCs, relevancy).
 - Deterministic, fast, embeddable simulation: the main thing real Unreal cannot offer headless.
 
@@ -165,7 +167,7 @@ not "a drop-in replacement for Unreal".
 
 1. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
    is and looks like rounding inside Unreal.
-2. Rigid bodies: boxes turning on contact (tipping, chattering), several contacts solved together, and stacking
-   (open difference 5 in `conformance/unreal/README.md`).
+2. Rigid bodies: the order Unreal works through a landing box's corners in, which turns it out of
+   square and decides how it tumbles (open difference 5 in `conformance/unreal/README.md`).
 3. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
    as static.

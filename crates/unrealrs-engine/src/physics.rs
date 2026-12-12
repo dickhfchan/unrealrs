@@ -2,12 +2,12 @@
 //! `conformance/unreal/probes/rigid_*.ues`.
 //!
 //! What matches Unreal closely: free flight (gravity, linear and angular
-//! damping, spin); spheres bouncing, sliding and rolling on static geometry;
-//! boxes landing and sliding flat; and bodies hitting each other, which share
-//! the push by mass and keep momentum. Contacts never turn a box, though, so
-//! Unreal's boxes chattering on landing or tipping over while sliding are not
-//! modelled, nor is a ball being pressed into the floor by another one rolling
-//! into it (see `conformance/unreal/README.md`).
+//! damping, spin); spheres bouncing, sliding and rolling on static geometry
+//! and hitting one another on the floor; boxes landing, sliding flat, tipping
+//! off edges and resting in stacks; bodies hitting each other, which share the
+//! push by mass and keep momentum; and settled bodies falling asleep. Not
+//! modelled: the order Unreal works through a landing box's corners in, which
+//! turns it slightly out of square (see `conformance/unreal/README.md`).
 
 use unrealrs_core::{Quat, Transform, Vector};
 
