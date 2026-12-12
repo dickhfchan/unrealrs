@@ -1,0 +1,15 @@
+# Recorder only (unrealrs has no meshes): a small level built from the engine's
+# basic shapes, exported with `export`, then played. conformance/unreal/export/check.sh
+# runs the exported scene plus the lines after `export` in unrealrs and compares.
+set kill_z=-1000
+spawn StaticMeshActor Floor mesh=/Engine/BasicShapes/Cube.Cube loc=0,0,-50 scale=40,40,1 collision=block
+spawn StaticMeshActor Ramp mesh=/Engine/BasicShapes/Cube.Cube loc=600,0,0 rot=15,0,0 scale=4,4,0.5 collision=block
+spawn StaticMeshActor Pillar mesh=/Engine/BasicShapes/Cylinder.Cylinder loc=0,600,50 collision=block
+spawn StaticMeshActor Ball mesh=/Engine/BasicShapes/Sphere.Sphere loc=-600,0,300 collision=block physics=true
+spawn Actor Trigger loc=200,0,50 box=50,50,50 collision=overlap
+spawn Pawn Hero loc=-200,0,150 capsule=34,88 collision=block walk=0,0
+spawn Pawn Leaner loc=0,300,150 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=300
+export
+input Hero walk=1,0
+input Leaner walk=0,1
+run 150

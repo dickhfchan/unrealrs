@@ -117,8 +117,8 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 
 **Possible but expensive**
 
-- Reading `.uasset` / `.umap`: the format is undocumented and changes per engine version. Levels
-  should be exported from inside Unreal instead (see `docs/uasset.md`).
+- Reading `.uasset` / `.umap`: the format is undocumented and changes per engine version. Levels are
+  exported from inside Unreal instead (`conformance/unreal/export/export.sh`, see `docs/uasset.md`).
 - Blueprints: the logic lives in assets as bytecode, so running existing Blueprint projects needs both the
   asset reader and a VM.
 - Behavioural parity for character movement, Chaos physics, animation, and the Gameplay Ability System.
@@ -164,5 +164,5 @@ not "a drop-in replacement for Unreal".
    is and looks like rounding inside Unreal.
 2. Rigid bodies: boxes turning on contact (tipping, chattering), several contacts solved together, and stacking
    (open difference 5 in `conformance/unreal/README.md`).
-3. A level exporter in the conformance plugin, writing Unreal levels as unrealrs scenes through the
-   public API, rather than a `.uasset` reader (`docs/uasset.md`), when there is a level to run.
+3. The level exporter writes static meshes' convex collision as bounding boxes; exact convex shapes
+   would need convex collision in unrealrs. Simulated bodies made of several shapes export as static.

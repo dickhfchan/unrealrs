@@ -50,6 +50,35 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 - `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
+## Level exporter
+
+`export/export.sh <map> <out.ues>` plays a map headless with the conformance game mode and writes
+its actors as an unrealrs scene script (`LevelExporter.cpp`, public API only, no `.uasset` reading;
+see `docs/uasset.md`). The map must be loadable by the conformance project: an engine map such as
+`/Engine/Maps/Templates/VR-Basic`, or one copied into `UnrealRsConformance/Content`.
+
+- `set kill_z=` and `set gravity_z=` from the world settings; `PlayerStart`s as `spawn PlayerStart`.
+- Characters as `spawn Pawn ... capsule= collision=block walk=0,0` with their movement settings by
+  their Unreal names.
+- Every other actor with colliding components: box, sphere and capsule components directly; static
+  meshes by their simple collision (box, sphere and capsule elements; a convex element as its
+  bounding box, marked `# convex collision as its bounding box`). One shape at the actor's root is
+  one `spawn`; anything else is a bare `spawn` plus an `add` per shape, placed relative to the root.
+- Simulated bodies with one shape at the root get `physics=true` and their velocities and damping.
+- The collision of each shape is its response to the Pawn channel. What cannot be exported (meshes
+  with complex collision only, BSP brushes, landscapes, simulated bodies of several shapes) is
+  listed in comments at the end.
+
+The recorder's `export` command writes the scene being replayed the same way, to the path given as
+`UNREALRS_EXPORT` (`record.sh`), and `spawn StaticMeshActor <Name> mesh=<asset>` (recorder only)
+places stock meshes for it to convert. `export/check.sh export/meshes.ues <dir>` checks the exporter
+end to end: it records `meshes.ues`, a level built from the engine's cube, cylinder and sphere with
+two characters and a trigger, runs the exported scene plus the script's lines after `export` in
+unrealrs, and compares. Everything matches to 0.01 cm for 129 frames; then a character walking off
+the top of a tilted cube is 2.7 cm off for a few frames (open difference 2). The events differ
+only where expected: the trigger touching the floor at spawn (the recorder binds to an actor after
+spawning it), and floor hits while pressing on the cylinder, which unrealrs sees as its bounding box.
+
 ## Probe scenes
 
 `probes/` holds small scenes written to measure one behaviour each; they run in both engines.

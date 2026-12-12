@@ -3,6 +3,10 @@
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "LevelExporter.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
@@ -80,11 +84,21 @@ void ASceneRecorder::BeginPlay()
 	Super::BeginPlay();
 
 	const TCHAR* CommandLine = FCommandLine::Get();
+	FParse::Value(CommandLine, TEXT("UnrealRsExport="), ExportPath);
 	FString ScenePath;
-	if (!FParse::Value(CommandLine, TEXT("UnrealRsScene="), ScenePath) ||
+	if (!FParse::Value(CommandLine, TEXT("UnrealRsScene="), ScenePath) && !ExportPath.IsEmpty())
+	{
+		// Export the loaded map and quit.
+		bDone = true;
+		SetActorTickEnabled(false);
+		const bool bOk = ExportWorld();
+		FPlatformMisc::RequestExitWithStatus(false, bOk ? 0 : 1, TEXT("UnrealRsSceneRecorder"));
+		return;
+	}
+	if (ScenePath.IsEmpty() ||
 		!FParse::Value(CommandLine, TEXT("UnrealRsOut="), OutPath))
 	{
-		Fail(TEXT("pass -UnrealRsScene=<scene.ues> and -UnrealRsOut=<out.jsonl>"));
+		Fail(TEXT("pass -UnrealRsScene=<scene.ues> and -UnrealRsOut=<out.jsonl>, or -UnrealRsExport=<out.ues> and a map"));
 		return;
 	}
 
@@ -218,6 +232,15 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 	if (Command == TEXT("add"))
 	{
 		return Add(Tokens);
+	}
+	if (Command == TEXT("export"))
+	{
+		if (ExportPath.IsEmpty())
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("export: pass -UnrealRsExport=<out.ues>"));
+			return false;
+		}
+		return ExportWorld();
 	}
 	if (Command == TEXT("gamemode") || Command == TEXT("trace") || Command == TEXT("dump"))
 	{
@@ -356,6 +379,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	FVector AngVel = FVector::ZeroVector;
 	double Mass = 0.0, Friction = 0.0, Restitution = 0.0, Damping = 0.0, AngDamping = 0.0;
 	FString Collision = TEXT("overlap");
+	FString MeshPath;
 	TArray<TPair<FString, FString>> MovementProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
@@ -388,6 +412,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("damping")) { bOk = bHasDamping = ParseNumber(Value, Damping); }
 		else if (Key == TEXT("angdamping")) { bOk = bHasAngDamping = ParseNumber(Value, AngDamping); }
 		else if (Key == TEXT("collision")) { Collision = Value; }
+		else if (Key == TEXT("mesh")) { MeshPath = Value; }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
 		{
 			// A character movement property by its Unreal name, such as MaxAcceleration.
@@ -424,7 +449,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	const bool bProjectile = !bPhysics && (bHasVelocity || bHasGravity || bHasBounce);
 	const bool bBodySettings = bHasAngVel || bHasMass || bHasFriction || bHasRestitution || bHasDamping || bHasAngDamping;
 	if (bPhysics && (bHasGravity || bHasBounce || bHasWalk || Collision != TEXT("block") ||
-		int32(bHasBox) + int32(bHasCapsule) + int32(bHasRadius) != 1))
+		int32(bHasBox) + int32(bHasCapsule) + int32(bHasRadius) + int32(!MeshPath.IsEmpty()) != 1))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: physics=true needs one blocking shape, and takes no gravity=, bounce= or walk="));
 		return false;
@@ -476,6 +501,36 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		Character->AddTickPrerequisiteActor(this);
 		Walkers.Add(Name, FWalker{Character, Walk, false, false});
 		Actor = Character;
+	}
+	else if (Class == TEXT("StaticMeshActor") && !MeshPath.IsEmpty() && !bHasWalk && !bProjectile &&
+		!bHasBox && !bHasCapsule && !bHasRadius)
+	{
+		// A stock static mesh actor (recorder only: unrealrs has no meshes), so the
+		// level exporter can be checked against meshes' simple collision.
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *MeshPath);
+		if (!Mesh)
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("spawn: no static mesh '%s'"), *MeshPath);
+			return false;
+		}
+		AStaticMeshActor* MeshActor = GetWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(),
+			Transform, Params);
+		if (!MeshActor)
+		{
+			return false;
+		}
+		UStaticMeshComponent* MeshComponent = MeshActor->GetStaticMeshComponent();
+		MeshComponent->SetMobility(EComponentMobility::Movable);
+		MeshComponent->SetStaticMesh(Mesh);
+		MeshComponent->SetCollisionProfileName(Profile);
+		MeshComponent->SetGenerateOverlapEvents(true);
+		MeshActor->SetActorTransform(Transform);
+		if (bPhysics)
+		{
+			MeshComponent->SetSimulatePhysics(true);
+			if (bHasVelocity) { MeshComponent->SetPhysicsLinearVelocity(Velocity); }
+		}
+		Actor = MeshActor;
 	}
 	else if ((Class == TEXT("Actor") || Class == TEXT("StaticMeshActor")) && !bHasWalk &&
 		int32(bHasBox) + int32(bHasCapsule) + int32(bHasRadius) <= 1)
@@ -571,6 +626,29 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	Actor->OnActorBeginOverlap.AddDynamic(this, &ASceneRecorder::OnBeginOverlap);
 	Actor->OnActorEndOverlap.AddDynamic(this, &ASceneRecorder::OnEndOverlap);
 	Actor->OnActorHit.AddDynamic(this, &ASceneRecorder::OnHit);
+	return true;
+}
+
+bool ASceneRecorder::ExportWorld()
+{
+	TSet<const AActor*> Skip;
+	Skip.Add(this);
+	// The scene's own actors keep their script names.
+	TMap<const AActor*, FString> Names;
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Actors)
+	{
+		if (const AActor* Actor = Pair.Value.Get())
+		{
+			Names.Add(Actor, Pair.Key);
+		}
+	}
+	const FString Text = UnrealRsLevelExporter::Export(GetWorld(), Skip, Names);
+	if (!FFileHelper::SaveStringToFile(Text, *ExportPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("export: cannot write %s"), *ExportPath);
+		return false;
+	}
+	UE_LOG(LogUnrealRs, Display, TEXT("Exported the level to %s"), *ExportPath);
 	return true;
 }
 

@@ -21,6 +21,9 @@ class ACharacter;
  * friction=, restitution=, damping=, angdamping=; spawn Pawn with capsule= collision=block walk= and character movement
  * properties by their Unreal names (MaxAcceleration=2048, Velocity=600,0,0, ...); attach;
  * add <Actor> <Name> <shape> [loc= rot= scale= collision= parent=], recorded as "Actor.Name";
+ * spawn StaticMeshActor <Name> mesh=<asset path> (recorder only); export, which writes the
+ * world as a scene script to -UnrealRsExport=<out.ues> (see LevelExporter.h). With
+ * -UnrealRsExport and no -UnrealRsScene, the loaded map is exported and the run ends;
  * input walk=/jump=/crouch=; run <frames>. Each frame also lists the
  * BeginOverlap, EndOverlap and Hit events of the scene's actors that fired
  * since the previous one, as "events": ["BeginOverlap A B", ...]. gamemode, PlayerStart, trace and dump are
@@ -70,6 +73,8 @@ private:
 	bool Attach(const TArray<FString>& Tokens);
 	bool Add(const TArray<FString>& Tokens);
 
+	/** Writes the world as a scene script to ExportPath (`export`, or -UnrealRsExport with no scene). */
+	bool ExportWorld();
 	void RecordFrame();
 	void Finish();
 	void Fail(const FString& Message);
@@ -81,6 +86,7 @@ private:
 	double Time = 0.0;
 	bool bDone = false;
 	FString OutPath;
+	FString ExportPath;
 
 	/** Scene actors in spawn order, by script name. */
 	TArray<TPair<FString, TWeakObjectPtr<AActor>>> Actors;

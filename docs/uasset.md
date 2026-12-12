@@ -1,5 +1,10 @@
 # Should unrealrs read `.uasset` / `.umap` files?
 
+> **Status:** the exporter recommended below now exists:
+> `conformance/unreal/export/export.sh <map> <out.ues>` writes a level as a scene script, and the
+> recorder's `export` command does the same mid-scene. See "Level exporter" in
+> `conformance/unreal/README.md`.
+
 **Recommendation: no, not directly. Export from inside Unreal instead.** Add an exporter to the
 conformance plugin that walks a loaded level through Unreal's public API and writes it out as an
 unrealrs scene. unrealrs keeps reading only its own documented formats.
@@ -62,5 +67,5 @@ knowledge of the binary format and survives engine upgrades as well as the API d
 checked the way everything else here is: export a level, record it in Unreal, run it in unrealrs and
 compare.
 
-**Cost:** about the size of the recorder's `spawn` command, run in the other direction. Do it when
-there is a real level someone wants to run headless.
+**Cost:** about the size of the recorder's `spawn` command, run in the other direction. Done:
+`LevelExporter.cpp` in the conformance project.
