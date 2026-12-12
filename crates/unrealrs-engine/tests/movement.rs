@@ -1557,3 +1557,23 @@ fn an_edge_must_be_0_15_cm_inside_the_rim_to_hold_a_character() {
     assert!(place(&s, "Out").0.z < 30.0);
     assert!((place(&s, "In").0.z - 34.5949).abs() < 1e-3);
 }
+
+#[test]
+fn walking_off_the_high_end_of_a_ramp_rises_with_it_for_a_frame() {
+    // UE 5.8.4, export/meshes.ues `Hero`: walking off the top of a 15 degree
+    // ramp at 10 cm a frame, the character perched on its top edge rises
+    // 10 tan 15 = 2.68 cm the frame it finds no floor, then falls from there.
+    let mut s = scripted(
+        "set kill_z=-1000\n\
+         spawn Actor Floor loc=0,0,-50 scale=40,40,1 box=50,50,50 collision=block\n\
+         spawn Actor Ramp loc=600,0,0 rot=15,0,0 scale=4,4,0.5 box=50,50,50 collision=block\n\
+         spawn Pawn Hero loc=-200,0,150 capsule=34,88 collision=block walk=0,0\n\
+         input Hero walk=1,0\n\
+         run 129",
+    );
+    let before = place(&s, "Hero").0;
+    assert!((before.z - 143.0081).abs() < 1e-3, "{before:?}");
+    assert_eq!(s.run_script("run 1").1, None);
+    let after = place(&s, "Hero").0;
+    assert!((after.z - 145.6876).abs() < 1e-3, "{after:?}");
+}

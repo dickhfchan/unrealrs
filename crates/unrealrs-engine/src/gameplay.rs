@@ -477,6 +477,9 @@ struct Floor {
     actor: ActorId,
     /// The contact's normal.
     normal: Vector,
+    /// The normal of the walkable surface stood on: the contact's, or on an
+    /// edge, that of the surface the edge belongs to.
+    plane: Vector,
 }
 
 /// What drives a character's horizontal velocity: on the ground or in the air.
@@ -583,6 +586,9 @@ pub struct CharacterMovementComponent {
     last_blocker: Option<ActorId>,
     /// The floor the last walking floor check found: its actor and surface normal.
     floor_surface: Option<(ActorId, Vector)>,
+    /// The walkable plane the last walking floor check stood the character on
+    /// (`Floor::plane`): its moves follow it.
+    floor_plane: Option<Vector>,
     /// Whether the first tick has looked for a floor to start out walking on.
     started: bool,
     /// This frame's step-up settled a tilted character on the floor its own
@@ -635,6 +641,7 @@ impl Default for CharacterMovementComponent {
             stood_on: Vec::new(),
             last_blocker: None,
             floor_surface: None,
+            floor_plane: None,
             started: false,
             step_found_floor: false,
             keeps_velocity: false,
@@ -673,14 +680,13 @@ impl CharacterMovementComponent {
     /// Whether a steep downward contact is the edge of a walkable surface the
     /// character can stand on: far enough inside its rim, with walkable ground
     /// just past the contact at the contact's height.
-    fn stands_on_edge(owner: ActorId, world: &World, hit: &Hit, reach: f64) -> bool {
-        let Some((inset, contact_z, Some(surface))) = world.surface_past_contact(owner, hit, reach)
-        else {
-            return false;
-        };
-        inset >= Self::EDGE_INSET
+    fn stands_on_edge(owner: ActorId, world: &World, hit: &Hit, reach: f64) -> Option<Vector> {
+        let (inset, contact_z, surface) = world.surface_past_contact(owner, hit, reach)?;
+        let surface = surface?;
+        (inset >= Self::EDGE_INSET
             && surface.normal.z >= Self::WALKABLE_FLOOR_Z
-            && (surface.location.z - contact_z).abs() <= Self::EDGE_SURFACE_TOLERANCE
+            && (surface.location.z - contact_z).abs() <= Self::EDGE_SURFACE_TOLERANCE)
+            .then_some(surface.normal)
     }
 
     /// Whether the character may stand on what its floor sweep met, as far as
@@ -748,19 +754,36 @@ impl CharacterMovementComponent {
         stepped_up: bool,
     ) -> Option<Floor> {
         let walkable = |hit: &Hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z;
+        let walkable_normal = |n: &Vector| n.z >= Self::WALKABLE_FLOOR_Z;
         let reach = reach + Self::ROUNDING_SLACK;
-        let swept = |hit: Hit| Floor {
+        let swept = |hit: Hit, plane: Vector| Floor {
             gap: hit.distance,
             height: world.sweep_contact_z(owner, &hit).unwrap_or(hit.location.z),
             actor: hit.actor,
             normal: hit.normal,
+            plane,
         };
-        match world.sweep_floor(owner, Vector::new(0.0, 0.0, -reach), stepped_up)? {
-            hit if walkable(&hit) || Self::stands_on_edge(owner, world, &hit, reach) => self
+        let hit = world.sweep_floor(owner, Vector::new(0.0, 0.0, -reach), stepped_up)?;
+        let plane = if walkable(&hit) {
+            Some(if world.hit_on_edge(&hit) {
+                world
+                    .surface_past_contact(owner, &hit, reach)
+                    .and_then(|(_, _, surface)| surface)
+                    .map(|surface| surface.normal)
+                    .filter(walkable_normal)
+                    .unwrap_or(Vector::new(0.0, 0.0, 1.0))
+            } else {
+                hit.normal
+            })
+        } else {
+            Self::stands_on_edge(owner, world, &hit, reach)
+        };
+        match plane {
+            Some(plane) => self
                 .perch_allows(owner, world, &hit, true)
-                .then(|| swept(hit)),
-            _ if stepped_up => None,
-            _ => world
+                .then(|| swept(hit, plane)),
+            None if stepped_up => None,
+            None => world
                 .line_trace_below(owner, reach)
                 .filter(walkable)
                 .map(|hit| Floor {
@@ -768,6 +791,7 @@ impl CharacterMovementComponent {
                     height: hit.location.z,
                     actor: hit.actor,
                     normal: hit.normal,
+                    plane: hit.normal,
                 }),
         }
     }
@@ -1249,7 +1273,17 @@ impl CharacterMovementComponent {
         // without moving; `tilted.ues` `WP20`, 0.34 cm clear of it: one).
         self.keeps_velocity =
             world.is_tilted(owner) && self.find_floor(owner, world).is_some_and(|f| f.gap < 0.0);
-        self.slide(owner, world, self.velocity * dt, self.velocity * dt);
+        // The move follows the plane of the floor it stands on, keeping its
+        // horizontal length: up or down a slope, and off the end of one, still
+        // rising or sinking with it for that frame (UE 5.8.4, an exported level's
+        // 15 degree ramp, `export/meshes.ues`: walking off its high end at 10 cm a
+        // frame, perched on its top edge, the character rises 2.68 cm the frame it
+        // finds no floor, then falls from there).
+        let mut delta = self.velocity * dt;
+        if let Some(n) = self.floor_plane.filter(|n| n.z > 0.0) {
+            delta.z = -(n.x * delta.x + n.y * delta.y) / n.z;
+        }
+        self.slide(owner, world, delta, delta);
         // After a blocked move the velocity becomes the ground covered this frame
         // (UE 5.8.4, `conformance/unreal/probes/blocked_walk.ues`: after covering
         // 4.39 cm of a 10 cm move, the next move is (4.39 * 60 + 2048 / 60) / 60 cm,
@@ -1276,6 +1310,7 @@ impl CharacterMovementComponent {
         let keep = still && self.floor_accepted;
         let found = self.find_floor(owner, world);
         self.floor_surface = found.as_ref().map(|floor| (floor.actor, floor.normal));
+        self.floor_plane = found.as_ref().map(|floor| floor.plane);
         match found {
             Some(floor) => {
                 if !keep {
@@ -1461,6 +1496,7 @@ impl CharacterMovementComponent {
     fn fall(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         self.floor_accepted = false;
         self.floor_surface = None;
+        self.floor_plane = None;
         self.base = None;
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let v0 = self.velocity;

@@ -76,8 +76,10 @@ The recorder's `export` command writes the scene being replayed the same way, to
 places stock meshes for it to convert. `export/check.sh export/meshes.ues <dir>` checks the exporter
 end to end: it records `meshes.ues`, a level built from the engine's cube, cylinder and sphere with
 two characters and a trigger, runs the exported scene plus the script's lines after `export` in
-unrealrs, and compares. Everything matches to 0.01 cm for 129 frames; then a character walking off
-the top of a tilted cube is 2.7 cm off for a few frames (open difference 2). The events differ
+unrealrs, and compares. Everything matches to 0.01 cm for all 150 frames (0.0072 cm at most): a
+character walking off the high end of the tilted cube rises with its slope for the frame it leaves it
+(a walking move follows the plane of the floor, on an edge the plane of the surface the edge belongs
+to), then falls from there; it was 2.7 cm off before that rule. The events differ
 only in the trigger touching the floor at spawn (the recorder binds to an actor after spawning it).
 
 After `export`, the recorder also records every actor it exported, under its exported name, so a
