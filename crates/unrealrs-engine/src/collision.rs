@@ -508,6 +508,18 @@ impl Solid {
         }
     }
 
+    /// Whether a contact whose normal (pointing away from this solid) is `normal`
+    /// is on an edge or corner of this solid: it has flat faces and `normal` is
+    /// none of their outward normals. Never for a round solid.
+    pub(crate) fn contact_on_edge(&self, normal: Vector) -> bool {
+        const PARALLEL: f64 = 1.0 - 1e-6;
+        match self {
+            Solid::Round { .. } => false,
+            Solid::Box { axes, .. } => axes.iter().all(|a| a.dot(normal).abs() <= PARALLEL),
+            Solid::Convex { normals, .. } => normals.iter().all(|n| n.dot(normal) <= PARALLEL),
+        }
+    }
+
     pub(crate) fn overlaps(&self, other: &Solid) -> bool {
         match (self, other) {
             (Solid::Convex { .. }, _) | (_, Solid::Convex { .. }) => {

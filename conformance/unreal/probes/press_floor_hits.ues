@@ -1,0 +1,66 @@
+# Probe: which frames a character pressing into an obstacle it cannot climb
+# reports hitting the floor (a kept step-up steps back down onto it). Each
+# character starts at rest f cm from contact (lane suffix: f, _ for the
+# decimal point) and walks straight at it; D*/E* lanes walk diagonally along it.
+# W*: a 400 cm box wall; L*: a 34/88 capsule at the wall; S*: a 60 cm step;
+# H<h>*: a box h cm high; Y<h>*: a box h cm high turned 45 degrees, so that a
+# vertical edge faces the character.
+set kill_z=-5000
+spawn Actor Floor loc=0,0,-10 box=2000,8000,10 collision=block
+spawn Actor Wall loc=10,-4000,200 box=10,3000,200 collision=block
+spawn Actor Step loc=200,3000,30 box=200,1000,30 collision=block
+spawn Pawn W0_001 loc=-20.0010,-6800,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn W0_003 loc=-20.0030,-6650,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn W0_005 loc=-20.0050,-6500,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn W0_0075 loc=-20.0075,-6350,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn W0_01 loc=-20.0100,-6200,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn W0_015 loc=-20.0150,-6050,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn W0_03 loc=-20.0300,-5900,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn L0_005 loc=-34.0050,-5750,90.15 capsule=34,88 collision=block walk=1,0
+spawn Pawn L0_02 loc=-34.0200,-5600,90.15 capsule=34,88 collision=block walk=1,0
+spawn Pawn D0 loc=-20.0500,-5450,52.15 capsule=20,50 collision=block walk=1,1
+spawn Pawn D1 loc=-20.0500,-5050,52.15 capsule=20,50 collision=block walk=1,1
+spawn Pawn D2 loc=-20.0500,-4650,52.15 capsule=20,50 collision=block walk=1,1
+spawn Pawn D3 loc=-20.0500,-4250,52.15 capsule=20,50 collision=block walk=1,1
+spawn Actor B60_0_005 loc=40,-500,30.0 box=40,40,30.0 collision=block
+spawn Pawn H60f0_005 loc=-20.0050,-500,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B60_0_05 loc=40,-350,30.0 box=40,40,30.0 collision=block
+spawn Pawn H60f0_05 loc=-20.0500,-350,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B70_0_005 loc=40,-200,35.0 box=40,40,35.0 collision=block
+spawn Pawn H70f0_005 loc=-20.0050,-200,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B70_0_05 loc=40,-50,35.0 box=40,40,35.0 collision=block
+spawn Pawn H70f0_05 loc=-20.0500,-50,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B80_0_005 loc=40,100,40.0 box=40,40,40.0 collision=block
+spawn Pawn H80f0_005 loc=-20.0050,100,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B80_0_05 loc=40,250,40.0 box=40,40,40.0 collision=block
+spawn Pawn H80f0_05 loc=-20.0500,250,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B85_0_005 loc=40,400,42.5 box=40,40,42.5 collision=block
+spawn Pawn H85f0_005 loc=-20.0050,400,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B85_0_05 loc=40,550,42.5 box=40,40,42.5 collision=block
+spawn Pawn H85f0_05 loc=-20.0500,550,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B90_0_005 loc=40,700,45.0 box=40,40,45.0 collision=block
+spawn Pawn H90f0_005 loc=-20.0050,700,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B90_0_05 loc=40,850,45.0 box=40,40,45.0 collision=block
+spawn Pawn H90f0_05 loc=-20.0500,850,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B100_0_005 loc=40,1000,50.0 box=40,40,50.0 collision=block
+spawn Pawn H100f0_005 loc=-20.0050,1000,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B100_0_05 loc=40,1150,50.0 box=40,40,50.0 collision=block
+spawn Pawn H100f0_05 loc=-20.0500,1150,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B150_0_005 loc=40,1300,75.0 box=40,40,75.0 collision=block
+spawn Pawn H150f0_005 loc=-20.0050,1300,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor B150_0_05 loc=40,1450,75.0 box=40,40,75.0 collision=block
+spawn Pawn H150f0_05 loc=-20.0500,1450,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor X100_0_005 loc=56.568542,1600,50.0 rot=0,45,0 box=40,40,50.0 collision=block
+spawn Pawn Y100f0_005 loc=-20.0050,1600,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor X100_0_05 loc=56.568542,1750,50.0 rot=0,45,0 box=40,40,50.0 collision=block
+spawn Pawn Y100f0_05 loc=-20.0500,1750,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor X400_0_005 loc=56.568542,1900,200.0 rot=0,45,0 box=40,40,200.0 collision=block
+spawn Pawn Y400f0_005 loc=-20.0050,1900,52.15 capsule=20,50 collision=block walk=1,0
+spawn Actor X400_0_05 loc=56.568542,2050,200.0 rot=0,45,0 box=40,40,200.0 collision=block
+spawn Pawn Y400f0_05 loc=-20.0500,2050,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn S0_005 loc=-20.0050,2200,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn S0_05 loc=-20.0500,2350,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn S0_2 loc=-20.2000,2500,52.15 capsule=20,50 collision=block walk=1,0
+spawn Pawn E0 loc=-20.0500,2650,52.15 capsule=20,50 collision=block walk=1,1
+spawn Pawn E1 loc=-20.0500,3050,52.15 capsule=20,50 collision=block walk=1,1
+run 30

@@ -952,6 +952,14 @@ impl World {
             .is_some_and(|hit| hit.time == 0.0)
     }
 
+    /// Whether `hit` met an edge or corner of a box or convex hull (its normal is
+    /// none of the hit shape's face normals), rather than a flat face or a round shape.
+    pub fn hit_on_edge(&self, hit: &Hit) -> bool {
+        self.solids(hit.actor).iter().any(|(solid, response)| {
+            *response == CollisionResponse::Block && solid.contact_on_edge(hit.normal)
+        })
+    }
+
     /// How far (cm), horizontally, the point where the actor's own shape touched
     /// what `hit` reports is from the actor's location: for a capsule, its end
     /// nearer the surface, pushed out by its radius along `-hit.normal`. `None`

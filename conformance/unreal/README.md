@@ -78,9 +78,7 @@ end to end: it records `meshes.ues`, a level built from the engine's cube, cylin
 two characters and a trigger, runs the exported scene plus the script's lines after `export` in
 unrealrs, and compares. Everything matches to 0.01 cm for 129 frames; then a character walking off
 the top of a tilted cube is 2.7 cm off for a few frames (open difference 2). The events differ
-in the trigger touching the floor at spawn (the recorder binds to an actor after spawning it), and
-in floor hits while a character presses on the round pillar, which Unreal reports every frame
-(open difference 6).
+only in the trigger touching the floor at spawn (the recorder binds to an actor after spawning it).
 
 After `export`, the recorder also records every actor it exported, under its exported name, so a
 whole level can be compared. `export/level_check.sh <map> <frames> <dir>` does that for a map
@@ -141,8 +139,9 @@ behaviour is designed from recordings like these and from public documentation, 
 
 | probe | what it varies | what UE 5.8.4 does |
 |---|---|---|
-| `events.ues` | characters walking through a trigger box and into a wall, one falling onto the floor, projectiles stopping on and bouncing off a wall, one passing through a trigger sphere and a wall it only overlaps, a rigid ball dropped on the floor | overlaps begin and end in the frame the shapes first and last touch; a character pressing into a wall hits it every frame, and the frame it reaches the wall also hits the floor stepping back down; landing hits the floor once; walking along the floor hits nothing; a rigid body reports no hits (`bNotifyRigidBodyCollision` is off by default); a projectile sliding along the floor hits it every frame until it stops (`projectile_settle.ues`, `projectile_slide.ues`) |
+| `events.ues` | characters walking through a trigger box and into a wall, one falling onto the floor, projectiles stopping on and bouncing off a wall, one passing through a trigger sphere and a wall it only overlaps, a rigid ball dropped on the floor | overlaps begin and end in the frame the shapes first and last touch; a character pressing into a wall hits it every frame, and the frame it reaches the wall also hits the floor stepping back down; landing hits the floor once; walking along the floor hits nothing, and so does walking up the walkable slope it stands on (an exported level's ramp: hit once, the frame it walks onto it); a rigid body reports no hits (`bNotifyRigidBodyCollision` is off by default) |
 | `crouch.ues` | crouching standing still, with `CrouchedHalfHeight=60`, walking, under a low ceiling crawling at `MaxWalkSpeedCrouched=60`, in the air, and walking crouched to a ledge | on the ground the capsule shrinks keeping its bottom (90 → 40 cm: 50 cm lower), in the air keeping its centre; walking is capped at `MaxWalkSpeedCrouched` (300) whatever `MaxWalkSpeed` is; standing up needs room for the full capsule and ends 1.999 cm lower than its crouched bottom (90.151 cm), where a character standing still stays; a crouched character does not walk off a ledge: the move is undone and it stops, perched on the edge |
+| `press_floor_hits.ues` | characters starting at rest 0.001–0.05 cm from something too high to climb and walking straight at it: a 400 cm wall, boxes 60–150 cm high, a 60 cm step, boxes 100 and 400 cm high turned 45° so a vertical edge faces them, a 34/88 capsule; and the same diagonal slide along a wall (`D0`–`D3`) and a step at four and two places | straight at a flat face: only the obstacle is hit, every frame (the step-up's lifted move makes no headway and is undone with its hits); straight at a vertical edge: the obstacle twice and the floor every frame (the step-up is kept without headway and steps back down; the capsule's height drifts by 1e-6 cm a frame); sliding diagonally along a wall: the step-up and its floor hit happen in 57–80 % of the frames, in runs that differ from place to place for the same motion; along the 60 cm step, never |
 
 ### Rigid bodies
 
@@ -161,9 +160,7 @@ behaviour is designed from recordings like these and from public documentation, 
 
 ## Results against UE 5.8.4
 
-Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`. Every
-recording lists the frame's actor events (hits and overlaps), and `compare` checks them frame by
-frame: they match in every scene but those noted below and under open difference 6.
+Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
 
 | scene | largest location error | first frame beyond tolerance |
 |---|---|---|
@@ -184,7 +181,7 @@ frame: they match in every scene but those noted below and under open difference
 | `probes/offset_edge.ues` | 0.30 cm | 4 (`edge_repeat.ues`'s lanes, identically at every offset) |
 | `probes/edge_limit.ues` | 0 | none |
 | `probes/step_up.ues` | 0.03 cm | 129 (`H30` falling off the far end of the floor, open difference 2) |
-| `probes/step_fail.ues` | 0.0004 cm | none |
+| `probes/step_fail.ues` | 0.0004 cm | none; events differ in frame 6 (`H100s10f0_5`, open difference 6) |
 | `probes/step_touch.ues` | 0.0001 cm | none |
 | `probes/step_limit.ues` | 0.25 cm | 1 (characters spawned exactly 2.4 cm up, a rounding tie in Unreal; 0.0001 cm without them) |
 | `probes/floor_band_walk.ues` | 0 | none |
@@ -192,11 +189,12 @@ frame: they match in every scene but those noted below and under open difference
 | `probes/edge_limit_fine.ues` | 0.43 cm | 4 (characters falling past the edge, open difference 2) |
 | `probes/blocked_projectile.ues` | 0.0001 cm | none |
 | `probes/blocked_pullback.ues` | 0.0001 cm | none |
-| `probes/blocked_walk.ues` | 0.81 cm | 6 (`Wf9`, open difference 1; 0.019 cm without it) |
+| `probes/blocked_walk.ues` | 0.81 cm | 6 (`Wf9`, open difference 1; 0.019 cm without it); events differ in 25 frames (open difference 6) |
 | `probes/blocked_redo.ues` | 0 | none |
 | `probes/blocked_repeat.ues` | 0.81 cm | 6 (`Q9`, at y = −3500, open difference 1) |
-| `probes/tilted.ues` | 0.0001 cm | none |
-| `probes/tilted_step_reach.ues` | 0 | none |
+| `probes/tilted.ues` | 0.0001 cm | none; every event in its frame |
+| `probes/tilted_step_reach.ues` | 0 | none; every event in its frame |
+| `probes/press_floor_hits.ues` | 0.0001 cm | none; events differ in 23 frames, all from the diagonal `D*` lanes (open difference 6) |
 | `probes/tilted_land.ues` | 0.0001 cm | none |
 | `probes/tilted_buried.ues`, `tilted_buried_sizes.ues` | 0 | none |
 | `probes/attach_components.ues` | 0.0001 cm | none |
@@ -344,17 +342,34 @@ Open differences:
    - a box resting 10 cm aside on another creeps 0.3 cm a second in unrealrs and stays in Unreal
      (`rigid_box_stack.ues` `Off*`).
    The bounce threshold is only bracketed, 16.4–26.3 cm/s; unrealrs uses 20.
-6. **Hits from stepping back down.** Sliding along a wall, a character steps up and back down each
-   frame, and the step down hits the floor. Unreal reports that floor hit in most such frames but not
-   all (`walk.ues`: 18 of 50 frames sliding along the wall have only the wall hit, in runs that do not
-   follow the frame's position in any way found), which looks like rounding deciding whether the step
-   down ends against the floor; unrealrs reports it every frame. Floor hits differ the same way in a
-   few frames of `step_fail.ues` (1), `tilted.ues` (6), `tilted_step_reach.ues` (4) and
-   `blocked_walk.ues` (25, around lanes a few hundredths of a centimetre from a wall), and in 2 frames
-   of `blocked_repeat.ues` / `offset_blocked.ues` that follow lane Q9's 0.807 cm difference.
-   `attach_components.ues` ends an overlap one frame early (2 frames differ). There the shapes touch
-   exactly, and Unreal's frame time is 1/60 s rounded to single precision, a little over, so its
-   actors are 0.00002 cm further along than in unrealrs. That is timing, not behaviour.
+6. **Hits from stepping back down.** A walking character blocked by something it cannot climb
+   tries a step-up; when the step-up is kept, its lifted move hits the obstacle a second time and
+   stepping back down hits the floor. Which frames report that floor hit:
+   - A step-up whose lifted move makes no headway is undone with its hits when a flat face stopped
+     it, but kept when an edge or corner did (`press_floor_hits.ues`: straight into a wall or box
+     face at 0.001–0.05 cm, and `events.ues` `Bumper` at 0.1006 cm, never; straight into a box turned 45°, every frame; also the round convex
+     pillar of an exported level and `blocked_walk.ues` `Hf0_05`, whose lifted capsule meets the
+     60 cm step's top edge). Modelled.
+   - A tilted character's step back down is the look down with its tilted shape: it hits the floor
+     only if that finds the floor (`tilted.ues`, `tilted_step_reach.ues`: rolled 32.8° hits it,
+     33.1° does not, though both end the frame on the floor). Modelled.
+   - **Not modelled: sliding along a flat wall at an angle.** The step-up makes headway along the
+     wall, yet Unreal keeps it (two wall hits and a floor hit) in only some frames and reports the
+     wall alone in the others: `walk.ues` 18 of 50 frames, `blocked_walk.ues` `A30`/`A45`/`A60` 5–13
+     of 35. It depends on where the character is, not on how it moves: `A60` repeats an identical
+     move from frame 11 on and still alternates, and `press_floor_hits.ues` `D0`–`D3`, the same
+     slide at four places along one wall, skip it in 8, 6, 10 and 13 of 30 frames in different
+     runs. Like open difference 2 this looks like the precision of Unreal's contact on a face the
+     capsule's straight side lies flat against, not a rule; the end position is the same either
+     way, and unrealrs reports the step-up every frame.
+   - Two frames where the lifted move's advance is 0.000399 cm, at the 0.0004 cm minimum
+     (`step_fail.ues` `H100s10f0_5` frame 6, `blocked_walk.ues` `Wf0_5` frame 7): Unreal keeps the
+     step-up there but not in the identical `H65`–`H200` lanes, another place-dependent tie
+     (unrealrs does not), and `Wf9`'s frame 6, open difference 1.
+   - 2 frames of `blocked_repeat.ues` / `offset_blocked.ues` follow lane Q9's 0.807 cm difference.
+   - `attach_components.ues` ends an overlap one frame early (2 frames differ). There the shapes
+     touch exactly, and Unreal's frame time is 1/60 s rounded to single precision, a little over,
+     so its actors are 0.00002 cm further along than in unrealrs. That is timing, not behaviour.
 7. **Moving bases and ledges.** Matched, but for two lanes.
    - A platform moved by projectile movement that reaches a wall exactly at the end of a frame's move
      (2.5 cm a frame, 2.5 cm away) is not blocked in Unreal and stops touching the wall the next frame;

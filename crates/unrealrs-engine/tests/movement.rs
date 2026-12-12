@@ -1396,3 +1396,106 @@ fn a_perch_radius_threshold_keeps_characters_off_edges_near_their_rim() {
     assert!((place(&s, "Near").0.z - 45.3788).abs() < 1e-4);
     assert!(place(&s, "Far").0.z < 20.0);
 }
+
+#[test]
+fn a_tilted_character_hits_the_floor_only_where_its_tilted_step_down_finds_it() {
+    // UE 5.8.4, tilted.ues and tilted_step_reach.ues: the frame a tilted
+    // character reaches a wall, its step-up looks down for the floor with the
+    // tilted capsule, 6.95 cm below where it started. Where that finds the floor
+    // (pitched 20, its lowest point 3.96 cm up; rolled 32.8, 6.95 cm up) it hits
+    // it; where it does not (pitched 90; rolled 33.1, 7.04 cm up) the character
+    // still ends the frame on the floor but reports no hit with it.
+    let mut s = session(
+        "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+         spawn Actor Wall loc=10,0,200 box=10,1000,200 collision=block\n\
+         spawn Pawn P20 loc=-60,-300,52.15 rot=20,0,0 capsule=20,50 collision=block walk=1,0 \
+         MaxWalkSpeed=300\n\
+         spawn Pawn P90 loc=-60,0,52.15 rot=90,0,0 capsule=20,50 collision=block walk=1,0 \
+         MaxWalkSpeed=300\n\
+         spawn Pawn R32_8 loc=-60,300,52.15 rot=0,0,32.8 capsule=20,50 collision=block walk=1,0 \
+         MaxWalkSpeed=300\n\
+         spawn Pawn R33_1 loc=-60,600,52.15 rot=0,0,33.1 capsule=20,50 collision=block walk=1,0 \
+         MaxWalkSpeed=300",
+    );
+    s.exec_line("run 20").unwrap();
+    let hits = |what: &str| {
+        s.world
+            .events
+            .iter()
+            .filter(|e| e.message == what)
+            .map(|e| e.frame)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hits("Hit P20 Floor"), vec![10]);
+    assert_eq!(hits("Hit P20 Wall"), (10..=20).collect::<Vec<_>>());
+    assert_eq!(hits("Hit P90 Floor"), Vec::<u64>::new());
+    assert_eq!(hits("Hit P90 Wall")[0], 6);
+    assert_eq!(hits("Hit R32_8 Floor"), vec![12]);
+    assert_eq!(hits("Hit R33_1 Floor"), Vec::<u64>::new());
+    assert_eq!(hits("Hit R33_1 Wall")[0], 12);
+}
+
+#[test]
+fn a_character_pressing_into_an_edge_steps_up_and_hits_the_floor_every_frame() {
+    // UE 5.8.4, press_floor_hits.ues: starting at rest 0.005 or 0.05 cm from an
+    // obstacle too high to climb and walking straight at it, the step-up's lifted
+    // move makes no headway. Against a flat face (`W*`, `H*`) the step-up is undone
+    // and only the obstacle is hit, every frame; against a vertical edge (`Y*`, a
+    // box turned 45 degrees) it is kept, and the step back down hits the floor
+    // every frame. So also a 60 cm step's top edge met by the lifted capsule's
+    // rounded bottom (blocked_walk.ues `Hf0_05`, frame 6) and a round convex pillar
+    // (an edge of the hull).
+    let mut s = session(
+        "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+         spawn Actor Wall loc=10,-300,200 box=10,100,200 collision=block\n\
+         spawn Actor Turned loc=56.568542,300,200 rot=0,45,0 box=40,40,200 collision=block\n\
+         spawn Pawn Face loc=-20.05,-300,52.15 capsule=20,50 collision=block walk=1,0\n\
+         spawn Pawn Edge loc=-20.05,300,52.15 capsule=20,50 collision=block walk=1,0",
+    );
+    s.exec_line("run 10").unwrap();
+    let hits = |what: &str| {
+        s.world
+            .events
+            .iter()
+            .filter(|e| e.message == what)
+            .map(|e| e.frame)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hits("Hit Face Wall"), (1..=10).collect::<Vec<_>>());
+    assert_eq!(hits("Hit Face Floor"), Vec::<u64>::new());
+    assert_eq!(hits("Hit Edge Turned"), (1..=10).collect::<Vec<_>>());
+    assert_eq!(hits("Hit Edge Floor"), (1..=10).collect::<Vec<_>>());
+    for name in ["Face", "Edge"] {
+        let at = location_of(&s, name);
+        assert!(
+            (at.x + 20.05).abs() < 1e-4 && (at.z - 52.15).abs() < 1e-4,
+            "{name} {at:?}"
+        );
+    }
+}
+
+#[test]
+fn a_character_walking_onto_a_ramp_hits_it_once() {
+    // UE 5.8.4, an exported level (`meshes.check.ues`, `Hero`): walking from the
+    // floor onto a box turned into a 15 degree ramp hits the ramp in the frame it
+    // reaches it (frame 98), and not while it walks on up the slope it stands on.
+    let mut s = session(
+        "spawn Actor Floor loc=0,0,-50 scale=40,40,1 box=50,50,50 collision=block\n\
+         spawn Actor Ramp loc=600,0,0 rot=15,0,0 scale=4,4,0.5 box=50,50,50 collision=block\n\
+         spawn Pawn Hero loc=-200,0,150 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=600\n\
+         input Hero walk=1,0",
+    );
+    s.exec_line("run 120").unwrap();
+    // By then it is well up the ramp, 2.68 cm higher every frame.
+    let at = location_of(&s, "Hero");
+    assert!(at.z > 150.0, "{at:?}");
+    s.exec_line("run 30").unwrap();
+    let hits: Vec<u64> = s
+        .world
+        .events
+        .iter()
+        .filter(|e| e.message == "Hit Hero Ramp")
+        .map(|e| e.frame)
+        .collect();
+    assert_eq!(hits, vec![98]);
+}

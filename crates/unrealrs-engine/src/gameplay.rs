@@ -581,6 +581,8 @@ pub struct CharacterMovementComponent {
     stood_on: Vec<ActorId>,
     /// The actor blocking the character last tick, so a wall is reported once, not every frame.
     last_blocker: Option<ActorId>,
+    /// The floor the last walking floor check found: its actor and surface normal.
+    floor_surface: Option<(ActorId, Vector)>,
     /// Whether the first tick has looked for a floor to start out walking on.
     started: bool,
     /// This frame's step-up settled a tilted character on the floor its own
@@ -629,6 +631,7 @@ impl Default for CharacterMovementComponent {
             base_spin: Vector::ZERO,
             stood_on: Vec::new(),
             last_blocker: None,
+            floor_surface: None,
             started: false,
             step_found_floor: false,
             keeps_velocity: false,
@@ -761,6 +764,15 @@ impl CharacterMovementComponent {
                     normal: hit.normal,
                 }),
         }
+    }
+
+    /// Whether a walking move's `hit` is the walkable surface the last floor check
+    /// stood the character on: the same actor, with the same normal.
+    fn walks_along_floor(&self, hit: &Hit) -> bool {
+        hit.normal.z >= Self::WALKABLE_FLOOR_Z
+            && self.floor_surface.is_some_and(|(actor, normal)| {
+                actor == hit.actor && normal.dot(hit.normal) > 1.0 - 1e-6
+            })
     }
 
     /// Whether a falling character's contact with what it fell onto is inside its
@@ -996,8 +1008,12 @@ impl CharacterMovementComponent {
                 blocker = Some(hit.actor);
                 // Every frame a move is blocked is a hit, also while the
                 // character keeps pressing into the same wall (UE 5.8.4,
-                // `events.ues` `Bumper`).
-                world.notify_hit(owner, &hit);
+                // `events.ues` `Bumper`); but walking up the slope it already
+                // stands on is not (UE 5.8.4, an exported level's 15 degree ramp:
+                // only the frame it walks onto the ramp hits it).
+                if self.falling || !self.walks_along_floor(&hit) {
+                    world.notify_hit(owner, &hit);
+                }
             }
             if !world.is_valid(owner) {
                 return None;
@@ -1090,7 +1106,17 @@ impl CharacterMovementComponent {
     /// side and it is a wall.
     ///
     /// A step-up whose lifted move makes no headway (less than
-    /// `World::MIN_BLOCKED_ADVANCE`) is undone. A tilted character looks down for
+    /// `World::MIN_BLOCKED_ADVANCE`) against a flat face is undone, and its hits
+    /// with it: a character pressing straight into a wall hits only the wall each
+    /// frame (UE 5.8.4, `events.ues` `Bumper`; `press_floor_hits.ues`, gaps of
+    /// 0.001 to 0.1 cm, walls and boxes 60 to 400 cm high). Stopped by an edge or
+    /// corner instead (a box turned to face it with a vertical edge, a convex
+    /// pillar, a step's top edge met by the lifted capsule's rounded bottom), the
+    /// step-up is kept without headway, and stepping back down hits the floor
+    /// every frame (`press_floor_hits.ues` `Y*`; `blocked_walk.ues` `Hf0_05`,
+    /// frame 6).
+    ///
+    /// A tilted character looks down for
     /// the floor with its own tilted shape, `max_step_height + 2 * MAX_FLOOR_DIST`
     /// from the lifted height (6.95 cm below where it started, for a 2.15 cm floor
     /// gap). If that finds a walkable floor, the character ends the frame
@@ -1102,6 +1128,11 @@ impl CharacterMovementComponent {
     /// above the floor) it sits at 50.34 cm for the frame it reaches the wall,
     /// rolled 30 (6.17 cm) at 48.13; pitched 20 and rolled 30 (7.74 cm), pitched 60
     /// or 90, or rolled 60, it stays at 52.15 and does not move the next frame.
+    /// The floor hit of the step back down is that look's: it hits the floor only
+    /// if the tilted shape found it (`tilted.ues` `WP20`, `WR30`;
+    /// `tilted_step_reach.ues`: rolled 32.8 degrees, 6.95 cm up, hits it, rolled
+    /// 33.1, 7.04 cm up, does not), even where the upright check then keeps it on
+    /// the floor.
     fn step_up(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
         let Some(old) = self.find_floor_within(owner, world, Self::FLOOR_REACH, false) else {
             return false;
@@ -1111,7 +1142,10 @@ impl CharacterMovementComponent {
         world.move_actor(owner, Vector::new(0.0, 0.0, lift), true);
         let lifted = world.location(owner);
         let forward = Vector::new(delta.x, delta.y, 0.0);
+        // Whether the lifted move was stopped by an edge or corner of what is in the way.
+        let mut against_edge = false;
         if let Some(hit) = world.move_actor(owner, forward, true) {
+            against_edge = world.hit_on_edge(&hit);
             // Blocked while lifted: slide what is left along the obstacle, as a
             // vertical wall (UE 5.8.4, `blocked_walk.ues`: walking at 30 degrees into
             // a wall, the frame that reaches it still covers the move's full length along it).
@@ -1124,10 +1158,12 @@ impl CharacterMovementComponent {
         }
         let moved = world.location(owner);
         let progress = Vector::new(moved.x - lifted.x, moved.y - lifted.y, 0.0);
-        if progress.size() < World::MIN_BLOCKED_ADVANCE {
+        if progress.size() < World::MIN_BLOCKED_ADVANCE && !against_edge {
             world.set_location(owner, start);
             return false;
         }
+        // Whether the step-down hits the floor it lands on (see below).
+        let mut hits_floor = true;
         if world.is_tilted(owner) {
             let down = self.max_step_height + 2.0 * Self::MAX_FLOOR_DIST;
             let found = world
@@ -1145,10 +1181,14 @@ impl CharacterMovementComponent {
                         Vector::new(0.0, 0.0, Self::FLOOR_GAP - hit.distance),
                         true,
                     );
+                    world.notify_hit(owner, &hit);
                     self.step_found_floor = true;
                     return true;
                 }
-                _ => self.keeps_velocity = true,
+                _ => {
+                    self.keeps_velocity = true;
+                    hits_floor = false;
+                }
             }
         }
         let reach = moved.z - start.z + Self::FLOOR_REACH;
@@ -1167,8 +1207,9 @@ impl CharacterMovementComponent {
                 // Stepping down onto what it stepped up to hits it (UE 5.8.4,
                 // `events.ues` `Bumper`: the frame it reaches the wall it also
                 // hits the floor).
-                if let Some(hit) =
-                    world.sweep_actor(owner, Vector::new(0.0, 0.0, -Self::FLOOR_REACH))
+                if let Some(hit) = world
+                    .sweep_actor(owner, Vector::new(0.0, 0.0, -Self::FLOOR_REACH))
+                    .filter(|_| hits_floor)
                 {
                     world.notify_hit(owner, &hit);
                 }
@@ -1218,7 +1259,9 @@ impl CharacterMovementComponent {
         // checks again.
         let still = velocity == Vector::ZERO && self.walk_input == Vector::ZERO;
         let keep = still && self.floor_accepted;
-        match self.find_floor(owner, world) {
+        let found = self.find_floor(owner, world);
+        self.floor_surface = found.as_ref().map(|floor| (floor.actor, floor.normal));
+        match found {
             Some(floor) => {
                 if !keep {
                     Self::keep_floor_gap(owner, world, floor.gap);
@@ -1391,6 +1434,7 @@ impl CharacterMovementComponent {
 
     fn fall(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         self.floor_accepted = false;
+        self.floor_surface = None;
         self.base = None;
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let v0 = self.velocity;
