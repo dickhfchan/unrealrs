@@ -164,5 +164,5 @@ not "a drop-in replacement for Unreal".
    is and looks like rounding inside Unreal.
 2. Rigid bodies: boxes turning on contact (tipping, chattering), several contacts solved together, and stacking
    (open difference 5 in `conformance/unreal/README.md`).
-3. The level exporter writes static meshes' convex collision as bounding boxes; exact convex shapes
-   would need convex collision in unrealrs. Simulated bodies made of several shapes export as static.
+3. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
+   as static.

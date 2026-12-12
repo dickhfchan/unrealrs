@@ -16,8 +16,8 @@ class UWorld;
  *   character movement settings by their Unreal names;
  * - every other actor with colliding primitive components: box, sphere and capsule
  *   components as `box=`, `radius=` and `capsule=`, and static meshes as the
- *   boxes, spheres and capsules of their simple collision (convex pieces as
- *   their bounding boxes, marked approximated). An actor whose collision is
+ *   boxes, spheres, capsules and convex hulls of their simple collision
+ *   (a convex piece without vertex data as its bounding box, marked approximated). An actor whose collision is
  *   one shape at its root becomes one `spawn`; otherwise a bare `spawn` plus one
  *   `add` per shape. Simulated bodies get `physics=true` with their velocities
  *   and damping when they are one shape.
@@ -29,7 +29,9 @@ namespace UnrealRsLevelExporter
 {
 	/**
 	 * The scene script for `World`, leaving out the actors in `Skip` and naming
-	 * those in `Names` as given (others by their object names).
+	 * those in `Names` as given (others by their object names). `OutNames`, if
+	 * given, receives the name every exported actor got, PlayerStarts aside.
 	 */
-	FString Export(UWorld* World, const TSet<const AActor*>& Skip, const TMap<const AActor*, FString>& Names);
+	FString Export(UWorld* World, const TSet<const AActor*>& Skip, const TMap<const AActor*, FString>& Names,
+		TMap<const AActor*, FString>* OutNames = nullptr);
 }

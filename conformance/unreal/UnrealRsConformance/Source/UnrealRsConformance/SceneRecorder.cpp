@@ -642,7 +642,22 @@ bool ASceneRecorder::ExportWorld()
 			Names.Add(Actor, Pair.Key);
 		}
 	}
-	const FString Text = UnrealRsLevelExporter::Export(GetWorld(), Skip, Names);
+	TMap<const AActor*, FString> Exported;
+	const FString Text = UnrealRsLevelExporter::Export(GetWorld(), Skip, Names, &Exported);
+	// From here on the level's own actors are recorded too, under their exported
+	// names, so a whole level can be compared with its export run in unrealrs.
+	for (const TPair<const AActor*, FString>& Pair : Exported)
+	{
+		AActor* Actor = const_cast<AActor*>(Pair.Key);
+		if (Names.Contains(Actor) || bDone)
+		{
+			continue;
+		}
+		Actors.Emplace(Pair.Value, Actor);
+		Actor->OnActorBeginOverlap.AddDynamic(this, &ASceneRecorder::OnBeginOverlap);
+		Actor->OnActorEndOverlap.AddDynamic(this, &ASceneRecorder::OnEndOverlap);
+		Actor->OnActorHit.AddDynamic(this, &ASceneRecorder::OnHit);
+	}
 	if (!FFileHelper::SaveStringToFile(Text, *ExportPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("export: cannot write %s"), *ExportPath);

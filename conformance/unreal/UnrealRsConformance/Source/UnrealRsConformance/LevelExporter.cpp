@@ -129,6 +129,17 @@ namespace
 			}
 			for (const FKConvexElem& E : Geom.ConvexElems)
 			{
+				// The hull's points, in the element's own space.
+				if (E.VertexData.Num() >= 4)
+				{
+					TArray<FString> Points;
+					for (const FVector& P : E.VertexData)
+					{
+						Points.Add(Vec(P));
+					}
+					Shapes.Add({TEXT("convex=") + FString::Join(Points, TEXT(";")), E.GetTransform()});
+					continue;
+				}
 				const FBox Bounds = E.ElemBox;
 				if (!Bounds.IsValid)
 				{
@@ -167,7 +178,7 @@ namespace
 }
 
 FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& Skip,
-	const TMap<const AActor*, FString>& Names)
+	const TMap<const AActor*, FString>& Names, TMap<const AActor*, FString>* OutNames)
 {
 	TArray<FString> Lines;
 	TArray<FString> Left;
@@ -180,7 +191,7 @@ FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& 
 	Lines.Add(FString::Printf(TEXT("set gravity_z=%s"), *Num(World->GetGravityZ())));
 
 	TSet<FString> Used;
-	auto UniqueName = [&Used, &Names](const AActor* Actor)
+	auto UniqueName = [&Used, &Names, OutNames](const AActor* Actor)
 	{
 		const FString* Given = Names.Find(Actor);
 		const FString Wanted = Given ? *Given : Actor->GetName();
@@ -190,6 +201,10 @@ FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& 
 			Name = FString::Printf(TEXT("%s_%d"), *CleanName(Wanted), i);
 		}
 		Used.Add(Name);
+		if (OutNames && !Actor->IsA<APlayerStart>())
+		{
+			OutNames->Add(Actor, Name);
+		}
 		return Name;
 	};
 

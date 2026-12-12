@@ -6,7 +6,9 @@
 #
 # UE_ROOT defaults to /Volumes/Lexar/Applications/UE_5.8. The project is built
 # first if needed (needs Xcode selected with xcode-select). Set UNREALRS_NO_BUILD=1
-# to skip the build step. Set UNREALRS_EXPORT=<out.ues> for the scene's `export` command.
+# to skip the build step. Set UNREALRS_EXPORT=<out.ues> for the scene's `export` command,
+# and UNREALRS_MAP=<map> to replay the scene in that map (such as
+# /Engine/Maps/Templates/VR-Basic) instead of the project's default one.
 set -eu
 
 if [ $# -ne 2 ]; then
@@ -35,7 +37,8 @@ fi
 
 rm -f "$OUT"
 # -benchmark -fps=60 gives every frame the script's fixed 1/60 s step.
-"$UE_ROOT/Engine/Binaries/Mac/UnrealEditor-Cmd" "$PROJECT" -game -nullrhi -nosound -unattended -nosplash \
+"$UE_ROOT/Engine/Binaries/Mac/UnrealEditor-Cmd" "$PROJECT" \
+	${UNREALRS_MAP:+"$UNREALRS_MAP?game=/Script/UnrealRsConformance.ConformanceGameMode"} -game -nullrhi -nosound -unattended -nosplash \
 	-benchmark -fps=60 -deterministic -stdout -FullStdOutLogOutput \
 	-UnrealRsScene="$SCENE" -UnrealRsOut="$OUT" ${UNREALRS_EXPORT:+-UnrealRsExport="$UNREALRS_EXPORT"} \
 	>"$LOG" 2>&1 || true
