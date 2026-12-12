@@ -324,6 +324,11 @@ impl ProjectileMovementComponent {
         let pressing = (-gravity * n.z).max(0.0);
         let along = self.velocity - n * self.velocity.dot(n);
         self.velocity = along;
+        // Gravity presses a sliding projectile into its surface, so UE 5.8.4 reports
+        // hitting it every frame of the slide (`projectile_settle.ues`, `projectile_slide.ues`).
+        if let Some(floor) = world.sweep_actor(owner, n * -0.5) {
+            world.notify_hit(owner, &floor);
+        }
         if let Some(hit) = world.move_actor(owner, along * dt, true) {
             // Something in the way: leave the slide and handle it as a bounce next tick.
             world.notify_hit(owner, &hit);

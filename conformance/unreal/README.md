@@ -123,7 +123,7 @@ behaviour is designed from recordings like these and from public documentation, 
 
 | probe | what it varies | what UE 5.8.4 does |
 |---|---|---|
-| `events.ues` | characters walking through a trigger box and into a wall, one falling onto the floor, projectiles stopping on and bouncing off a wall, one passing through a trigger sphere and a wall it only overlaps, a rigid ball dropped on the floor | overlaps begin and end in the frame the shapes first and last touch; a character pressing into a wall hits it every frame, and the frame it reaches the wall also hits the floor stepping back down; landing hits the floor once; walking along the floor hits nothing; a rigid body reports no hits (`bNotifyRigidBodyCollision` is off by default) |
+| `events.ues` | characters walking through a trigger box and into a wall, one falling onto the floor, projectiles stopping on and bouncing off a wall, one passing through a trigger sphere and a wall it only overlaps, a rigid ball dropped on the floor | overlaps begin and end in the frame the shapes first and last touch; a character pressing into a wall hits it every frame, and the frame it reaches the wall also hits the floor stepping back down; landing hits the floor once; walking along the floor hits nothing; a rigid body reports no hits (`bNotifyRigidBodyCollision` is off by default); a projectile sliding along the floor hits it every frame until it stops (`projectile_settle.ues`, `projectile_slide.ues`) |
 | `crouch.ues` | crouching standing still, with `CrouchedHalfHeight=60`, walking, under a low ceiling crawling at `MaxWalkSpeedCrouched=60`, in the air, and walking crouched to a ledge | on the ground the capsule shrinks keeping its bottom (90 → 40 cm: 50 cm lower), in the air keeping its centre; walking is capped at `MaxWalkSpeedCrouched` (300) whatever `MaxWalkSpeed` is; standing up needs room for the full capsule and ends 1.999 cm lower than its crouched bottom (90.151 cm), where a character standing still stays; a crouched character does not walk off a ledge: the move is undone and it stops, perched on the edge |
 
 ### Rigid bodies
@@ -138,7 +138,9 @@ behaviour is designed from recordings like these and from public documentation, 
 
 ## Results against UE 5.8.4
 
-Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
+Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`. Every
+recording lists the frame's actor events (hits and overlaps), and `compare` checks them frame by
+frame: they match in every scene but those noted below and under open difference 6.
 
 | scene | largest location error | first frame beyond tolerance |
 |---|---|---|
@@ -294,4 +296,10 @@ Open differences:
    frame, and the step down hits the floor. Unreal reports that floor hit in most such frames but not
    all (`walk.ues`: 18 of 50 frames sliding along the wall have only the wall hit, in runs that do not
    follow the frame's position in any way found), which looks like rounding deciding whether the step
-   down ends against the floor; unrealrs reports it every frame.
+   down ends against the floor; unrealrs reports it every frame. Floor hits differ the same way in a
+   few frames of `step_fail.ues` (1), `tilted.ues` (6), `tilted_step_reach.ues` (4) and
+   `blocked_walk.ues` (25, around lanes a few hundredths of a centimetre from a wall), and in 2 frames
+   of `blocked_repeat.ues` / `offset_blocked.ues` that follow lane Q9's 0.807 cm difference.
+   `attach_components.ues` ends an overlap one frame early (2 frames differ). There the shapes touch
+   exactly, and Unreal's frame time is 1/60 s rounded to single precision, a little over, so its
+   actors are 0.00002 cm further along than in unrealrs. That is timing, not behaviour.

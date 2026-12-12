@@ -570,3 +570,28 @@ fn add_validates_its_arguments() {
         assert_eq!(s.exec_line(line), Err(expected.to_string()), "{line}");
     }
 }
+
+#[test]
+fn a_sliding_projectile_hits_its_floor_every_frame_until_it_stops() {
+    // UE 5.8.4, `projectile_settle.ues` lane S100: a ball resting 0.01 cm above
+    // the floor, pushed along it at 100 cm/s, reports hitting the floor on
+    // frames 1 to 23 and stops on frame 23.
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(
+        "spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block\n\
+         spawn Actor S100 loc=0,0,25.01 radius=25 collision=block vel=100,0,0 bounce=0.5",
+    );
+    assert_eq!(err, None);
+    let mut hit_frames = Vec::new();
+    for frame in 1..=40 {
+        let before = s.world.events.len();
+        s.world.tick(DT);
+        if s.world.events[before..]
+            .iter()
+            .any(|e| e.message.starts_with("Hit S100 Floor"))
+        {
+            hit_frames.push(frame);
+        }
+    }
+    assert_eq!(hit_frames, (1..=23).collect::<Vec<_>>());
+}
