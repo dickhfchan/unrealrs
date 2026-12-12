@@ -977,6 +977,267 @@ impl Solid {
     }
 }
 
+/// Where two overlapping solids touch: the normal out of the other solid
+/// toward this one, and the contact points on this solid with how deep each
+/// is (negative: that far short of touching).
+#[derive(Clone, Debug)]
+pub(crate) struct Manifold {
+    pub normal: Vector,
+    pub points: Vec<(Vector, f64)>,
+}
+
+/// How much shallower than the deepest a face's corner may be and still be
+/// a contact point: a box tilted on an edge touches with that edge only.
+const MANIFOLD_GAP: f64 = 0.5;
+
+impl Solid {
+    /// The contact points of `self` overlapping `other`. A box on a face (of a
+    /// box or a hull) touches at the corners of its own face clipped to the
+    /// other's; a sphere, a capsule or an edge crossing an edge at one point.
+    pub(crate) fn manifold(&self, other: &Solid, reach: f64) -> Option<Manifold> {
+        let (n, depth) = self.grown(reach).penetration(other)?;
+        let (n, depth) = self.prefer_face(other, n, depth - reach);
+        let single = |point: Vector| {
+            Some(Manifold {
+                normal: n,
+                points: vec![(point, depth)],
+            })
+        };
+        if let Solid::Round { a, b, radius } = *self {
+            if a == b {
+                return single(a - n * radius);
+            }
+        }
+        if let Solid::Round { a, b, radius } = *other {
+            if a == b {
+                return single(a + n * (radius - depth));
+            }
+        }
+        let (Some(mine), Some(theirs)) = (self.face_toward(-n), other.face_toward(n)) else {
+            // A capsule: its deepest point.
+            return single(self.core_support(-n) - n * self.margin());
+        };
+        let (mine_normal, mine_poly) = mine;
+        let (theirs_normal, theirs_poly) = theirs;
+        let mine_dot = -mine_normal.dot(n);
+        let theirs_dot = theirs_normal.dot(n);
+        const FACE: f64 = 1.0 - 1e-9;
+        let mut points: Vec<(Vector, f64)> = Vec::new();
+        if theirs_dot >= FACE && theirs_dot + 1e-6 >= mine_dot {
+            // Their face is the reference: my face clipped to it.
+            let plane = theirs_poly[0].dot(n);
+            for p in clip_to_face(&mine_poly, &theirs_poly, n) {
+                points.push((p, plane - p.dot(n)));
+            }
+        } else if mine_dot >= FACE {
+            // My face is the reference: their face clipped to mine, each
+            // point then on my face.
+            let plane = mine_poly[0].dot(n);
+            for q in clip_to_face(&theirs_poly, &mine_poly, n) {
+                let d = q.dot(n) - plane;
+                points.push((q - n * d, d));
+            }
+        } else {
+            // Edge on edge: the closest points of my edge nearest to theirs.
+            let (p, _) = closest_between(&mine_poly, &theirs_poly, n);
+            return single(p);
+        }
+        // Only corners about as deep as the deepest touch.
+        let deepest = points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+        points.retain(|p| p.1 > deepest - MANIFOLD_GAP);
+        if points.is_empty() {
+            return single(self.core_support(-n));
+        }
+        Some(Manifold { normal: n, points })
+    }
+
+    /// A face's normal in place of an edge's cross product when the face
+    /// is nearly as shallow: two boxes nearly face to face touch on faces.
+    fn prefer_face(&self, other: &Solid, n: Vector, depth: f64) -> (Vector, f64) {
+        let extent = |s: &Solid, d: Vector| s.core_support(d).dot(d) + s.margin();
+        let mut best = (n, depth);
+        let faces = [
+            other.face_toward(n).map(|f| f.0),
+            self.face_toward(-n).map(|f| -f.0),
+        ];
+        for u in faces.into_iter().flatten() {
+            if u.dot(n) < 0.99 {
+                continue;
+            }
+            let d = extent(other, u) + extent(self, -u);
+            if d <= depth + 0.05 && (best.0 == n || d < best.1) {
+                best = (u, d);
+            }
+        }
+        best
+    }
+
+    /// The solid grown by `by` all round (a hull is left as it is).
+    fn grown(&self, by: f64) -> Solid {
+        match *self {
+            Solid::Round { a, b, radius } => Solid::Round {
+                a,
+                b,
+                radius: radius + by,
+            },
+            Solid::Box { center, axes, half } => Solid::Box {
+                center,
+                axes,
+                half: [half[0] + by, half[1] + by, half[2] + by],
+            },
+            Solid::Convex { .. } => self.clone(),
+        }
+    }
+
+    /// The face of a box or hull whose outward normal is nearest `dir`: that
+    /// normal and the face's corners in order around it.
+    fn face_toward(&self, dir: Vector) -> Option<(Vector, Vec<Vector>)> {
+        match self {
+            Solid::Round { .. } => None,
+            Solid::Box { center, axes, half } => {
+                let (i, sign) = (0..3)
+                    .map(|i| (i, axes[i].dot(dir)))
+                    .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                    .map(|(i, d)| (i, if d >= 0.0 { 1.0 } else { -1.0 }))?;
+                let normal = axes[i] * sign;
+                let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+                let face = *center + normal * half[i];
+                let (u, v) = (axes[j] * half[j], axes[k] * half[k]);
+                // Counter-clockwise seen from outside.
+                let corners = if sign > 0.0 {
+                    vec![face + u + v, face - u + v, face - u - v, face + u - v]
+                } else {
+                    vec![face + u + v, face + u - v, face - u - v, face - u + v]
+                };
+                Some((normal, corners))
+            }
+            Solid::Convex {
+                points, normals, ..
+            } => {
+                let normal = *normals
+                    .iter()
+                    .max_by(|a, b| a.dot(dir).total_cmp(&b.dot(dir)))?;
+                let top = points
+                    .iter()
+                    .map(|p| p.dot(normal))
+                    .fold(f64::MIN, f64::max);
+                let mut corners: Vec<Vector> = points
+                    .iter()
+                    .copied()
+                    .filter(|p| p.dot(normal) > top - 1e-6 * (1.0 + top.abs()))
+                    .collect();
+                let mid = corners.iter().fold(Vector::ZERO, |a, p| a + *p) / corners.len() as f64;
+                let u = normalized_or(corners[0] - mid, Vector::FORWARD);
+                let v = normal.cross(u);
+                corners.sort_by(|a, b| {
+                    let (da, db) = (*a - mid, *b - mid);
+                    da.dot(v)
+                        .atan2(da.dot(u))
+                        .total_cmp(&db.dot(v).atan2(db.dot(u)))
+                });
+                Some((normal, corners))
+            }
+        }
+    }
+}
+
+/// `poly` clipped to the prism over face `face` (corners counter-clockwise
+/// about `n`) along `n`.
+fn clip_to_face(poly: &[Vector], face: &[Vector], n: Vector) -> Vec<Vector> {
+    let mut out: Vec<Vector> = poly.to_vec();
+    let m = face.len();
+    let winding = {
+        let c = (face[1] - face[0]).cross(face[2 % m] - face[1]);
+        if c.dot(n) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        }
+    };
+    for i in 0..m {
+        if out.is_empty() {
+            break;
+        }
+        let (a, b) = (face[i], face[(i + 1) % m]);
+        // Inward normal of this side.
+        let inward = n.cross(b - a) * winding;
+        let inside = |p: Vector| (p - a).dot(inward);
+        let input = std::mem::take(&mut out);
+        let k = input.len();
+        // A corner on a side counts as inside.
+        const ON: f64 = 1e-6;
+        for j in 0..k {
+            let (p, q) = (input[j], input[(j + 1) % k]);
+            let (dp, dq) = (inside(p), inside(q));
+            if dp >= -ON {
+                out.push(p);
+            }
+            if k > 1 && ((dp >= -ON && dq < -ON) || (dp < -ON && dq >= -ON)) {
+                let t = (dp / (dp - dq)).clamp(0.0, 1.0);
+                out.push(p + (q - p) * t);
+            }
+        }
+        out.dedup_by(|x, y| (*x - *y).size() < 1e-9);
+    }
+    out
+}
+
+/// The closest points of two faces' boundaries, the first on `a`: for two
+/// crossing edges, where they cross.
+fn closest_between(a: &[Vector], b: &[Vector], _n: Vector) -> (Vector, Vector) {
+    let mut best = (a[0], b[0], f64::MAX);
+    for i in 0..a.len() {
+        let (a0, a1) = (a[i], a[(i + 1) % a.len()]);
+        for j in 0..b.len() {
+            let (b0, b1) = (b[j], b[(j + 1) % b.len()]);
+            let (p, q) = segment_closest(a0, a1, b0, b1);
+            let d = (p - q).size();
+            if d < best.2 {
+                best = (p, q, d);
+            }
+        }
+    }
+    (best.0, best.1)
+}
+
+fn segment_closest(p1: Vector, q1: Vector, p2: Vector, q2: Vector) -> (Vector, Vector) {
+    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
+    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
+    let (s, t);
+    if a <= EPS && e <= EPS {
+        return (p1, p2);
+    }
+    if a <= EPS {
+        s = 0.0;
+        t = (f / e).clamp(0.0, 1.0);
+    } else {
+        let c = d1.dot(r);
+        if e <= EPS {
+            t = 0.0;
+            s = (-c / a).clamp(0.0, 1.0);
+        } else {
+            let b = d1.dot(d2);
+            let denom = a * e - b * b;
+            let mut s0 = if denom > EPS {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut t0 = (b * s0 + f) / e;
+            if t0 < 0.0 {
+                t0 = 0.0;
+                s0 = (-c / a).clamp(0.0, 1.0);
+            } else if t0 > 1.0 {
+                t0 = 1.0;
+                s0 = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            s = s0;
+            t = t0;
+        }
+    }
+    (p1 + d1 * s, p2 + d2 * t)
+}
+
 #[cfg(test)]
 mod convex_tests {
     use super::*;

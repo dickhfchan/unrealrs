@@ -1,0 +1,21 @@
+# Boxes (physics=true) sliding along the floor: R*: resting 0.01 cm above it,
+# L*: from 0.5 cm above it, landing on frame 2 (as rigid_drop.ues Slide*).
+# <speed>F<friction>, default friction 0.7; Y: sliding along y; Slab: a
+# 80 x 80 x 20 box; Tall: a 20 x 20 x 80 box.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor R100F1 loc=-6000,-6000,20.01 box=20,20,20 collision=block physics=true vel=100,0,0 friction=1
+spawn Actor R300F1 loc=-6000,-5600,20.01 box=20,20,20 collision=block physics=true vel=300,0,0 friction=1
+spawn Actor R500F1 loc=-6000,-5200,20.01 box=20,20,20 collision=block physics=true vel=500,0,0 friction=1
+spawn Actor R500 loc=-6000,-4800,20.01 box=20,20,20 collision=block physics=true vel=500,0,0
+spawn Actor R500F03 loc=-6000,-4400,20.01 box=20,20,20 collision=block physics=true vel=500,0,0 friction=0.3
+spawn Actor R500F0 loc=-6000,-4000,20.01 box=20,20,20 collision=block physics=true vel=500,0,0 friction=0
+spawn Actor R500F1Y loc=-6000,-3600,20.01 box=20,20,20 collision=block physics=true vel=0,500,0 friction=1
+spawn Actor L500F1 loc=-6000,-3200,20.5 box=20,20,20 collision=block physics=true vel=500,0,0 friction=1
+spawn Actor L300F1 loc=-6000,-2800,20.5 box=20,20,20 collision=block physics=true vel=300,0,0 friction=1
+spawn Actor L100F1 loc=-6000,-2400,20.5 box=20,20,20 collision=block physics=true vel=100,0,0 friction=1
+spawn Actor L500 loc=-6000,-2000,20.5 box=20,20,20 collision=block physics=true vel=500,0,0
+spawn Actor Slab loc=-6000,-1400,10.01 box=40,40,10 collision=block physics=true vel=500,0,0 friction=1
+spawn Actor Tall loc=-6000,-800,40.01 box=10,10,40 collision=block physics=true vel=200,0,0
+spawn Actor TallSlow loc=-6000,-400,40.01 box=10,10,40 collision=block physics=true vel=50,0,0
+run 120

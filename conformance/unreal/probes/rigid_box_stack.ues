@@ -1,0 +1,19 @@
+# Boxes (physics=true) resting and stacked, each 0.01 cm above what is below:
+# a single box, two and three 40 cm cubes, a stack with the top one 10 cm
+# aside, a 20 cm cube on a 40 cm one, and a box resting exactly on the floor.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Rest loc=-6000,-6000,20.01 box=20,20,20 collision=block physics=true
+spawn Actor Rest0 loc=-6000,-5600,20 box=20,20,20 collision=block physics=true
+spawn Actor S2a loc=-6000,-5200,20.01 box=20,20,20 collision=block physics=true
+spawn Actor S2b loc=-6000,-5200,60.02 box=20,20,20 collision=block physics=true
+spawn Actor S3a loc=-6000,-4800,20.01 box=20,20,20 collision=block physics=true
+spawn Actor S3b loc=-6000,-4800,60.02 box=20,20,20 collision=block physics=true
+spawn Actor S3c loc=-6000,-4800,100.03 box=20,20,20 collision=block physics=true
+spawn Actor Offa loc=-6000,-4400,20.01 box=20,20,20 collision=block physics=true
+spawn Actor Offb loc=-5990,-4400,60.02 box=20,20,20 collision=block physics=true
+spawn Actor Smalla loc=-6000,-4000,20.01 box=20,20,20 collision=block physics=true
+spawn Actor Smallb loc=-6000,-4000,50.02 box=10,10,10 collision=block physics=true
+spawn Actor Fall2a loc=-6000,-3600,20.01 box=20,20,20 collision=block physics=true
+spawn Actor Fall2b loc=-6000,-3600,90 box=20,20,20 collision=block physics=true
+run 120

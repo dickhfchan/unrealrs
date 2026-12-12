@@ -1,0 +1,24 @@
+# Boxes (40 cm cubes unless noted, physics=true) left 0.01 cm above the floor
+# resting on one edge or one corner, so gravity tips them over, and dropped
+# 30 cm onto an edge or a corner. P<pitch>: tilted about y onto an edge;
+# F0/F1: friction 0 or 1; Y45: also turned 45 deg about z; C: on a corner
+# (pitch 30, roll 30); Slab: a 80 x 40 x 20 box; D: dropped 30 cm.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor P10 loc=-6000,-6000,23.1791 rot=10,0,0 box=20,20,20 collision=block physics=true
+spawn Actor P30 loc=-6000,-5600,27.3305 rot=30,0,0 box=20,20,20 collision=block physics=true
+spawn Actor P45 loc=-6000,-5200,28.2943 rot=45,0,0 box=20,20,20 collision=block physics=true
+spawn Actor P60 loc=-6000,-4800,27.3305 rot=60,0,0 box=20,20,20 collision=block physics=true
+spawn Actor P10F0 loc=-6000,-4400,23.1791 rot=10,0,0 box=20,20,20 collision=block physics=true friction=0
+spawn Actor P10F1 loc=-6000,-4000,23.1791 rot=10,0,0 box=20,20,20 collision=block physics=true friction=1
+spawn Actor P30F0 loc=-6000,-3600,27.3305 rot=30,0,0 box=20,20,20 collision=block physics=true friction=0
+spawn Actor P10Y45 loc=-6000,-3200,23.1791 rot=10,45,0 box=20,20,20 collision=block physics=true
+spawn Actor Pm10 loc=-6000,-2800,23.1791 rot=-10,0,0 box=20,20,20 collision=block physics=true
+spawn Actor C loc=-6000,-2400,33.6703 rot=30,0,30 box=20,20,20 collision=block physics=true
+spawn Actor C2010 loc=-6000,-2000,28.6223 rot=20,0,10 box=20,20,20 collision=block physics=true
+spawn Actor Slab loc=-6000,-1600,16.8040 rot=10,0,0 box=40,20,10 collision=block physics=true
+spawn Actor D10 loc=-6000,-1200,53.1691 rot=10,0,0 box=20,20,20 collision=block physics=true
+spawn Actor D30 loc=-6000,-800,57.3205 rot=30,0,0 box=20,20,20 collision=block physics=true
+spawn Actor DC loc=-6000,-400,63.6603 rot=30,0,30 box=20,20,20 collision=block physics=true
+spawn Actor D10R0 loc=-6000,0,53.1691 rot=10,0,0 box=20,20,20 collision=block physics=true restitution=0
+run 120

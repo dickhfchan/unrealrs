@@ -1,0 +1,21 @@
+# Spheres (radius 20, physics=true) rolling along the floor into one resting
+# on it, both 0.01 cm above it: A at <speed> into B 300 cm ahead (rolling by
+# then), B of default mass (D), 5 kg or 50 kg; F0: both frictionless, so A
+# slides without spinning; Near: B 60 cm ahead, hit while A still slides.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor V100DA loc=-6000,-6000,20.01 radius=20 collision=block physics=true vel=100,0,0
+spawn Actor V100DB loc=-5700,-6000,20.01 radius=20 collision=block physics=true
+spawn Actor V200DA loc=-6000,-5600,20.01 radius=20 collision=block physics=true vel=200,0,0
+spawn Actor V200DB loc=-5700,-5600,20.01 radius=20 collision=block physics=true
+spawn Actor V400DA loc=-6000,-5200,20.01 radius=20 collision=block physics=true vel=400,0,0
+spawn Actor V400DB loc=-5700,-5200,20.01 radius=20 collision=block physics=true
+spawn Actor V400M5A loc=-6000,-4800,20.01 radius=20 collision=block physics=true vel=400,0,0
+spawn Actor V400M5B loc=-5700,-4800,20.01 radius=20 collision=block physics=true mass=5
+spawn Actor V400M50A loc=-6000,-4400,20.01 radius=20 collision=block physics=true vel=400,0,0
+spawn Actor V400M50B loc=-5700,-4400,20.01 radius=20 collision=block physics=true mass=50
+spawn Actor F0A loc=-6000,-4000,20.01 radius=20 collision=block physics=true vel=400,0,0 friction=0
+spawn Actor F0B loc=-5700,-4000,20.01 radius=20 collision=block physics=true friction=0
+spawn Actor NearA loc=-6000,-3600,20.01 radius=20 collision=block physics=true vel=400,0,0
+spawn Actor NearB loc=-5940,-3600,20.01 radius=20 collision=block physics=true
+run 120

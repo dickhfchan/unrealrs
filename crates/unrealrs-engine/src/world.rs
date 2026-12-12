@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use unrealrs_core::{json_str, num, Json, Rotator, Transform, Value, Vector};
 
-use crate::collision::{overlapping_pairs, Aabb, CollisionResponse, Shape, Solid};
+use crate::collision::{overlapping_pairs, Aabb, CollisionResponse, Manifold, Shape, Solid};
 use crate::gameplay::{self, ShapeComponent};
 
 /// A generational handle to an actor (the role `TWeakObjectPtr<AActor>` plays
@@ -798,6 +798,35 @@ impl World {
             }
         }
         found.sort_by(|a, b| b.2.total_cmp(&a.2));
+        found
+    }
+
+    /// Where the actor's own blocking shape, as it stands, overlaps other
+    /// blocking shapes: each as the actor overlapped and the contact points.
+    /// Shapes within `reach` count, their points that far short of touching.
+    pub(crate) fn contact_manifolds(&self, id: ActorId, reach: f64) -> Vec<(ActorId, Manifold)> {
+        let Some(solid) = self.blocking_solid(id) else {
+            return Vec::new();
+        };
+        let bounds = solid.aabb();
+        let bounds = Aabb {
+            min: bounds.min - Vector::ONE * reach,
+            max: bounds.max + Vector::ONE * reach,
+        };
+        let mut found = Vec::new();
+        for other in self.actor_ids() {
+            if other == id {
+                continue;
+            }
+            for (s, response) in self.solids(other) {
+                if response != CollisionResponse::Block || !bounds.overlaps(&s.aabb()) {
+                    continue;
+                }
+                if let Some(m) = solid.manifold(&s, reach) {
+                    found.push((other, m));
+                }
+            }
+        }
         found
     }
 

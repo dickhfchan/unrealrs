@@ -115,17 +115,6 @@ impl RigidBodyComponent {
     }
 }
 
-/// One contact between a body and what it overlaps, the other side another
-/// simulated body (`Some`) or static geometry (`None`).
-struct Contact {
-    a: usize,
-    b: Option<usize>,
-    /// Out of `b`, towards `a`.
-    n: Vector,
-    /// How far the two were pushed apart (cm).
-    push: f64,
-}
-
 /// A body's state while the world's bodies are stepped together.
 struct Body {
     id: ActorId,
@@ -143,6 +132,17 @@ struct Body {
     turned: Vector,
     /// Its angular velocity after free flight.
     free_spin: Vector,
+    /// A box's principal moments of inertia (kg cm²) about its own axes:
+    /// boxes turn on contact through the contact points.
+    inertia: Option<Vector>,
+    /// The rotation it ends the step with, while contacts turn a box.
+    rotation: Quat,
+    /// How far contact points have pushed it this step (cm, and radians
+    /// about each world axis): the push becomes velocity.
+    push_dx: Vector,
+    push_dth: Vector,
+    /// Where it starts the step.
+    x0: Vector,
 }
 
 impl Body {
@@ -150,37 +150,110 @@ impl Body {
         1.0 / self.rb.mass
     }
 
-    /// How much harder a sideways push at the contact is to give than one
-    /// through the centre, × the inverse mass: 1 + r²/I, 7/2 for a sphere
-    /// (inertia 2/5 m r²).
-    fn tangential_factor(&self) -> f64 {
-        if self.radius.is_some() {
-            3.5
+    /// The inverse inertia applied to `v`, in world space: a box's from its
+    /// axes, a sphere's 2/5 m r², nothing for other shapes.
+    fn inv_inertia(&self, v: Vector) -> Vector {
+        if let Some(i) = self.inertia {
+            let local = self.rotation.inverse().rotate_vector(v);
+            let local = Vector::new(local.x / i.x, local.y / i.y, local.z / i.z);
+            self.rotation.rotate_vector(local)
+        } else if let Some(r) = self.radius {
+            v * (2.5 / (self.rb.mass * r * r))
         } else {
-            1.0
+            Vector::ZERO
         }
     }
 
-    /// The velocity of its surface at the contact on its side `out` of it.
-    fn point_velocity(&self, out: Vector) -> Vector {
-        match self.radius {
-            Some(r) => self.rb.velocity + (self.rb.angular_velocity * TO_RAD).cross(out * r),
-            None => self.rb.velocity,
-        }
+    /// How hard a push along `dir` at offset `r` from the centre is to give:
+    /// 1/m + (r × dir) · I⁻¹ (r × dir).
+    fn inv_mass_at(&self, r: Vector, dir: Vector) -> f64 {
+        let rd = r.cross(dir);
+        self.inv_mass() + rd.dot(self.inv_inertia(rd))
     }
 
-    /// Turns a sphere as a sideways velocity change `dv` of its centre,
-    /// caused at its surface on the side `out`, does.
-    /// `now`: the change is made while pushing out, so it turns it this step too.
-    fn turn_by(&mut self, out: Vector, dv: Vector, now: bool) {
-        if let Some(r) = self.radius {
-            let dw = out.cross(dv) * (2.5 / r / TO_RAD);
+    /// Moves and turns it as a manifold's solve worked out. Friction's part
+    /// also changes its velocity, on a contact it moves into.
+    fn apply_motion(&mut self, m: &Motion, moving_in: bool, dt: f64) {
+        self.x = self.x + m.push_dx + m.rub_dx;
+        if self.inertia.is_some() {
+            self.rotation = turned_by(self.rotation, m.push_dth + m.rub_dth);
+        }
+        self.push_dx = self.push_dx + m.push_dx;
+        self.push_dth = self.push_dth + m.push_dth;
+        if moving_in {
+            self.rb.velocity = self.rb.velocity + m.rub_dx * (1.0 / dt);
+            let dw = m.rub_dth * (1.0 / (dt * TO_RAD));
             self.rb.angular_velocity = self.rb.angular_velocity + dw;
-            if now {
+            if self.inertia.is_none() {
                 self.turned = self.turned + dw;
             }
         }
     }
+
+    /// Changes its velocity by an impulse (kg cm/s) and its moment.
+    fn kick_by(&mut self, impulse: Vector, moment: Vector) {
+        self.rb.velocity = self.rb.velocity + impulse * self.inv_mass();
+        let dw = self.inv_inertia(moment);
+        self.rb.angular_velocity = self.rb.angular_velocity + dw * (1.0 / TO_RAD);
+    }
+
+    /// How far the point now at offset `r` has moved this step.
+    fn displacement_at(&self, r: Vector, dt: f64) -> Vector {
+        self.x - self.x0 + self.turn_since_start(dt).cross(r)
+    }
+
+    /// How far it has turned this step (radians about each world axis).
+    fn turn_since_start(&self, dt: f64) -> Vector {
+        if self.inertia.is_some() {
+            rotation_vector(self.rotation * self.start_rotation.inverse())
+        } else if self.radius.is_some() {
+            (self.free_spin + self.turned) * (TO_RAD * dt)
+        } else {
+            Vector::ZERO
+        }
+    }
+
+    /// The velocity of the point at offset `r`.
+    fn velocity_at(&self, r: Vector) -> Vector {
+        self.rb.velocity + (self.rb.angular_velocity * TO_RAD).cross(r)
+    }
+}
+
+/// The rotation vector (radians) of `q`.
+fn rotation_vector(q: Quat) -> Vector {
+    let q = if q.w < 0.0 {
+        Quat {
+            x: -q.x,
+            y: -q.y,
+            z: -q.z,
+            w: -q.w,
+        }
+    } else {
+        q
+    };
+    let v = Vector::new(q.x, q.y, q.z);
+    let s = v.size();
+    if s < 1e-15 {
+        return v * 2.0;
+    }
+    v * (2.0 * s.atan2(q.w) / s)
+}
+
+/// `q` turned by the rotation vector `theta` (radians, world space).
+fn turned_by(q: Quat, theta: Vector) -> Quat {
+    let angle = theta.size();
+    if angle < 1e-15 {
+        return q;
+    }
+    let (s, c) = (0.5 * angle).sin_cos();
+    let axis = theta * (s / angle);
+    (Quat {
+        x: axis.x,
+        y: axis.y,
+        z: axis.z,
+        w: c,
+    } * q)
+        .normalized()
 }
 
 const TO_RAD: f64 = std::f64::consts::PI / 180.0;
@@ -209,12 +282,30 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         if !world.check_still_in_world(id) {
             continue;
         }
-        let radius = world
+        let shape = world
             .component::<ShapeComponent>(id)
-            .and_then(|s| match s.shape {
-                Shape::Sphere { radius } => Some(radius),
-                _ => None,
-            });
+            .map(|s| s.shape.clone());
+        let radius = match shape {
+            Some(Shape::Sphere { radius }) => Some(radius),
+            _ => None,
+        };
+        let inertia = match shape {
+            Some(Shape::Box { half_extent }) => {
+                let s = world.world_transform(id).scale;
+                let h = Vector::new(
+                    half_extent.x * s.x.abs(),
+                    half_extent.y * s.y.abs(),
+                    half_extent.z * s.z.abs(),
+                );
+                let m = rb.mass / 3.0;
+                Some(Vector::new(
+                    m * (h.y * h.y + h.z * h.z),
+                    m * (h.x * h.x + h.z * h.z),
+                    m * (h.x * h.x + h.y * h.y),
+                ))
+            }
+            _ => None,
+        };
         bodies.push(Body {
             id,
             rb,
@@ -224,6 +315,11 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             start_rotation: Quat::IDENTITY,
             turned: Vector::ZERO,
             free_spin: Vector::ZERO,
+            inertia,
+            rotation: Quat::IDENTITY,
+            push_dx: Vector::ZERO,
+            push_dth: Vector::ZERO,
+            x0: Vector::ZERO,
         });
     }
     // Free flight: gravity, then damping on the new velocity, then the move
@@ -239,10 +335,12 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         rb.angular_velocity = rb.angular_velocity * (1.0 - rb.angular_damping * dt).max(0.0);
         let start = world.world_transform(body.id);
         body.start_rotation = start.rotation;
+        body.x0 = start.translation;
         let rotation = RigidBodyComponent::spin(start.rotation, rb.angular_velocity, dt);
         body.approach = rb.velocity;
         body.free_spin = rb.angular_velocity;
         body.x = start.translation + rb.velocity * dt;
+        body.rotation = rotation;
         world.set_world_transform(
             body.id,
             Transform {
@@ -254,30 +352,62 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
     let index_of = |bodies: &[Body], id: ActorId| bodies.iter().position(|b| b.id == id);
     let mut done: Vec<(ActorId, ActorId)> = Vec::new();
-    let mut contacts: Vec<Contact> = Vec::new();
+    let mut manifolds: Vec<ManifoldContact> = Vec::new();
     for a in 0..bodies.len() {
-        for _ in 0..RigidBodyComponent::MAX_CONTACTS {
-            let me = bodies[a].id;
-            let found = world
-                .penetrations(me, bodies[a].x)
-                .into_iter()
-                .find(|(o, _, d)| *d > 1e-9 && !done.contains(&(me.min(*o), me.max(*o))));
-            let Some((other, n, depth)) = found else {
+        let me = bodies[a].id;
+        let mut found = world.contact_manifolds(me, CONTACT_REACH);
+        let deepest =
+            |m: &crate::collision::Manifold| m.points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+        found.sort_by(|x, y| deepest(&y.1).total_cmp(&deepest(&x.1)));
+        let mut taken = 0;
+        for (other, m) in found {
+            if taken == RigidBodyComponent::MAX_CONTACTS {
                 break;
-            };
+            }
+            if done.contains(&(me.min(other), me.max(other))) {
+                continue;
+            }
             done.push((me.min(other), me.max(other)));
+            taken += 1;
             let b = index_of(&bodies, other);
-            let mut contact = Contact { a, b, n, push: 0.0 };
-            push_apart(&mut bodies, &mut contact, depth, dt);
-            contacts.push(contact);
+            manifolds.push(new_manifold_contact(&bodies, a, b, &m, dt));
         }
     }
-    // Every overlap is pushed apart before any contact changes velocities.
-    for contact in &contacts {
-        settle(&mut bodies, contact, dt);
+    for _ in 0..POSITION_ITERATIONS {
+        for contact in &mut manifolds {
+            position_pass(&mut bodies, contact, dt);
+        }
+    }
+    // The pushes become velocity.
+    for body in &mut bodies {
+        if body.push_dx != Vector::ZERO || body.push_dth != Vector::ZERO {
+            body.rb.velocity = body.rb.velocity + body.push_dx * (1.0 / dt);
+            body.rb.angular_velocity =
+                body.rb.angular_velocity + body.push_dth * (1.0 / (dt * TO_RAD));
+        }
+    }
+    // Every overlap is pushed apart before any contact changes velocities;
+    // the bounces settle before their friction brakes the slip.
+    for _ in 0..VELOCITY_ITERATIONS {
+        for contact in &mut manifolds {
+            solve_velocities(&mut bodies, contact);
+        }
+    }
+    for contact in &mut manifolds {
+        bounce_friction(&mut bodies, contact);
     }
     for body in bodies {
-        if body.turned != Vector::ZERO {
+        if body.inertia.is_some() {
+            let start = world.world_transform(body.id);
+            world.set_world_transform(
+                body.id,
+                Transform {
+                    rotation: body.rotation,
+                    translation: body.x,
+                    ..start
+                },
+            );
+        } else if body.turned != Vector::ZERO {
             // Friction while pushing out turns a sphere in the same step
             // (UE 5.8.4, `rigid_pairs.ues` `Spin`).
             let start = world.world_transform(body.id);
@@ -292,8 +422,413 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
 }
 
+/// Passes over a manifold's points pushing them apart.
+const POSITION_ITERATIONS: usize = 8;
+/// Passes over every manifold's points settling their velocities.
+const VELOCITY_ITERATIONS: usize = 3;
+/// How far apart two shapes may be and still have a contact: one that only
+/// pushes if the solve brings them together (a box resting on another that
+/// a contact below lifts).
+const CONTACT_REACH: f64 = 3.0;
+/// Sweeps settling a manifold's points' velocities against each other.
+const BLOCK_SWEEPS: usize = 16;
+/// Inner sweeps over a manifold's points within each position pass: enough
+/// to share a tall box's push evenly between its corners, so it rests still
+/// (VR-Basic's 50 × 50 × 200 cubes stay within 0.0003 cm in UE 5.8.4).
+const POINT_SWEEPS: usize = 16;
+/// The share of a box's height above a bouncing point that friction's
+/// braking turns it through (UE 5.8.4, `rigid_box_slide.ues` `L500F1`: a
+/// box sliding at 500 cm/s that lands from 0.5 cm, friction 1, pitches
+/// -0.917° by frame 3; the whole lever gives -1.195° in one pass).
+const BOUNCE_FRICTION_LEVER: f64 = 0.8;
+
+/// One point of a manifold contact.
+struct PointContact {
+    /// The point on `a`, in `a`'s own frame (from its centre).
+    on_a: Vector,
+    /// The point on `b`: in `b`'s own frame, or in the world if `b` is static.
+    on_b: Vector,
+    /// Penetration left in place: the part beyond `MAX_DEPENETRATION_SPEED`.
+    allowed: f64,
+    /// Positional impulse so far along the normal (kg cm).
+    lambda: f64,
+    /// How fast the point approached before the contact (cm/s).
+    approach: f64,
+    /// Velocity impulses so far (kg cm/s): along the normal, and friction.
+    jn: f64,
+    jt: Vector,
+}
+
+/// A contact on several points, where a body turns as it is pushed.
+struct ManifoldContact {
+    a: usize,
+    b: Option<usize>,
+    /// Out of `b`, towards `a`.
+    n: Vector,
+    points: Vec<PointContact>,
+    /// Friction's positional impulse so far (kg cm), and its moment about
+    /// the normal.
+    held: Vector,
+    held_twist: f64,
+}
+
+fn new_manifold_contact(
+    bodies: &[Body],
+    a: usize,
+    b: Option<usize>,
+    m: &crate::collision::Manifold,
+    dt: f64,
+) -> ManifoldContact {
+    let n = m.normal;
+    let budget = RigidBodyComponent::MAX_DEPENETRATION_SPEED * dt;
+    let body_a = &bodies[a];
+    let points = m
+        .points
+        .iter()
+        .map(|&(p, depth)| {
+            let q = p + n * depth;
+            let ra = p - body_a.x;
+            let free_a = body_a.approach + (body_a.free_spin * TO_RAD).cross(ra);
+            let (on_b, free_b) = match b {
+                Some(b) => {
+                    let body_b = &bodies[b];
+                    let rb = q - body_b.x;
+                    (
+                        body_b.rotation.inverse().rotate_vector(rb),
+                        body_b.approach + (body_b.free_spin * TO_RAD).cross(rb),
+                    )
+                }
+                None => (q, Vector::ZERO),
+            };
+            PointContact {
+                on_a: body_a.rotation.inverse().rotate_vector(ra),
+                on_b,
+                allowed: (depth - budget).max(0.0),
+                lambda: 0.0,
+                approach: -(free_a - free_b).dot(n),
+                jn: 0.0,
+                jt: Vector::ZERO,
+            }
+        })
+        .collect();
+    ManifoldContact {
+        a,
+        b,
+        n,
+        points,
+        held: Vector::ZERO,
+        held_twist: 0.0,
+    }
+}
+
+/// The offsets of a point from each side's centre and its separation.
+fn point_offsets(bodies: &[Body], c: &ManifoldContact, p: &PointContact) -> (Vector, Vector, f64) {
+    let a = &bodies[c.a];
+    let ra = a.rotation.rotate_vector(p.on_a);
+    let (pb, rb) = match c.b {
+        Some(b) => {
+            let rb = bodies[b].rotation.rotate_vector(p.on_b);
+            (bodies[b].x + rb, rb)
+        }
+        None => (p.on_b, Vector::ZERO),
+    };
+    (ra, rb, (a.x + ra - pb).dot(c.n))
+}
+
+fn inv_mass_pair(bodies: &[Body], c: &ManifoldContact, ra: Vector, rb: Vector, d: Vector) -> f64 {
+    bodies[c.a].inv_mass_at(ra, d) + c.b.map_or(0.0, |b| bodies[b].inv_mass_at(rb, d))
+}
+
+fn relative_velocity(bodies: &[Body], c: &ManifoldContact, ra: Vector, rb: Vector) -> Vector {
+    bodies[c.a].velocity_at(ra) - c.b.map_or(Vector::ZERO, |b| bodies[b].velocity_at(rb))
+}
+
+/// A body's motion while a manifold is solved: how far it moves and turns
+/// (radians) through the pushes along the normal and through friction.
+#[derive(Clone, Copy, Default)]
+struct Motion {
+    push_dx: Vector,
+    push_dth: Vector,
+    rub_dx: Vector,
+    rub_dth: Vector,
+}
+
+impl Motion {
+    fn at(&self, r: Vector) -> Vector {
+        let dx = self.push_dx + self.rub_dx;
+        let dth = self.push_dth + self.rub_dth;
+        dx + dth.cross(r)
+    }
+}
+
+/// Pushes a manifold's points apart and lets friction hold them, the
+/// points solved one after another, several times over, on the bodies'
+/// motion taken as linear in the impulses; the result then moves and turns
+/// the bodies at once.
+fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
+    let n = c.n;
+    let (friction, _) = manifold_materials(bodies, c);
+    struct Point {
+        ra: Vector,
+        rb: Vector,
+        sep: f64,
+        slip: Vector,
+        wn: f64,
+        moving_in: bool,
+    }
+    let points: Vec<Point> = c
+        .points
+        .iter()
+        .map(|p| {
+            let (ra, rb, sep) = point_offsets(bodies, c, p);
+            let moving_in = p.approach > 0.0;
+            let rel = if !moving_in {
+                // Its linear velocity only: a spinning box pushed on through
+                // the floor keeps turning (`rigid_drop.ues` `Spin`).
+                (bodies[c.a].rb.velocity - c.b.map_or(Vector::ZERO, |b| bodies[b].rb.velocity)) * dt
+            } else {
+                bodies[c.a].displacement_at(ra, dt)
+                    - c.b
+                        .map_or(Vector::ZERO, |b| bodies[b].displacement_at(rb, dt))
+            };
+            Point {
+                ra,
+                rb,
+                sep,
+                slip: rel - n * rel.dot(n),
+                wn: inv_mass_pair(bodies, c, ra, rb, n),
+                moving_in,
+            }
+        })
+        .collect();
+    let (mut ma, mut mb) = (Motion::default(), Motion::default());
+    let has_b = c.b.is_some();
+    for _ in 0..POINT_SWEEPS {
+        for (i, pt) in points.iter().enumerate() {
+            // Along the normal.
+            let rel = ma.at(pt.ra) - if has_b { mb.at(pt.rb) } else { Vector::ZERO };
+            let sep = pt.sep + rel.dot(n);
+            let p = &mut c.points[i];
+            let dl = ((-p.allowed - sep) / pt.wn).max(-p.lambda);
+            p.lambda += dl;
+            ma.push_dx = ma.push_dx + n * (dl * bodies[c.a].inv_mass());
+            ma.push_dth = ma.push_dth + bodies[c.a].inv_inertia(pt.ra.cross(n * dl));
+            if let Some(b) = c.b {
+                mb.push_dx = mb.push_dx - n * (dl * bodies[b].inv_mass());
+                mb.push_dth = mb.push_dth + bodies[b].inv_inertia(pt.rb.cross(n * -dl));
+            }
+        }
+        // Friction: undo the slip, since the start of the step, of the
+        // middle of the points pushed, up to friction × the pushes. Pushed
+        // on through a contact it does not move into, a body is moved by
+        // friction once but keeps its speed (UE 5.8.4, `rigid_drop.ues`
+        // `Heavy`).
+        let total_push: f64 = c.points.iter().map(|p| p.lambda.max(0.0)).sum();
+        let moving_in = points.iter().any(|p| p.moving_in);
+        if total_push <= 0.0 || (!moving_in && c.held != Vector::ZERO) {
+            continue;
+        }
+        let pushed = c.points.iter().filter(|p| p.lambda > 0.0).count() as f64;
+        let mean = |f: &dyn Fn(&Point) -> Vector| {
+            points
+                .iter()
+                .zip(&c.points)
+                .filter(|(_, p)| p.lambda > 0.0)
+                .fold(Vector::ZERO, |acc, (pt, _)| acc + f(pt))
+                * (1.0 / pushed)
+        };
+        let (ra, rb) = (mean(&|p: &Point| p.ra), mean(&|p: &Point| p.rb));
+        let moved_at = |ma: &Motion, mb: &Motion, ra: Vector, rb: Vector| {
+            if moving_in {
+                ma.at(ra) - if has_b { mb.at(rb) } else { Vector::ZERO }
+            } else {
+                Vector::ZERO
+            }
+        };
+        let moved = moved_at(&ma, &mb, ra, rb);
+        let slip = mean(&|p: &Point| p.slip) + (moved - n * moved.dot(n));
+        let size = slip.size();
+        if size > 1e-12 {
+            let t = slip * (1.0 / size);
+            let wt = inv_mass_pair(bodies, c, ra, rb, t);
+            let mut total = c.held - t * (size / wt);
+            let cap = friction * total_push;
+            if total.size() > cap {
+                total = total * (cap / total.size());
+            }
+            let d = total - c.held;
+            c.held = total;
+            ma.rub_dx = ma.rub_dx + d * bodies[c.a].inv_mass();
+            ma.rub_dth = ma.rub_dth + bodies[c.a].inv_inertia(ra.cross(d));
+            if let Some(b) = c.b {
+                mb.rub_dx = mb.rub_dx - d * bodies[b].inv_mass();
+                mb.rub_dth = mb.rub_dth + bodies[b].inv_inertia(rb.cross(-d));
+            }
+        }
+        // And the turn about the normal, up to friction × the pushes at
+        // the points' mean distance from their middle.
+        if !moving_in || pushed < 2.0 {
+            continue;
+        }
+        let reach = points
+            .iter()
+            .zip(&c.points)
+            .filter(|(_, p)| p.lambda > 0.0)
+            .map(|(pt, _)| (pt.ra - ra - n * (pt.ra - ra).dot(n)).size())
+            .sum::<f64>()
+            / pushed;
+        let spin_a = bodies[c.a].turn_since_start(dt) + ma.push_dth + ma.rub_dth;
+        let spin_b = c.b.map_or(Vector::ZERO, |b| bodies[b].turn_since_start(dt))
+            + if has_b {
+                mb.push_dth + mb.rub_dth
+            } else {
+                Vector::ZERO
+            };
+        let twist = (spin_a - spin_b).dot(n);
+        let k = n.dot(bodies[c.a].inv_inertia(n))
+            + c.b.map_or(0.0, |b| n.dot(bodies[b].inv_inertia(n)));
+        if k <= 0.0 || reach <= 0.0 {
+            continue;
+        }
+        let mut total = c.held_twist - twist / k;
+        let cap = friction * total_push * reach;
+        total = total.clamp(-cap, cap);
+        let d = total - c.held_twist;
+        c.held_twist = total;
+        ma.rub_dth = ma.rub_dth + bodies[c.a].inv_inertia(n * d);
+        if let Some(b) = c.b {
+            mb.rub_dth = mb.rub_dth + bodies[b].inv_inertia(n * -d);
+        }
+    }
+    let moving_in = points.iter().any(|p| p.moving_in);
+    bodies[c.a].apply_motion(&ma, moving_in, dt);
+    if let Some(b) = c.b {
+        bodies[b].apply_motion(&mb, moving_in, dt);
+    }
+}
+
+/// One pass over a manifold's points: a point approached faster than
+/// `BOUNCE_THRESHOLD` leaves at restitution × that speed, braked by
+/// friction × the impulse; any other point stops parting.
+fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact) {
+    let n = c.n;
+    let (_, restitution) = manifold_materials(bodies, c);
+    // Along the normal, the points solved together: each point's impulse
+    // changes every point's speed (through the turn it gives), and they are
+    // settled against each other from the same velocities, then applied at
+    // once. A tall box's four corners share one push rather than each
+    // giving all of it.
+    let active: Vec<usize> = (0..c.points.len())
+        .filter(|&i| c.points[i].lambda > 0.0)
+        .collect();
+    let offsets: Vec<(Vector, Vector)> = active
+        .iter()
+        .map(|&i| {
+            let (ra, rb, _) = point_offsets(bodies, c, &c.points[i]);
+            (ra, rb)
+        })
+        .collect();
+    let vn0: Vec<f64> = offsets
+        .iter()
+        .map(|&(ra, rb)| relative_velocity(bodies, c, ra, rb).dot(n))
+        .collect();
+    // How fast point `i` parts per unit impulse at point `j`.
+    let k = |i: usize, j: usize| {
+        let (rai, rbi) = offsets[i];
+        let (raj, rbj) = offsets[j];
+        let a = &bodies[c.a];
+        let mut v = a.inv_mass() + n.dot(a.inv_inertia(raj.cross(n)).cross(rai));
+        if let Some(b) = c.b {
+            let b = &bodies[b];
+            v += b.inv_mass() + n.dot(b.inv_inertia(rbj.cross(n)).cross(rbi));
+        }
+        v
+    };
+    let m = active.len();
+    let kk: Vec<f64> = (0..m * m).map(|ij| k(ij / m, ij % m)).collect();
+    let mut dj = vec![0.0; m];
+    for _ in 0..BLOCK_SWEEPS {
+        for i in 0..m {
+            let vn = vn0[i] + (0..m).map(|j| kk[i * m + j] * dj[j]).sum::<f64>();
+            let w = kk[i * m + i];
+            let p = &c.points[active[i]];
+            let jn = p.jn + dj[i];
+            let bounce = p.approach > RigidBodyComponent::BOUNCE_THRESHOLD;
+            // The push parts the point no faster than it was parting anyway.
+            let cap = (-p.approach).max(0.0);
+            let d = if bounce {
+                ((restitution * p.approach - vn) / w).max(-jn)
+            } else if vn > cap || jn < 0.0 {
+                ((cap - vn) / w).min(-jn)
+            } else {
+                0.0
+            };
+            dj[i] += d;
+        }
+    }
+    let mut kicks = Vec::new();
+    for (i, &pi) in active.iter().enumerate() {
+        c.points[pi].jn += dj[i];
+        kicks.push((n * dj[i], offsets[i].0, offsets[i].1));
+    }
+    apply_kicks(bodies, c, &kicks);
+}
+
+/// A bounce brakes the slip, by friction × the impulse.
+fn bounce_friction(bodies: &mut [Body], c: &mut ManifoldContact) {
+    let n = c.n;
+    let (friction, _) = manifold_materials(bodies, c);
+    let mut kicks = Vec::new();
+    for i in 0..c.points.len() {
+        let p = &c.points[i];
+        if p.lambda <= 0.0 || p.approach <= RigidBodyComponent::BOUNCE_THRESHOLD {
+            continue;
+        }
+        let (ra, rb, _) = point_offsets(bodies, c, p);
+        let rel = relative_velocity(bodies, c, ra, rb);
+        let slip = rel - n * rel.dot(n);
+        let size = slip.size();
+        if size < 1e-12 {
+            continue;
+        }
+        let t = slip * (1.0 / size);
+        let wt = inv_mass_pair(bodies, c, ra, rb, t);
+        let p = &mut c.points[i];
+        let mut total = p.jt - t * (size / wt);
+        let cap = friction * p.jn.max(0.0);
+        if total.size() > cap {
+            total = total * (cap / total.size().max(1e-300));
+        }
+        let d = total - p.jt;
+        p.jt = total;
+        // A box turns through part of its height above the point.
+        let lever = if bodies[c.a].inertia.is_some() {
+            ra - c.n * (ra.dot(c.n) * (1.0 - BOUNCE_FRICTION_LEVER))
+        } else {
+            ra
+        };
+        kicks.push((d, lever, rb));
+    }
+    apply_kicks(bodies, c, &kicks);
+}
+
+/// Velocity impulses at contact points (on `a`; `b` takes the opposite).
+fn apply_kicks(bodies: &mut [Body], c: &ManifoldContact, kicks: &[(Vector, Vector, Vector)]) {
+    let (mut fa, mut ta, mut fb, mut tb) = (Vector::ZERO, Vector::ZERO, Vector::ZERO, Vector::ZERO);
+    for &(j, ra, rb) in kicks {
+        fa = fa + j;
+        ta = ta + ra.cross(j);
+        fb = fb - j;
+        tb = tb + rb.cross(-j);
+    }
+    bodies[c.a].kick_by(fa, ta);
+    if let Some(b) = c.b {
+        bodies[b].kick_by(fb, tb);
+    }
+}
+
 /// The friction and restitution of a contact: the two sides' averaged.
-fn materials(bodies: &[Body], c: &Contact) -> (f64, f64) {
+fn manifold_materials(bodies: &[Body], c: &ManifoldContact) -> (f64, f64) {
     let (other_friction, other_restitution) = match c.b {
         Some(b) => (bodies[b].rb.friction, bodies[b].rb.restitution),
         None => (
@@ -305,132 +840,6 @@ fn materials(bodies: &[Body], c: &Contact) -> (f64, f64) {
         0.5 * (bodies[c.a].rb.friction + other_friction),
         0.5 * (bodies[c.a].rb.restitution + other_restitution),
     )
-}
-
-/// Inverse masses of the two sides along the normal and, scaled by how
-/// much harder they are to move sideways at the contact, across it.
-fn inverse_masses(bodies: &[Body], c: &Contact) -> (f64, f64, f64, f64) {
-    let wa = bodies[c.a].inv_mass();
-    let wb = c.b.map_or(0.0, |b| bodies[b].inv_mass());
-    let ka = wa * bodies[c.a].tangential_factor();
-    let kb = c.b.map_or(0.0, |b| wb * bodies[b].tangential_factor());
-    (wa, wb, ka, kb)
-}
-
-/// The two sides' relative velocity at the contact, across the normal.
-fn slip_velocity(bodies: &[Body], c: &Contact) -> Vector {
-    let pa = bodies[c.a].point_velocity(-c.n);
-    let pb = c.b.map_or(Vector::ZERO, |b| bodies[b].point_velocity(c.n));
-    let rel = pa - pb;
-    rel - c.n * rel.dot(c.n)
-}
-
-/// How fast the two sides part along the normal (negative: approaching).
-fn relative_normal(bodies: &[Body], c: &Contact) -> f64 {
-    let vb = c.b.map_or(Vector::ZERO, |b| bodies[b].rb.velocity);
-    (bodies[c.a].rb.velocity - vb).dot(c.n)
-}
-
-/// Pushes one overlap apart, with the friction that comes with the push.
-fn push_apart(bodies: &mut [Body], c: &mut Contact, depth: f64, dt: f64) {
-    let n = c.n;
-    let (friction, _) = materials(bodies, c);
-    let (wa, wb, ka, kb) = inverse_masses(bodies, c);
-    let w = wa + wb;
-
-    // The push, at most `MAX_DEPENETRATION_SPEED`, shared by inverse mass.
-    let push = depth.min(RigidBodyComponent::MAX_DEPENETRATION_SPEED * dt);
-    c.push = push;
-    let normal_impulse = push / w;
-    bodies[c.a].x = bodies[c.a].x + n * (push * wa / w);
-    if let Some(b) = c.b {
-        bodies[b].x = bodies[b].x - n * (push * wb / w);
-    }
-
-    // Friction: undo the slip of the contact points over the step, up to
-    // friction × the push. A sphere shares that between moving and turning
-    // (2/7 of a slip on static ground comes off its centre, and it spins up
-    // to rolling at 5/7 of its speed, as in `rigid_spheres.ues`).
-    let slip = slip_velocity(bodies, c) * dt;
-    let wanted = slip.size() / (ka + kb);
-    let impulse = wanted.min(friction * normal_impulse);
-    // Friction changes velocities, and turns spheres, only on a contact the
-    // bodies are moving into; pushed on through one, a body keeps its speed
-    // along it (UE 5.8.4, `rigid_drop.ues` `Heavy`).
-    let approaching = relative_normal(bodies, c) < 0.0;
-    if impulse > 0.0 {
-        let dir = slip * (1.0 / slip.size());
-        let move_a = dir * (impulse * wa);
-        bodies[c.a].x = bodies[c.a].x - move_a;
-        if approaching {
-            let dv = move_a * (-1.0 / dt);
-            bodies[c.a].rb.velocity = bodies[c.a].rb.velocity + dv;
-            bodies[c.a].turn_by(-n, dv, true);
-        }
-        if let Some(b) = c.b {
-            let move_b = dir * (impulse * wb);
-            bodies[b].x = bodies[b].x + move_b;
-            if approaching {
-                let dv = move_b * (1.0 / dt);
-                bodies[b].rb.velocity = bodies[b].rb.velocity + dv;
-                bodies[b].turn_by(n, dv, true);
-            }
-        }
-    }
-}
-
-/// Gives the two sides of a contact the velocity the push, a bounce and the
-/// bounce's friction leave them.
-fn settle(bodies: &mut [Body], c: &Contact, dt: f64) {
-    let n = c.n;
-    let push = c.push;
-    let (friction, restitution) = materials(bodies, c);
-    let (wa, wb, ka, kb) = inverse_masses(bodies, c);
-    let w = wa + wb;
-    // The push slows the approach by push / dt, but never past stopping it
-    // (UE 5.8.4: a sphere settling 0.01 cm onto the floor leaves at
-    // -0.6 cm/s, `rigid_spheres.ues` `Roll`; a box pushed on through the
-    // floor keeps its falling speed, `Free`). A fast enough approach then
-    // bounces back at restitution × its speed (`rigid_drop.ues`
-    // `DropBall`/`Bouncy`; `rigid_pairs.ues`).
-    let into = -relative_normal(bodies, c);
-    if into > 0.0 {
-        apply_normal(bodies, c, (push / dt).min(into), wa, wb);
-    }
-    let approach_b = c.b.map_or(Vector::ZERO, |b| bodies[b].approach);
-    let approach_speed = -(bodies[c.a].approach - approach_b).dot(n);
-    if approach_speed > RigidBodyComponent::BOUNCE_THRESHOLD {
-        let kick = restitution * approach_speed - relative_normal(bodies, c);
-        apply_normal(bodies, c, kick, wa, wb);
-        // A bounce also brakes the slip, by friction × the speed it added
-        // along the normal, never past stopping the slip (UE 5.8.4,
-        // `rigid_drop.ues` `Slide*`: a box landing at 32.66 cm/s while
-        // sliding loses 0.35 × 23.47 cm/s more).
-        let slip = slip_velocity(bodies, c);
-        let size = slip.size();
-        if size > 0.0 && kick > 0.0 {
-            let impulse = (friction * kick / w).min(size / (ka + kb));
-            let dir = slip * (1.0 / size);
-            let dv = dir * (-impulse * wa);
-            bodies[c.a].rb.velocity = bodies[c.a].rb.velocity + dv;
-            bodies[c.a].turn_by(-n, dv, false);
-            if let Some(b) = c.b {
-                let dv = dir * (impulse * wb);
-                bodies[b].rb.velocity = bodies[b].rb.velocity + dv;
-                bodies[b].turn_by(n, dv, false);
-            }
-        }
-    }
-}
-
-/// Changes the speed at which the two sides part along the normal by `kick`,
-/// shared by inverse mass so momentum is kept.
-fn apply_normal(bodies: &mut [Body], c: &Contact, kick: f64, wa: f64, wb: f64) {
-    let w = wa + wb;
-    bodies[c.a].rb.velocity = bodies[c.a].rb.velocity + c.n * (kick * wa / w);
-    if let Some(b) = c.b {
-        bodies[b].rb.velocity = bodies[b].rb.velocity - c.n * (kick * wb / w);
-    }
 }
 
 impl Component for RigidBodyComponent {

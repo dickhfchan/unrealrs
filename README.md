@@ -64,7 +64,8 @@ macro. The release binary is about 0.5 MB.
 - Simulated rigid bodies (`physics=true` in the scene script, `RigidBodyComponent`): gravity, linear
   and angular damping, spin, contacts found where a move ends and pushed out at up to 1000 cm/s,
   restitution and friction averaged with the other surface's, spheres that roll, and bodies that hit
-  each other sharing the push by mass and keeping momentum, all stepped together. Measured in
+  each other sharing the push by mass and keeping momentum, all stepped together. Contacts have up
+  to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing. Measured in
   UE 5.8.4 (`conformance/unreal/probes/rigid_*.ues`).
 - Begin/end overlap events between any shape pair, and hit events for blocked moves, reported in
   the frames UE 5.8.4 reports them (`conformance/unreal/probes/events.ues`).

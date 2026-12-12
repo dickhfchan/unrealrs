@@ -1,0 +1,14 @@
+# Boxes (40 cm cubes, physics=true) on a ledge 100 cm high, 0.01 cm above it:
+# overhanging its edge by 5, 15, 25 and 35 cm (its centre over the edge or past
+# it tips off), and sliding off it at 50, 100 and 200 cm/s.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Ledge loc=-6000,-3000,50 box=200,4000,50 collision=block
+spawn Actor O5 loc=-5815,-6000,120.01 box=20,20,20 collision=block physics=true
+spawn Actor O15 loc=-5805,-5600,120.01 box=20,20,20 collision=block physics=true
+spawn Actor O25 loc=-5795,-5200,120.01 box=20,20,20 collision=block physics=true
+spawn Actor O35 loc=-5785,-4800,120.01 box=20,20,20 collision=block physics=true
+spawn Actor V50 loc=-5850,-4400,120.01 box=20,20,20 collision=block physics=true vel=50,0,0
+spawn Actor V100 loc=-5850,-4000,120.01 box=20,20,20 collision=block physics=true vel=100,0,0
+spawn Actor V200 loc=-5850,-3600,120.01 box=20,20,20 collision=block physics=true vel=200,0,0
+run 120
