@@ -1077,3 +1077,48 @@ fn a_tilted_character_whose_upright_capsule_is_buried_rises_by_its_radius_a_chec
         assert!((got - want).abs() < 1e-4, "{zs:?}");
     }
 }
+
+#[test]
+fn a_tilted_character_reaching_a_wall_sits_on_its_tilted_capsule_for_a_frame() {
+    // UE 5.8.4, conformance/unreal/probes/tilted.ues: walking at 5 cm a frame into a
+    // wall, the step-up that makes the rest of the blocked move looks down for the
+    // floor with the tilted capsule, 6.95 cm below where it started. Pitched 20
+    // degrees (its lowest point 3.96 cm above the floor) it finds the floor and
+    // sits 2.15 cm above it for that frame, 50.34 cm; the next floor check stands it
+    // back up. Pitched 90 (32.15 cm up) it finds none, its velocity does not become
+    // the ground covered, and it does not move the next frame. Rolled 30 (6.17 cm
+    // up) it is sat down at 48.13, its upright capsule 1.87 cm into the floor, and
+    // keeps its velocity a second frame, so it stays put two frames.
+    let mut s = Session::new(World::new);
+    let script = "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+        spawn Actor Wall loc=10,0,200 box=10,1000,200 collision=block\n\
+        spawn Pawn P20 loc=-60,-300,52.15 rot=20,0,0 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=300\n\
+        spawn Pawn P90 loc=-60,300,52.15 rot=90,0,0 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=300\n\
+        spawn Pawn R30 loc=-60,600,52.15 rot=0,0,30 capsule=20,50 collision=block walk=1,0 \
+        MaxWalkSpeed=300";
+    assert_eq!(s.run_script(script).1, None);
+    let p20 = s.world.find_actor("P20").unwrap();
+    let p90 = s.world.find_actor("P90").unwrap();
+    let r30 = s.world.find_actor("R30").unwrap();
+    let mut trails = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..15 {
+        s.world.tick(DT);
+        trails.0.push(s.world.location(p20));
+        trails.1.push(s.world.location(p90));
+        trails.2.push(s.world.location(r30));
+    }
+    let (p20, p90, r30) = trails;
+    assert!((p20[9].x + 30.3864).abs() < 1e-3, "{p20:?}");
+    assert!((p20[9].z - 50.3408).abs() < 1e-3, "{p20:?}");
+    assert!((p20[10].z - 52.15).abs() < 1e-6, "{p20:?}");
+    assert!((p20[11].x + 30.3612).abs() < 1e-3, "{p20:?}");
+    assert!((p90[5].x + 50.2314).abs() < 1e-3, "{p90:?}");
+    assert_eq!(p90[6], p90[5]);
+    assert!((p90[7].x + 50.1006).abs() < 1e-3, "{p90:?}");
+    assert!(p90.iter().all(|p| (p.z - 52.15).abs() < 1e-6), "{p90:?}");
+    assert!((r30[11].z - 48.1308).abs() < 1e-3, "{r30:?}");
+    assert_eq!((r30[12].x, r30[13].x), (r30[11].x, r30[11].x), "{r30:?}");
+    assert!((r30[14].x + 20.10057).abs() < 1e-4, "{r30:?}");
+}

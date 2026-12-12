@@ -73,6 +73,7 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 | `step_fail.ues` | walking at 10 cm a frame into steps 46–200 cm high from 0.5–9 cm away, and into a 60 cm step at 1–20 cm a frame | the step-up lifts the capsule until its bottom is `MaxStepHeight` above the floor (42.85 cm from a 2.15 cm gap), then makes the rest of the move: up to 55 cm the lifted capsule gets over far enough to stand on the edge, which is too high, so the rest of the move is undone (1.01 cm from the face); at 60 cm the edge meets its rounded bottom 19.36 cm out from its axis and the move ends that much nearer (0.375 cm from the face after a move of 10 cm from 0.5 cm away); from 65 cm the face meets its straight side, as a wall |
 | `step_touch.ues` | slow walkers (0.5 cm a frame) reaching 30, 44 and 45 cm steps exactly, or up to 0.4 cm further | a move ending exactly against the face is blocked (0.1005 cm short), and the step-up from there, whose capsule slides down past the edge touching it side on, fails; it climbs the next frame. 0.02–0.1 cm further, the edge is less than 0.145 cm inside the rim, so that step-up fails too; from 0.15 cm it climbs at once |
 | `tilted.ues` | characters pitched 20–90°, rolled 30–60° or both, standing, walking into a wall, falling 100 cm, starting 10 cm up, and levelling out | standing, they keep the upright capsule's height (52.15 cm); their moves sweep the tilted capsule (pitched 60°, one stops `30 sin 60 + 20 + 0.10` = 46.08 cm from a wall) |
+| `tilted_step_reach.ues` | characters rolled 31–34° or pitched 32.8° and 33.1° walking into a wall, with `MaxStepHeight` 30, 45 and 60, and pitched 90° or rolled 60° walking at 120 cm/s | the frame one reaches the wall, it is sat 2.15 cm above the floor on its tilted capsule if that capsule's lowest point is less than 6.95 cm (`2.15 + 2 × 2.4`) above the floor (32.8°: 6.93 cm, sat at 47.37; 33.1°: 6.99, not), whatever `MaxStepHeight`; then it stays put one frame, two if its upright capsule was left in the floor |
 | `tilted_land.ues` | 10/50, 20/50 and 30/50 capsules pitched 20–90° falling onto a floor | a falling character lands only if it touches the floor less than its radius out from its axis: 20/50 pitched 40° (19.28 cm out) lands and stands up to 52.15, pitched 45° (21.21) does not, falls on, and lies 0.1 cm above the floor; 10/50 at 20° (13.7 of 10) does not; 30/50 at 90° (20 of 30) does |
 | `tilted_buried.ues`, `tilted_buried_sizes.ues` | characters lying on a floor (pitch 90) whose upright capsule would be buried, radii 5–40 | each floor check lifts them by at most their radius plus 2.15 cm (7.15 for radius 5, 12.15 for 10, 22.15 for 20, 32.15 for 30), two checks on the first frame, until the upright capsule stands 2.15 cm above the floor |
 | `edge_repeat.ues` | `edge_limit_fine.ues` lanes `R10_in0_09` and `R10_in0_12` repeated at 24 places along the edge | the same fall gives different results at different places: 9 of 24 lanes are pushed 0.27–0.29 cm out along the contact normal on the contact frame, and the outward speed after it ranges 8.67–10.5 cm/s (unrealrs: 8.66 and 9.97) |
@@ -119,7 +120,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/blocked_walk.ues` | 0.81 cm | 6 (`Wf9`, open difference 1; 0.019 cm without it) |
 | `probes/blocked_redo.ues` | 0 | none |
 | `probes/blocked_repeat.ues` | 0.81 cm | 6 (`Q9`, at y = −3500, open difference 1) |
-| `probes/tilted.ues` | 4.0 cm | 7 (walking tilted into a wall, open difference 4) |
+| `probes/tilted.ues` | 0.0001 cm | none |
+| `probes/tilted_step_reach.ues` | 0 | none |
 | `probes/tilted_land.ues` | 0.0001 cm | none |
 | `probes/tilted_buried.ues`, `tilted_buried_sizes.ues` | 0 | none |
 | `probes/attach_components.ues` | 0.0001 cm | none |
@@ -187,19 +189,28 @@ Open differences:
    `kill_z` (`walk.ues`: frame 216), and unrealrs does the same. No recorded scene has carried a
    projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.
 
-4. **Tilted characters.** Explained, except walking into a wall. A tilted character's moves sweep
+4. **Tilted characters.** Explained. A tilted character's moves sweep
    its tilted capsule, but its floor checks use the same capsule stood upright at the same place
    (`tilted.ues`: it stands at 52.15 cm pitched 20–90° or rolled 30–60°, and walking pitched 60° stops
    46.08 cm from a wall). An upright capsule that would start buried in the floor is checked from its
    radius higher, so each floor check lifts the character by at most its radius plus 2.15 cm, two
    checks on the first frame (`tilted_buried*.ues`). A falling character lands only if its contact is
    less than its radius out from its axis; otherwise it falls on and lies on the floor
-   (`tilted_land.ues`). Still different: the frame a tilted character walking into a wall makes the
-   rest of its move again, Unreal sits it at the tilted capsule's height above the floor for one frame
-   (pitched 20°: 50.34 cm, rolled 30°: 48.13), or, where the tilted capsule is far from the floor
-   (pitched 90°, or 20° and rolled 30°), does not move it at all on the next frame, as if its velocity
-   had not become the ground covered (`tilted.ues` `WP20`, `WR30`, `WP90`, `WP20R30`: up to 4 cm for a
-   frame). `orient_rotation.ues` still starts its tilted character in the air.
+   (`tilted_land.ues`). Walking into a wall, the step-up that makes the rest of the blocked move
+   looks down for the floor with the tilted capsule, `MaxStepHeight + 2 × 2.4` cm from the lifted
+   height, which is 6.95 cm below where the character started. If the tilted capsule finds the floor
+   there, the character ends the frame 2.15 cm above it, measured with the tilted capsule, and that
+   frame's own floor check is skipped (pitched 20°, lowest point 3.96 cm up: 50.34 cm; rolled 30°,
+   6.17 cm up: 48.13); the next frame's floor check stands it back up. If not (pitched 20° and
+   rolled 30°, 7.74 cm up; pitched 60° or 90°; rolled 60°), the upright floor check decides and its
+   velocity does not become the ground covered, so the next, longer move is pulled back to nothing
+   and it does not move (`WP90`, `WP20R30`). A step-up whose lifted move makes no headway is undone,
+   so a character already against the wall is not sat down again. A tilted character that starts a
+   frame with its upright capsule in the floor (sat down by the frame before) keeps its velocity too,
+   so it stays put a second frame (`WR30`, 1.87 cm in; `WP20`, 0.34 cm clear, moves on the second).
+   `tilted_step_reach.ues` confirms the reach: rolled or pitched 32.8° (lowest point 6.93 cm up) the
+   character is sat down, at 33.1° (6.99 cm) it is not, with `MaxStepHeight` 30, 45 or 60.
+   `orient_rotation.ues` still starts its tilted character in the air.
 5. **Rigid bodies.** Free flight and a sphere bouncing, sliding, rolling and spinning on static
    geometry match to 0.18 cm or better. Three things do not, and look like the order in which Unreal's
    solver works through several contacts:

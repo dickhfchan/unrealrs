@@ -468,6 +468,13 @@ pub struct CharacterMovementComponent {
     last_blocker: Option<ActorId>,
     /// Whether the first tick has looked for a floor to start out walking on.
     started: bool,
+    /// This frame's step-up settled a tilted character on the floor its own
+    /// shape found, so the frame's floor check is skipped (see `step_up`).
+    step_found_floor: bool,
+    /// The velocity does not become the ground covered this frame: a tilted
+    /// character's step-up found no floor below its tilted shape (see `step_up`),
+    /// or it started the frame with its upright capsule in the floor (see `walk`).
+    keeps_velocity: bool,
 }
 
 impl Default for CharacterMovementComponent {
@@ -494,6 +501,8 @@ impl Default for CharacterMovementComponent {
             jump_pressed: false,
             last_blocker: None,
             started: false,
+            step_found_floor: false,
+            keeps_velocity: false,
         }
     }
 }
@@ -827,13 +836,28 @@ impl CharacterMovementComponent {
     /// capsule to stand on it, too high, so the step and the rest of the move are
     /// both undone (1.01 cm); from 65 cm up the edge meets the capsule's straight
     /// side and it is a wall.
-    fn step_up(&self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
+    ///
+    /// A step-up whose lifted move makes no headway (less than
+    /// `World::MIN_BLOCKED_ADVANCE`) is undone. A tilted character looks down for
+    /// the floor with its own tilted shape, `max_step_height + 2 * MAX_FLOOR_DIST`
+    /// from the lifted height (6.95 cm below where it started, for a 2.15 cm floor
+    /// gap). If that finds a walkable floor, the character ends the frame
+    /// `FLOOR_GAP` above it, measured with the tilted shape, and the frame's own
+    /// floor check is skipped; the next one stands it back at its upright height.
+    /// If it finds none, the upright floor check below decides, and the velocity
+    /// does not become the ground covered. UE 5.8.4 (`tilted.ues`, 20/50 capsules
+    /// walking 5 cm a frame into a wall): pitched 20 degrees (lowest point 3.96 cm
+    /// above the floor) it sits at 50.34 cm for the frame it reaches the wall,
+    /// rolled 30 (6.17 cm) at 48.13; pitched 20 and rolled 30 (7.74 cm), pitched 60
+    /// or 90, or rolled 60, it stays at 52.15 and does not move the next frame.
+    fn step_up(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
         let Some(old) = Self::find_floor_within(owner, world, Self::FLOOR_REACH, false) else {
             return false;
         };
         let start = world.location(owner);
         let lift = (self.max_step_height - old.gap).max(0.0);
         world.move_actor(owner, Vector::new(0.0, 0.0, lift), true);
+        let lifted = world.location(owner);
         let forward = Vector::new(delta.x, delta.y, 0.0);
         if let Some(hit) = world.move_actor(owner, forward, true) {
             // Blocked while lifted: slide what is left along the obstacle, as a
@@ -847,6 +871,34 @@ impl CharacterMovementComponent {
             }
         }
         let moved = world.location(owner);
+        let progress = Vector::new(moved.x - lifted.x, moved.y - lifted.y, 0.0);
+        if progress.size() < World::MIN_BLOCKED_ADVANCE {
+            world.set_location(owner, start);
+            return false;
+        }
+        if world.is_tilted(owner) {
+            let down = self.max_step_height + 2.0 * Self::MAX_FLOOR_DIST;
+            let found = world
+                .sweep_actor(owner, Vector::new(0.0, 0.0, -down))
+                .filter(|hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z);
+            match (found, world.shape_bottom(owner)) {
+                (Some(hit), Some(bottom)) => {
+                    let rise = bottom - hit.distance - old.height;
+                    if rise > self.max_step_height + Self::ROUNDING_SLACK {
+                        world.set_location(owner, start);
+                        return false;
+                    }
+                    world.move_actor(
+                        owner,
+                        Vector::new(0.0, 0.0, Self::FLOOR_GAP - hit.distance),
+                        true,
+                    );
+                    self.step_found_floor = true;
+                    return true;
+                }
+                _ => self.keeps_velocity = true,
+            }
+        }
         let reach = moved.z - start.z + Self::FLOOR_REACH;
         // It must come to rest on what it stepped onto: a slope too steep to
         // stand on does not count, whatever lies below it.
@@ -871,15 +923,32 @@ impl CharacterMovementComponent {
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         self.velocity = self.next_lateral_velocity(&self.walking_settings(), dt);
+        let velocity = self.velocity;
         let before = world.location(owner);
+        self.step_found_floor = false;
+        // A tilted character that starts the frame with its upright capsule in the
+        // floor (sat on its tilted capsule by last frame's step-up) keeps its
+        // velocity this frame (UE 5.8.4, `tilted.ues` `WR30` and
+        // `tilted_step_reach.ues` `P32_8`, 1.87 and 2.63 cm in: a second frame
+        // without moving; `tilted.ues` `WP20`, 0.34 cm clear of it: one).
+        self.keeps_velocity =
+            world.is_tilted(owner) && Self::find_floor(owner, world).is_some_and(|gap| gap < 0.0);
         self.slide(owner, world, self.velocity * dt, self.velocity * dt);
         // After a blocked move the velocity becomes the ground covered this frame
         // (UE 5.8.4, `conformance/unreal/probes/blocked_walk.ues`: after covering
         // 4.39 cm of a 10 cm move, the next move is (4.39 * 60 + 2048 / 60) / 60 cm,
-        // and after a frame without moving it is 2048 / 60 / 60 cm).
+        // and after a frame without moving it is 2048 / 60 / 60 cm), unless
+        // `keeps_velocity`.
         if self.last_blocker.is_some() && dt > 0.0 && world.is_valid(owner) {
             let moved = world.location(owner) - before;
-            self.velocity = Vector::new(moved.x, moved.y, 0.0) / dt;
+            self.velocity = if self.keeps_velocity {
+                velocity
+            } else {
+                Vector::new(moved.x, moved.y, 0.0) / dt
+            };
+        }
+        if self.step_found_floor {
+            return;
         }
         // Stay on the floor: follow it down a slope or step, or start falling
         // (from the next tick) where there is none within reach.

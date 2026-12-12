@@ -818,6 +818,24 @@ impl World {
         }
     }
 
+    /// Whether the actor's own blocking shape is a capsule that is not upright,
+    /// so that its floor checks (`floor_solid`) see a different shape from the
+    /// one its moves sweep.
+    pub fn is_tilted(&self, id: ActorId) -> bool {
+        match (self.blocking_solid(id), self.floor_solid(id)) {
+            (Some(Solid::Round { a, b, .. }), Some(Solid::Round { a: ua, b: ub, .. })) => {
+                (a - ua).size() > 1e-9 || (b - ub).size() > 1e-9
+            }
+            _ => false,
+        }
+    }
+
+    /// The height of the lowest point of the actor's own blocking shape, as it
+    /// is placed (tilted or not).
+    pub fn shape_bottom(&self, id: ActorId) -> Option<f64> {
+        Some(self.blocking_solid(id)?.aabb().min.z)
+    }
+
     /// A character's floor sweep: the actor's upright shape (`floor_solid`) swept
     /// by `delta` from where it stands. With `grazes_block`, a shape it only
     /// slides along, touching it side on (such as a step's edge passing a
@@ -977,7 +995,7 @@ impl World {
     /// does not move at all (UE 5.8.4, moves of 0.5, 1 and 10 cm: advances of
     /// 0.000399 cm are not made, 0.0005 are, `conformance/unreal/probes/blocked_pullback.ues`;
     /// walking, 0.000347 is not made and 0.000400 is, `blocked_walk.ues`).
-    const MIN_BLOCKED_ADVANCE: f64 = 0.0004;
+    pub(crate) const MIN_BLOCKED_ADVANCE: f64 = 0.0004;
 
     /// `AddActorWorldOffset`. With `sweep`, the actor's first blocking shape is
     /// swept along `delta` and, if something blocks it, the actor stops

@@ -1,0 +1,23 @@
+# Probe: characters (capsule 20,50) rolled 31-34 degrees walking at 5 cm a
+# frame into a wall whose face is at x = 0. Standing upright-high (52.15), the
+# rolled capsule's lowest point is 32.15 - 30 cos(roll) cm above the floor:
+# 6.43 (R31) to 7.28 (R34). Does the frame that reaches the wall sit it 2.15 cm
+# above the floor, i.e. does the step-up's look down reach 6.95 cm below where it
+# started (FLOOR_GAP + 2 * MAX_FLOOR_DIST)? Repeated with MaxStepHeight 30 and 60.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=1000,4000,10 collision=block
+spawn Actor Wall loc=10,0,200 box=10,4000,200 collision=block
+spawn Pawn R31 loc=-60,-3000,52.15 rot=0,0,31 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn R32_5 loc=-60,-2850,52.15 rot=0,0,32.5 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn R32_8 loc=-60,-2700,52.15 rot=0,0,32.8 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn R33_1 loc=-60,-2550,52.15 rot=0,0,33.1 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn R34 loc=-60,-2400,52.15 rot=0,0,34 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn S30R32_8 loc=-60,-2250,52.15 rot=0,0,32.8 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300 MaxStepHeight=30
+spawn Pawn S30R33_1 loc=-60,-2100,52.15 rot=0,0,33.1 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300 MaxStepHeight=30
+spawn Pawn S60R32_8 loc=-60,-1950,52.15 rot=0,0,32.8 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300 MaxStepHeight=60
+spawn Pawn S60R33_1 loc=-60,-1800,52.15 rot=0,0,33.1 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300 MaxStepHeight=60
+spawn Pawn P32_8 loc=-60,-1650,52.15 rot=32.8,0,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn P33_1 loc=-60,-1500,52.15 rot=33.1,0,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn P90S120 loc=-60,-1350,52.15 rot=90,0,0 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=120
+spawn Pawn R60S120 loc=-60,-1200,52.15 rot=0,0,60 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=120
+run 40

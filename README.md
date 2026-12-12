@@ -156,9 +156,8 @@ not "a drop-in replacement for Unreal".
 
 ## Suggested next steps
 
-1. Explain how a tilted character walking into a wall is placed the frame it makes the rest of its
-   move again (open difference 4 in `conformance/unreal/README.md`); what is left of open differences
-   1 and 2 varies with where a lane is and looks like rounding inside Unreal.
+1. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
+   is and looks like rounding inside Unreal.
 2. Rigid bodies: boxes tipping and chattering on contact, several contacts at once, and stacking
    (open difference 5 in `conformance/unreal/README.md`).
 3. A level exporter in the conformance plugin, writing Unreal levels as unrealrs scenes through the
