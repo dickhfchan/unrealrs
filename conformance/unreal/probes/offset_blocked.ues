@@ -1,0 +1,40 @@
+# Probe: blocked_repeat.ues lanes Q7-Q11 (Q9 skips the redo of its blocked move in
+# Unreal) repeated with floor, wall and characters translated by
+# (0,0,0), (20000,0,0), (100000,0,0), (0,20000,0), (0,0,10000).
+set kill_z=-5000
+spawn Actor OFloor loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor OWall loc=10,-2000,200 box=10,4000,200 collision=block
+spawn Pawn OQ7 loc=-79,-4000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn OQ8 loc=-79,-3750,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn OQ9 loc=-79,-3500,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn OQ10 loc=-79,-3250,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn OQ11 loc=-79,-3000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor XFloor loc=20000,0,-10 box=1000,6000,10 collision=block
+spawn Actor XWall loc=20010,-2000,200 box=10,4000,200 collision=block
+spawn Pawn XQ7 loc=19921,-4000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XQ8 loc=19921,-3750,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XQ9 loc=19921,-3500,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XQ10 loc=19921,-3250,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XQ11 loc=19921,-3000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor XXFloor loc=100000,0,-10 box=1000,6000,10 collision=block
+spawn Actor XXWall loc=100010,-2000,200 box=10,4000,200 collision=block
+spawn Pawn XXQ7 loc=99921,-4000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XXQ8 loc=99921,-3750,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XXQ9 loc=99921,-3500,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XXQ10 loc=99921,-3250,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn XXQ11 loc=99921,-3000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor YFloor loc=0,20000,-10 box=1000,6000,10 collision=block
+spawn Actor YWall loc=10,18000,200 box=10,4000,200 collision=block
+spawn Pawn YQ7 loc=-79,16000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn YQ8 loc=-79,16250,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn YQ9 loc=-79,16500,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn YQ10 loc=-79,16750,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn YQ11 loc=-79,17000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Actor ZFloor loc=0,0,9990 box=1000,6000,10 collision=block
+spawn Actor ZWall loc=10,-2000,10200 box=10,4000,200 collision=block
+spawn Pawn ZQ7 loc=-79,-4000,10052.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn ZQ8 loc=-79,-3750,10052.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn ZQ9 loc=-79,-3500,10052.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn ZQ10 loc=-79,-3250,10052.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+spawn Pawn ZQ11 loc=-79,-3000,10052.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=600 Velocity=600,0,0
+run 12

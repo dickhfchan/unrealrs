@@ -1,0 +1,95 @@
+# Probe: edge_repeat.ues lanes A0-A7 and B0-B7 (some jump outward on contact in
+# Unreal, some do not) repeated with both floors and the characters translated by
+# (0,0,0), (20000,0,0), (100000,0,0), (0,20000,0), (0,0,10000).
+set kill_z=-1000
+spawn Actor OTop loc=-300,0,-10 box=300,3000,10 collision=block
+spawn Actor OLow loc=300,0,-210 box=600,3000,10 collision=block
+spawn Pawn OA0 loc=9.91,-2900,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OA1 loc=9.91,-2800,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OA2 loc=9.91,-2700,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OA3 loc=9.91,-2600,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OA4 loc=9.91,-2500,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OA5 loc=9.91,-2400,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OA6 loc=9.91,-2300,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OA7 loc=9.91,-2200,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB0 loc=9.88,-2100,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB1 loc=9.88,-2000,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB2 loc=9.88,-1900,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB3 loc=9.88,-1800,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB4 loc=9.88,-1700,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB5 loc=9.88,-1600,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB6 loc=9.88,-1500,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn OB7 loc=9.88,-1400,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Actor XTop loc=19700,0,-10 box=300,3000,10 collision=block
+spawn Actor XLow loc=20300,0,-210 box=600,3000,10 collision=block
+spawn Pawn XA0 loc=20009.91,-2900,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XA1 loc=20009.91,-2800,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XA2 loc=20009.91,-2700,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XA3 loc=20009.91,-2600,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XA4 loc=20009.91,-2500,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XA5 loc=20009.91,-2400,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XA6 loc=20009.91,-2300,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XA7 loc=20009.91,-2200,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB0 loc=20009.88,-2100,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB1 loc=20009.88,-2000,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB2 loc=20009.88,-1900,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB3 loc=20009.88,-1800,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB4 loc=20009.88,-1700,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB5 loc=20009.88,-1600,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB6 loc=20009.88,-1500,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XB7 loc=20009.88,-1400,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Actor XXTop loc=99700,0,-10 box=300,3000,10 collision=block
+spawn Actor XXLow loc=100300,0,-210 box=600,3000,10 collision=block
+spawn Pawn XXA0 loc=100009.91,-2900,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXA1 loc=100009.91,-2800,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXA2 loc=100009.91,-2700,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXA3 loc=100009.91,-2600,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXA4 loc=100009.91,-2500,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXA5 loc=100009.91,-2400,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXA6 loc=100009.91,-2300,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXA7 loc=100009.91,-2200,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB0 loc=100009.88,-2100,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB1 loc=100009.88,-2000,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB2 loc=100009.88,-1900,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB3 loc=100009.88,-1800,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB4 loc=100009.88,-1700,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB5 loc=100009.88,-1600,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB6 loc=100009.88,-1500,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn XXB7 loc=100009.88,-1400,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Actor YTop loc=-300,20000,-10 box=300,3000,10 collision=block
+spawn Actor YLow loc=300,20000,-210 box=600,3000,10 collision=block
+spawn Pawn YA0 loc=9.91,17100,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YA1 loc=9.91,17200,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YA2 loc=9.91,17300,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YA3 loc=9.91,17400,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YA4 loc=9.91,17500,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YA5 loc=9.91,17600,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YA6 loc=9.91,17700,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YA7 loc=9.91,17800,43.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB0 loc=9.88,17900,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB1 loc=9.88,18000,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB2 loc=9.88,18100,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB3 loc=9.88,18200,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB4 loc=9.88,18300,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB5 loc=9.88,18400,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB6 loc=9.88,18500,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn YB7 loc=9.88,18600,43.6945 capsule=10,50 collision=block walk=0,0
+spawn Actor ZTop loc=-300,0,9990 box=300,3000,10 collision=block
+spawn Actor ZLow loc=300,0,9790 box=600,3000,10 collision=block
+spawn Pawn ZA0 loc=9.91,-2900,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZA1 loc=9.91,-2800,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZA2 loc=9.91,-2700,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZA3 loc=9.91,-2600,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZA4 loc=9.91,-2500,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZA5 loc=9.91,-2400,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZA6 loc=9.91,-2300,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZA7 loc=9.91,-2200,10043.4886 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB0 loc=9.88,-2100,10043.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB1 loc=9.88,-2000,10043.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB2 loc=9.88,-1900,10043.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB3 loc=9.88,-1800,10043.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB4 loc=9.88,-1700,10043.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB5 loc=9.88,-1600,10043.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB6 loc=9.88,-1500,10043.6945 capsule=10,50 collision=block walk=0,0
+spawn Pawn ZB7 loc=9.88,-1400,10043.6945 capsule=10,50 collision=block walk=0,0
+run 8

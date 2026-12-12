@@ -1,0 +1,76 @@
+# Probe: floor_band_top.ues lanes A (1000 x 6000 floor) and B (3000 x 3000 floor)
+# repeated with the whole layout (floor and characters) translated by
+# (0,0,0), (20000,0,0), (100000,0,0), (0,20000,0), (0,0,10000): does the tie at
+# 2.4 cm depend on absolute world position (single-precision rounding)?
+set kill_z=-1000
+spawn Actor OFloorA loc=0,0,-10 box=1000,6000,10 collision=block
+spawn Actor OFloorB loc=5000,0,-10 box=3000,3000,10 collision=block
+spawn Pawn OAS2_39 loc=-500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn OAW2_39 loc=-500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn OAS2_4 loc=-500,-400,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn OAW2_4 loc=-500,-350,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn OAS2_41 loc=-500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn OAW2_41 loc=-500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn OBS2_39 loc=4500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn OBW2_39 loc=4500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn OBS2_4 loc=4500,-400,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn OBW2_4 loc=4500,-350,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn OBS2_41 loc=4500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn OBW2_41 loc=4500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Actor XFloorA loc=20000,0,-10 box=1000,6000,10 collision=block
+spawn Actor XFloorB loc=25000,0,-10 box=3000,3000,10 collision=block
+spawn Pawn XAS2_39 loc=19500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XAW2_39 loc=19500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XAS2_4 loc=19500,-400,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XAW2_4 loc=19500,-350,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XAS2_41 loc=19500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XAW2_41 loc=19500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XBS2_39 loc=24500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XBW2_39 loc=24500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XBS2_4 loc=24500,-400,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XBW2_4 loc=24500,-350,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XBS2_41 loc=24500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XBW2_41 loc=24500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Actor XXFloorA loc=100000,0,-10 box=1000,6000,10 collision=block
+spawn Actor XXFloorB loc=105000,0,-10 box=3000,3000,10 collision=block
+spawn Pawn XXAS2_39 loc=99500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XXAW2_39 loc=99500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XXAS2_4 loc=99500,-400,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XXAW2_4 loc=99500,-350,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XXAS2_41 loc=99500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XXAW2_41 loc=99500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XXBS2_39 loc=104500,-500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XXBW2_39 loc=104500,-450,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XXBS2_4 loc=104500,-400,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XXBW2_4 loc=104500,-350,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn XXBS2_41 loc=104500,-300,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn XXBW2_41 loc=104500,-250,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Actor YFloorA loc=0,20000,-10 box=1000,6000,10 collision=block
+spawn Actor YFloorB loc=5000,20000,-10 box=3000,3000,10 collision=block
+spawn Pawn YAS2_39 loc=-500,19500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn YAW2_39 loc=-500,19550,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn YAS2_4 loc=-500,19600,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn YAW2_4 loc=-500,19650,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn YAS2_41 loc=-500,19700,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn YAW2_41 loc=-500,19750,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn YBS2_39 loc=4500,19500,52.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn YBW2_39 loc=4500,19550,52.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn YBS2_4 loc=4500,19600,52.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn YBW2_4 loc=4500,19650,52.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn YBS2_41 loc=4500,19700,52.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn YBW2_41 loc=4500,19750,52.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Actor ZFloorA loc=0,0,9990 box=1000,6000,10 collision=block
+spawn Actor ZFloorB loc=5000,0,9990 box=3000,3000,10 collision=block
+spawn Pawn ZAS2_39 loc=-500,-500,10052.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn ZAW2_39 loc=-500,-450,10052.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn ZAS2_4 loc=-500,-400,10052.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn ZAW2_4 loc=-500,-350,10052.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn ZAS2_41 loc=-500,-300,10052.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn ZAW2_41 loc=-500,-250,10052.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn ZBS2_39 loc=4500,-500,10052.39 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn ZBW2_39 loc=4500,-450,10052.39 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn ZBS2_4 loc=4500,-400,10052.4 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn ZBW2_4 loc=4500,-350,10052.4 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+spawn Pawn ZBS2_41 loc=4500,-300,10052.41 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=60
+spawn Pawn ZBW2_41 loc=4500,-250,10052.41 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=60
+run 10

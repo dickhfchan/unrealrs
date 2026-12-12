@@ -114,6 +114,7 @@ spawning it), and floor hits while pressing on the cylinder, which unrealrs sees
 | `tilted_land.ues` | 10/50, 20/50 and 30/50 capsules pitched 20–90° falling onto a floor | a falling character lands only if it touches the floor less than its radius out from its axis: 20/50 pitched 40° (19.28 cm out) lands and stands up to 52.15, pitched 45° (21.21) does not, falls on, and lies 0.1 cm above the floor; 10/50 at 20° (13.7 of 10) does not; 30/50 at 90° (20 of 30) does |
 | `tilted_buried.ues`, `tilted_buried_sizes.ues` | characters lying on a floor (pitch 90) whose upright capsule would be buried, radii 5–40 | each floor check lifts them by at most their radius plus 2.15 cm (7.15 for radius 5, 12.15 for 10, 22.15 for 20, 32.15 for 30), two checks on the first frame, until the upright capsule stands 2.15 cm above the floor |
 | `edge_repeat.ues` | `edge_limit_fine.ues` lanes `R10_in0_09` and `R10_in0_12` repeated at 24 places along the edge | the same fall gives different results at different places: 9 of 24 lanes are pushed 0.27–0.29 cm out along the contact normal on the contact frame, and the outward speed after it ranges 8.67–10.5 cm/s (unrealrs: 8.66 and 9.97) |
+| `offset_band.ues`, `offset_blocked.ues`, `offset_edge.ues` | `floor_band_top.ues` lanes A and B, `blocked_repeat.ues` `Q7`–`Q11` and `edge_repeat.ues` `A*`/`B*`, each layout (floors, walls and characters) repeated translated by (0, 0, 0), (20000, 0, 0), (100000, 0, 0), (0, 20000, 0) and (0, 0, 10000) | the outcome does not depend on absolute position: every lane repeats the untranslated one to 0.0000 cm at every offset, including x = 100000 where single precision would round positions to 0.008 cm, with one exception: `Q9` skips the redo of its blocked move at the first four offsets but makes it at z + 10000 |
 
 These are observations of a black box: unrealrs is clean-room (see the top-level README), so its
 behaviour is designed from recordings like these and from public documentation, not engine source.
@@ -153,6 +154,9 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/ledges.ues` | 0.0001 cm | none |
 | `probes/edges.ues` | 0.04 cm | 12 (`P19_9`, falling past the edge, open difference 2) |
 | `probes/edge_repeat.ues` | 0.30 cm | 4 (rounding in Unreal, open difference 2) |
+| `probes/offset_band.ues` | 0.25 cm | 1 (`floor_band_top.ues`'s tie at 2.4 cm, at every offset) |
+| `probes/offset_blocked.ues` | 0.81 cm | 6 (`Q9`, open difference 1, except at z + 10000) |
+| `probes/offset_edge.ues` | 0.30 cm | 4 (`edge_repeat.ues`'s lanes, identically at every offset) |
 | `probes/edge_limit.ues` | 0 | none |
 | `probes/step_up.ues` | 0.03 cm | 129 (`H30` falling off the far end of the floor, open difference 2) |
 | `probes/step_fail.ues` | 0.0004 cm | none |
@@ -235,6 +239,18 @@ Open differences:
    cm/s for `R10_in0_09`, where unrealrs gives 8.66. It looks like the precision of Unreal's contact
    normal (its height component varies by about 0.01) and an occasional push out of a contact it
    finds itself inside, neither of which unrealrs reproduces: up to 0.43 cm after 20 frames.
+   **Not single-precision world coordinates.** One explanation for these place-dependent results
+   (here and in open difference 1) would be collision queries run in 32-bit floats in world space.
+   Measured against it: translating whole layouts by up to 100000 cm (`offset_*.ues`) changes
+   nothing, to 0.0000 cm, in the floor-band tie, the edge falls (the same lanes jump by the same
+   amounts) or `Q9`, where single precision at x = 100000 (steps of 0.008 cm) would have moved every
+   lane; and rounding unrealrs's collision inputs (shape positions and sweep vectors) to f32 left
+   every one of these scenes unchanged while breaking `floor_reach.ues` (45 cm, its 47.4/47.5 cm
+   limit). What the lanes depend on is where they are relative to the shapes they touch: the
+   floor's size for the 2.4 cm tie (same local position, different outcome on 1000 × 6000 and
+   3000 × 3000 floors), the place along the edge or wall for the others. The one change seen,
+   `Q9` making its redo when its layout is raised 10000 cm suggests a knife-edge tie that the
+   double-precision rounding of heights can flip, not single-precision positions. Not modelled.
 3. **Projectiles and KillZ.** Characters are destroyed the frame after the one that carries them below
    `kill_z` (`walk.ues`: frame 216), and unrealrs does the same. No recorded scene has carried a
    projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.
