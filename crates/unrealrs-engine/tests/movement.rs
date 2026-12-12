@@ -1499,3 +1499,61 @@ fn a_character_walking_onto_a_ramp_hits_it_once() {
         .collect();
     assert_eq!(hits, vec![98]);
 }
+
+#[test]
+fn a_character_is_not_stepped_up_onto() {
+    // UE 5.8.4, character_block.ues `P124`/`C124`: walking into a standing
+    // character, the blocked move stops one pull-back short (22.99); a static
+    // capsule of the same size is pressed up to again by the step-up (23.5909).
+    let lane = |obstacle: &str, walk: &str| {
+        let s = scripted(&format!(
+            "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+             spawn Pawn W loc=-100,0,52.15 capsule=20,50 collision=block walk=0,0\n\
+             spawn {obstacle} B loc=64,0,52.15 capsule=20,50 collision=block{walk}\n\
+             run 5\n\
+             input W walk=1,0\n\
+             run 21"
+        ));
+        place(&s, "W").0.x
+    };
+    let pawn = lane("Pawn", " walk=0,0");
+    let actor = lane("Actor", "");
+    assert!((pawn - 22.99).abs() < 1e-3, "{pawn}");
+    assert!((actor - 23.5909).abs() < 1e-3, "{actor}");
+}
+
+#[test]
+fn a_blocked_move_along_a_ledge_is_undone() {
+    // UE 5.8.4, character_block.ues `KP60`: bCanWalkOffLedges=false walking at 45
+    // degrees along its ledge into a standing character; each move along the
+    // ledge that the character blocks is undone, and it starts from rest again.
+    let s = scripted(
+        "set kill_z=-1000\n\
+         spawn Actor Top loc=-300,100,-10 box=300,200,10 collision=block\n\
+         spawn Pawn K loc=-40,0,52.15 capsule=20,50 collision=block walk=0,0 \
+         bCanWalkOffLedges=false\n\
+         spawn Pawn B loc=-5,100,52.15 capsule=20,50 collision=block walk=0,0\n\
+         run 5\n\
+         input K walk=0.7071,0.7071\n\
+         run 25",
+    );
+    let at = place(&s, "K").0;
+    assert!(
+        close(at, Vector::new(19.6377, 68.4393, 35.9397), 1e-3),
+        "{at:?}"
+    );
+}
+
+#[test]
+fn an_edge_must_be_0_15_cm_inside_the_rim_to_hold_a_character() {
+    // UE 5.8.4, character_block.ues `E0_149` falls, `E0_15` stands.
+    let s = scripted(
+        "set kill_z=-1000\n\
+         spawn Actor Top loc=-300,0,-10 box=300,300,10 collision=block\n\
+         spawn Pawn Out loc=19.8510,-100,34.5868 capsule=20,50 collision=block walk=0,0\n\
+         spawn Pawn In loc=19.8500,100,34.5949 capsule=20,50 collision=block walk=0,0\n\
+         run 10",
+    );
+    assert!(place(&s, "Out").0.z < 30.0);
+    assert!((place(&s, "In").0.z - 34.5949).abs() < 1e-3);
+}

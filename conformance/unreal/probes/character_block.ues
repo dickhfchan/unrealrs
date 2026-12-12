@@ -1,0 +1,105 @@
+# Characters walking into other characters, and along a ledge into something.
+# P*: a 20/50 character walking +x from rest into a standing 20/50 character
+# (Pawn) or a static 20/50 capsule (Actor, C*) starting `gap` cm apart.
+# K*: bCanWalkOffLedges=false walking at 45 degrees along the edge of a platform
+# (edge x = 0) into a box wall (KW*) or a standing character (KP*) on the platform.
+# E*: at rest on an edge `in` cm inside the rim of a 20/50 capsule (edge_limit_fine).
+set kill_z=-1000
+spawn Actor Floor loc=0,-2000,-10 box=1000,1000,10 collision=block
+spawn Pawn P30 loc=-100,-2900,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P30_B loc=-30,-2900,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C30 loc=-100,-2750,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C30_B loc=-30,-2750,52.15 capsule=20,50 collision=block
+spawn Pawn P60 loc=-100,-2600,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P60_B loc=0,-2600,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C60 loc=-100,-2450,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C60_B loc=0,-2450,52.15 capsule=20,50 collision=block
+spawn Pawn P90 loc=-100,-2300,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P90_B loc=30,-2300,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C90 loc=-100,-2150,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C90_B loc=30,-2150,52.15 capsule=20,50 collision=block
+spawn Pawn P121 loc=-100,-2000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P121_B loc=61,-2000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C121 loc=-100,-1850,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C121_B loc=61,-1850,52.15 capsule=20,50 collision=block
+spawn Pawn P117 loc=-100,-1750,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P117_B loc=57,-1750,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C117 loc=-100,-1700,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C117_B loc=57,-1700,52.15 capsule=20,50 collision=block
+spawn Pawn P118 loc=-100,-1650,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P118_B loc=58,-1650,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C118 loc=-100,-1600,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C118_B loc=58,-1600,52.15 capsule=20,50 collision=block
+spawn Pawn P119 loc=-100,-1550,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P119_B loc=59,-1550,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C119 loc=-100,-1500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C119_B loc=59,-1500,52.15 capsule=20,50 collision=block
+spawn Pawn P120 loc=-100,-1450,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P120_B loc=60,-1450,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C120 loc=-100,-1400,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C120_B loc=60,-1400,52.15 capsule=20,50 collision=block
+spawn Pawn P122 loc=-100,-1350,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P122_B loc=62,-1350,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C122 loc=-100,-1300,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C122_B loc=62,-1300,52.15 capsule=20,50 collision=block
+spawn Pawn P123 loc=-100,-1250,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P123_B loc=63,-1250,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C123 loc=-100,-1200,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C123_B loc=63,-1200,52.15 capsule=20,50 collision=block
+spawn Pawn P124 loc=-100,-1150,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn P124_B loc=64,-1150,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn C124 loc=-100,-1100,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor C124_B loc=64,-1100,52.15 capsule=20,50 collision=block
+spawn Actor Top_KW40 loc=-300,100,-10 box=300,200,10 collision=block
+spawn Actor Low_KW40 loc=300,100,-210 box=300,200,10 collision=block
+spawn Pawn KW40 loc=-40,0,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false
+spawn Actor Wall_KW40 loc=-10,60,100 box=40,10,100 collision=block
+spawn Actor Top_KW80 loc=-300,600,-10 box=300,200,10 collision=block
+spawn Actor Low_KW80 loc=300,600,-210 box=300,200,10 collision=block
+spawn Pawn KW80 loc=-40,500,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false
+spawn Actor Wall_KW80 loc=-10,600,100 box=40,10,100 collision=block
+spawn Actor Top_KP60 loc=-300,1100,-10 box=300,200,10 collision=block
+spawn Actor Low_KP60 loc=300,1100,-210 box=300,200,10 collision=block
+spawn Pawn KP60 loc=-40,1000,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false
+spawn Pawn Pawn_KP60 loc=-5,1100,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Top_KP90 loc=-300,1600,-10 box=300,200,10 collision=block
+spawn Actor Low_KP90 loc=300,1600,-210 box=300,200,10 collision=block
+spawn Pawn KP90 loc=-40,1500,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false
+spawn Pawn Pawn_KP90 loc=-5,1630,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Top_E loc=-300,3000,-10 box=300,600,10 collision=block
+spawn Actor Low_E loc=300,3000,-210 box=300,600,10 collision=block
+spawn Pawn E0_144 loc=19.8560,2500,34.5457 capsule=20,50 collision=block walk=0,0
+spawn Pawn E0_146 loc=19.8540,2650,34.5622 capsule=20,50 collision=block walk=0,0
+spawn Pawn E0_147 loc=19.8530,2800,34.5704 capsule=20,50 collision=block walk=0,0
+spawn Pawn E0_148 loc=19.8520,2950,34.5786 capsule=20,50 collision=block walk=0,0
+spawn Pawn E0_149 loc=19.8510,3100,34.5868 capsule=20,50 collision=block walk=0,0
+spawn Pawn E0_15 loc=19.8500,3250,34.5949 capsule=20,50 collision=block walk=0,0
+spawn Pawn E0_152 loc=19.8480,3400,34.6111 capsule=20,50 collision=block walk=0,0
+run 5
+input P30 walk=1,0
+input C30 walk=1,0
+input P60 walk=1,0
+input C60 walk=1,0
+input P90 walk=1,0
+input C90 walk=1,0
+input P121 walk=1,0
+input C121 walk=1,0
+input P117 walk=1,0
+input C117 walk=1,0
+input P118 walk=1,0
+input C118 walk=1,0
+input P119 walk=1,0
+input C119 walk=1,0
+input P120 walk=1,0
+input C120 walk=1,0
+input P122 walk=1,0
+input C122 walk=1,0
+input P123 walk=1,0
+input C123 walk=1,0
+input P124 walk=1,0
+input C124 walk=1,0
+input KW40 walk=0.7071,0.7071
+input KW80 walk=0.7071,0.7071
+input KP60 walk=0.7071,0.7071
+input KP90 walk=0.7071,0.7071
+run 60

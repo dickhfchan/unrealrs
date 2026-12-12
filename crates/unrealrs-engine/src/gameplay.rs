@@ -592,6 +592,9 @@ pub struct CharacterMovementComponent {
     /// character's step-up found no floor below its tilted shape (see `step_up`),
     /// or it started the frame with its upright capsule in the floor (see `walk`).
     keeps_velocity: bool,
+    /// The moves being made report no hits: a move along a ledge, which is
+    /// undone if anything blocks it (see `move_along_ledge`).
+    silent: bool,
 }
 
 impl Default for CharacterMovementComponent {
@@ -635,6 +638,7 @@ impl Default for CharacterMovementComponent {
             started: false,
             step_found_floor: false,
             keeps_velocity: false,
+            silent: false,
         }
     }
 }
@@ -658,8 +662,10 @@ impl CharacterMovementComponent {
     /// A character stands on the edge of a walkable surface, however steep the
     /// contact with its rounded bottom, if the edge is at least this far (cm)
     /// inside the rim of its capsule, horizontally (UE 5.8.4, capsule radii 10,
-    /// 20 and 40: 0.15 stands, 0.14 falls; `conformance/unreal/probes/edge_limit*.ues`).
-    const EDGE_INSET: f64 = 0.145;
+    /// 20 and 40: 0.15 stands, 0.14 falls, `conformance/unreal/probes/edge_limit*.ues`;
+    /// a 20/50 capsule, 0.149 falls, `character_block.ues` `E*`; the corner of a
+    /// platform 0.151 in holds and 0.1482 does not, `ledge_settings.ues` `NLdiag`).
+    const EDGE_INSET: f64 = 0.1495;
     /// How far (cm) the surface past an edge contact may be from the contact's
     /// height and still count as the surface the edge belongs to.
     const EDGE_SURFACE_TOLERANCE: f64 = 1.0;
@@ -1011,7 +1017,7 @@ impl CharacterMovementComponent {
                 // `events.ues` `Bumper`); but walking up the slope it already
                 // stands on is not (UE 5.8.4, an exported level's 15 degree ramp:
                 // only the frame it walks onto the ramp hits it).
-                if self.falling || !self.walks_along_floor(&hit) {
+                if !self.silent && (self.falling || !self.walks_along_floor(&hit)) {
                     world.notify_hit(owner, &hit);
                 }
             }
@@ -1044,8 +1050,15 @@ impl CharacterMovementComponent {
                 remaining * (1.0 - hit.time)
             };
             // A step-up makes the rest of the blocked move, so the climb loses none of it.
+            // A character is not stepped up onto: walking into one, the rest of the
+            // move only slides along it (UE 5.8.4, `character_block.ues` `P*`: walking
+            // into a standing character stops one pull-back short, where a static
+            // capsule (`C*`) is pressed up to again; `ledge_settings.ues` `NLdiag`).
             if !self.falling
                 && hit.normal.z < Self::WALKABLE_FLOOR_Z
+                && world
+                    .component::<CharacterMovementComponent>(hit.actor)
+                    .is_none()
                 && self.step_up(owner, world, left)
             {
                 break;
@@ -1181,7 +1194,9 @@ impl CharacterMovementComponent {
                         Vector::new(0.0, 0.0, Self::FLOOR_GAP - hit.distance),
                         true,
                     );
-                    world.notify_hit(owner, &hit);
+                    if !self.silent {
+                        world.notify_hit(owner, &hit);
+                    }
                     self.step_found_floor = true;
                     return true;
                 }
@@ -1209,7 +1224,7 @@ impl CharacterMovementComponent {
                 // hits the floor).
                 if let Some(hit) = world
                     .sweep_actor(owner, Vector::new(0.0, 0.0, -Self::FLOOR_REACH))
-                    .filter(|_| hits_floor)
+                    .filter(|_| hits_floor && !self.silent)
                 {
                     world.notify_hit(owner, &hit);
                 }
@@ -1273,7 +1288,7 @@ impl CharacterMovementComponent {
                 // The move is undone and made along the ledge instead (UE 5.8.4,
                 // `ledge_settings.ues`; crouched, `crouch.ues` `Ledge`).
                 world.set_location(owner, before);
-                self.move_along_ledge(owner, world, self.velocity * dt, dt);
+                self.move_along_ledge(owner, world, velocity * dt, dt);
             }
             None => {
                 self.falling = true;
@@ -1292,6 +1307,13 @@ impl CharacterMovementComponent {
     /// 19.3156 cm past it, the last move that kept a floor, and each later move
     /// is undone again; `ledge_angle.ues`: walking at 45 degrees to the edge it
     /// slides along it, the next frame's velocity being that slide).
+    ///
+    /// `delta` is the frame's whole move, at the velocity before the undone move
+    /// was blocked. A move along the ledge that anything blocks is undone too,
+    /// with its hits, and the character stops (UE 5.8.4, `character_block.ues`
+    /// `KW*`, `KP*`: walking at 45 degrees along a ledge into a wall or a
+    /// standing character, it stays where it was each frame, from rest again;
+    /// `ledge_settings.ues` `NLdiag`).
     fn move_along_ledge(&mut self, owner: ActorId, world: &mut World, delta: Vector, dt: f64) {
         let before = world.location(owner);
         let across = self
@@ -1305,12 +1327,16 @@ impl CharacterMovementComponent {
             _ => Vector::ZERO,
         };
         if along.size() > 1e-9 && dt > 0.0 {
+            self.silent = true;
             self.slide(owner, world, along, along);
-            if let Some(floor) = self.find_floor(owner, world) {
-                Self::keep_floor_gap(owner, world, floor.gap);
-                let moved = world.location(owner) - before;
-                self.velocity = Vector::new(moved.x, moved.y, 0.0) / dt;
-                return;
+            self.silent = false;
+            if self.last_blocker.is_none() {
+                if let Some(floor) = self.find_floor(owner, world) {
+                    Self::keep_floor_gap(owner, world, floor.gap);
+                    let moved = world.location(owner) - before;
+                    self.velocity = Vector::new(moved.x, moved.y, 0.0) / dt;
+                    return;
+                }
             }
             world.set_location(owner, before);
         }
