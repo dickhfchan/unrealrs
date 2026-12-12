@@ -909,7 +909,7 @@ impl World {
     pub fn round_radius(&self, id: ActorId) -> Option<f64> {
         match self.blocking_solid(id)? {
             Solid::Round { radius, .. } => Some(radius),
-            Solid::Box { .. } => None,
+            Solid::Box { .. } | Solid::Convex { .. } => None,
         }
     }
 
@@ -930,7 +930,7 @@ impl World {
             Solid::Round { a, b, radius } => {
                 Some(a.z.min(b.z) - hit.distance - hit.normal.z * radius)
             }
-            Solid::Box { .. } => None,
+            Solid::Box { .. } | Solid::Convex { .. } => None,
         }
     }
 

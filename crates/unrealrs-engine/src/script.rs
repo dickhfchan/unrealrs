@@ -2,7 +2,7 @@
 
 use unrealrs_core::{Rotator, Transform, Value, Vector};
 
-use crate::collision::CollisionResponse;
+use crate::collision::{CollisionResponse, Shape};
 use crate::gameplay::{CharacterMovementComponent, ProjectileMovementComponent, ShapeComponent};
 use crate::physics::RigidBodyComponent;
 use crate::world::World;
@@ -13,7 +13,8 @@ One command per line; # starts a comment.
     set gravity_z=<cm/s2> kill_z=<cm>
     gamemode <Class> [pawn=<Class>]
     spawn <Class> [Name] [loc=x,y,z] [rot=pitch,yaw,roll] [scale=s|x,y,z]
-          [radius=<cm> | box=hx,hy,hz | capsule=<radius>,<halfheight>]
+          [radius=<cm> | box=hx,hy,hz | capsule=<radius>,<halfheight>
+           | convex=x,y,z;x,y,z;...]   a convex hull of four or more points
           [collision=overlap|block|ignore]      default overlap
           [vel=x,y,z] [gravity=<scale>] [bounce=<bounciness>]   projectile movement
           [walk=x,y]     character movement (needs a blocking shape); x,y is the
@@ -24,7 +25,7 @@ One command per line; # starts a comment.
     attach <Child> <Parent>
     spawn ... physics=true [vel=x,y,z] [angvel=x,y,z] [mass=kg] [friction=] [restitution=]
           [damping=] [angdamping=]   a simulated rigid body on its shape (collision=block)
-    add <Actor> <Name> radius=|box=|capsule= [loc=] [rot=] [scale=] [collision=]
+    add <Actor> <Name> radius=|box=|capsule=|convex= [loc=] [rot=] [scale=] [collision=]
           [parent=<Name>]       another shape on the actor, relative to the actor or
                                 to its shape <Name>; recorded as <Actor>.<Name>
     destroy <Name>
@@ -139,6 +140,9 @@ fn shape_arg(key: &str, value: &str) -> Result<Option<ShapeComponent>, String> {
             }
             ShapeComponent::capsule(r, h)
         }
+        "convex" => ShapeComponent::new(Shape::Convex(std::sync::Arc::new(
+            crate::gameplay::parse_convex_points(value)?,
+        ))),
         _ => return Ok(None),
     }))
 }

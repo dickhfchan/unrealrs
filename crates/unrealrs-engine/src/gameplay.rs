@@ -2,7 +2,9 @@
 
 use unrealrs_core::{PropertyType, Rotator, Transform, Value, Vector};
 
-use crate::collision::{CollisionResponse, Shape};
+use std::sync::Arc;
+
+use crate::collision::{CollisionResponse, Hull, Shape};
 use crate::world::{ActorId, Behavior, Component, Hit, World};
 
 /// A class with no overridden events (`AActor`, `APawn`, `APlayerStart`, ...).
@@ -148,6 +150,34 @@ impl ShapeComponent {
     }
 }
 
+/// A hull's corners as `x,y,z;x,y,z;...`, the form `convex=` takes.
+pub fn convex_points(hull: &Hull) -> String {
+    hull.points()
+        .iter()
+        .map(|p| format!("{},{},{}", p.x, p.y, p.z))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// The hull of points written as `x,y,z;x,y,z;...`.
+pub fn parse_convex_points(text: &str) -> Result<Hull, String> {
+    let mut points = Vec::new();
+    for corner in text.split(';').filter(|c| !c.trim().is_empty()) {
+        let xyz: Vec<f64> = corner
+            .split(',')
+            .map(|n| n.trim().parse::<f64>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| format!("convex: expected x,y,z;x,y,z;..., got '{corner}'"))?;
+        match xyz[..] {
+            [x, y, z] if x.is_finite() && y.is_finite() && z.is_finite() => {
+                points.push(Vector::new(x, y, z))
+            }
+            _ => return Err(format!("convex: expected x,y,z, got '{corner}'")),
+        }
+    }
+    Hull::new(&points)
+}
+
 fn positive(value: &Value) -> Option<f64> {
     f64::from_value(value).filter(|f| *f > 0.0)
 }
@@ -158,11 +188,13 @@ impl Component for ShapeComponent {
             Shape::Sphere { .. } => "SphereComponent",
             Shape::Box { .. } => "BoxComponent",
             Shape::Capsule { .. } => "CapsuleComponent",
+            Shape::Convex(_) => "ConvexComponent",
         }
     }
 
     fn properties(&self) -> Vec<(&'static str, Value)> {
         let mut list = match self.shape {
+            Shape::Convex(ref hull) => vec![("ConvexPoints", Value::Str(convex_points(hull)))],
             Shape::Sphere { radius } => vec![("SphereRadius", Value::Float(radius))],
             Shape::Box { half_extent } => vec![("BoxExtent", Value::Vector(half_extent))],
             Shape::Capsule {
@@ -200,6 +232,9 @@ impl Component for ShapeComponent {
             ("CapsuleHalfHeight", Shape::Capsule { half_height, .. }) => {
                 positive(value).map(|v| *half_height = v)
             }
+            ("ConvexPoints", Shape::Convex(hull)) => String::from_value(value)
+                .and_then(|text| parse_convex_points(&text).ok())
+                .map(|h| *hull = Arc::new(h)),
             ("BoxExtent", Shape::Box { half_extent }) => Vector::from_value(value)
                 .filter(|v| v.x > 0.0 && v.y > 0.0 && v.z > 0.0)
                 .map(|v| *half_extent = v),
@@ -664,7 +699,9 @@ impl CharacterMovementComponent {
         let Some(Shape::Capsule {
             radius,
             half_height,
-        }) = world.component::<ShapeComponent>(owner).map(|s| s.shape)
+        }) = world
+            .component::<ShapeComponent>(owner)
+            .map(|s| s.shape.clone())
         else {
             return;
         };

@@ -1,11 +1,162 @@
-//! Collision geometry: sphere, box and capsule shapes, overlap tests,
-//! line traces and sphere sweeps. All queries are exact except
+//! Collision geometry: sphere, box, capsule and convex hull shapes, overlap
+//! tests, line traces and sphere sweeps. All queries are exact except
 //! segment-versus-box distance, which is found by a convex 1-D search.
+
+use std::sync::Arc;
 
 use unrealrs_core::{Transform, Vector};
 
+/// A convex hull, as a static mesh's convex collision elements are: its corner
+/// points, with the directions of its faces and edges worked out once.
+#[derive(Debug, PartialEq)]
+pub struct Hull {
+    points: Vec<Vector>,
+    /// Outward unit normals, one per face.
+    normals: Vec<Vector>,
+    /// Unit directions of its edges, one per direction (either sense).
+    edges: Vec<Vector>,
+    volume: f64,
+}
+
+impl Hull {
+    /// The hull of `points` (at least four, not all in one plane). Points
+    /// inside it are dropped.
+    pub fn new(points: &[Vector]) -> Result<Hull, String> {
+        if points.len() < 4 {
+            return Err("convex: needs at least four points".into());
+        }
+        let reach = points.iter().fold(0.0_f64, |m, p| m.max(p.size())).max(1.0);
+        let eps = 1e-7 * reach;
+        let mut normals: Vec<Vector> = Vec::new();
+        let mut faces: Vec<(Vector, Vec<Vector>)> = Vec::new();
+        let n = points.len();
+        for i in 0..n {
+            for j in i + 1..n {
+                for k in j + 1..n {
+                    let (a, b, c) = (points[i], points[j], points[k]);
+                    let cross = (b - a).cross(c - a);
+                    if cross.size() <= eps * reach {
+                        continue;
+                    }
+                    let mut normal = cross / cross.size();
+                    let side = |p: &Vector| (*p - a).dot(normal);
+                    let (low, high) = points.iter().fold((0.0_f64, 0.0_f64), |(l, h), p| {
+                        (l.min(side(p)), h.max(side(p)))
+                    });
+                    if high > eps && low < -eps {
+                        continue;
+                    }
+                    if high > eps {
+                        normal = -normal;
+                    }
+                    if normals.iter().any(|m| m.dot(normal) > 1.0 - 1e-9) {
+                        continue;
+                    }
+                    let on_face: Vec<Vector> = points
+                        .iter()
+                        .copied()
+                        .filter(|p| (*p - a).dot(normal).abs() <= eps)
+                        .collect();
+                    normals.push(normal);
+                    faces.push((normal, on_face));
+                }
+            }
+        }
+        if faces.len() < 4 {
+            return Err("convex: the points must not all lie in one plane".into());
+        }
+        let mut edges: Vec<Vector> = Vec::new();
+        let mut volume = 0.0;
+        let mut used: Vec<Vector> = Vec::new();
+        for (normal, on_face) in &faces {
+            // The face's outline: the 2-D hull of its points, corners only.
+            let mid = on_face.iter().fold(Vector::ZERO, |s, p| s + *p) / on_face.len() as f64;
+            let far = on_face
+                .iter()
+                .copied()
+                .max_by(|a, b| (*a - mid).size().total_cmp(&(*b - mid).size()))
+                .unwrap_or(mid);
+            let u = (far - mid) / (far - mid).size().max(1e-300);
+            let v = normal.cross(u);
+            let ring = outline(on_face, mid, u, v, eps);
+            let mut area = 0.0;
+            for w in 0..ring.len() {
+                let (p, q) = (ring[w], ring[(w + 1) % ring.len()]);
+                area += (p - mid).cross(q - mid).dot(*normal) * 0.5;
+                let e = q - p;
+                if e.size() > eps {
+                    let e = e / e.size();
+                    if !edges.iter().any(|f| f.dot(e).abs() > 1.0 - 1e-9) {
+                        edges.push(e);
+                    }
+                }
+                used.push(p);
+            }
+            volume += area * normal.dot(mid) / 3.0;
+        }
+        let mut corners: Vec<Vector> = Vec::new();
+        for p in used {
+            if !corners.iter().any(|c| (*c - p).size() <= eps) {
+                corners.push(p);
+            }
+        }
+        Ok(Hull {
+            points: corners,
+            normals,
+            edges,
+            volume,
+        })
+    }
+
+    /// Its corner points, in its own space.
+    pub fn points(&self) -> &[Vector] {
+        &self.points
+    }
+
+    /// cm³.
+    pub fn volume(&self) -> f64 {
+        self.volume
+    }
+}
+
+/// The corners of points lying in one plane, in order round it: Andrew's
+/// monotone chain on their `u`, `v` coordinates, dropping points on an edge.
+fn outline(points: &[Vector], mid: Vector, u: Vector, v: Vector, eps: f64) -> Vec<Vector> {
+    let mut flat: Vec<(f64, f64, Vector)> = points
+        .iter()
+        .map(|p| ((*p - mid).dot(u), (*p - mid).dot(v), *p))
+        .collect();
+    flat.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let turn = |o: &(f64, f64, Vector), a: &(f64, f64, Vector), b: &(f64, f64, Vector)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    let scale = flat
+        .iter()
+        .fold(0.0_f64, |m, p| m.max(p.0.abs()).max(p.1.abs()))
+        .max(1e-300);
+    let mut chain: Vec<(f64, f64, Vector)> = Vec::new();
+    for pass in 0..2 {
+        let start = chain.len();
+        let order: Vec<_> = if pass == 0 {
+            flat.clone()
+        } else {
+            flat.iter().rev().cloned().collect()
+        };
+        for p in order {
+            while chain.len() >= start + 2
+                && turn(&chain[chain.len() - 2], &chain[chain.len() - 1], &p) <= eps * scale
+            {
+                chain.pop();
+            }
+            chain.push(p);
+        }
+        chain.pop();
+    }
+    chain.into_iter().map(|p| p.2).collect()
+}
+
 /// A primitive collision shape in its component's local space.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Sphere {
         radius: f64,
@@ -19,6 +170,8 @@ pub enum Shape {
         radius: f64,
         half_height: f64,
     },
+    /// A convex hull (a static mesh's `FKConvexElem`).
+    Convex(Arc<Hull>),
 }
 
 /// How a shape reacts to others. A pair interacts by the weaker of its two
@@ -49,7 +202,7 @@ impl CollisionResponse {
 }
 
 /// A shape placed in world space.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Solid {
     /// Every point within `radius` of segment `a`-`b` (a sphere when `a == b`).
     Round { a: Vector, b: Vector, radius: f64 },
@@ -57,6 +210,13 @@ pub(crate) enum Solid {
         center: Vector,
         axes: [Vector; 3],
         half: [f64; 3],
+    },
+    /// A convex hull: its corners, face normals and edge directions in world space.
+    Convex {
+        center: Vector,
+        points: Vec<Vector>,
+        normals: Vec<Vector>,
+        edges: Vec<Vector>,
     },
 }
 
@@ -297,6 +457,32 @@ impl Solid {
         let (sx, sy, sz) = (t.scale.x.abs(), t.scale.y.abs(), t.scale.z.abs());
         let axis = |v: Vector| t.rotation.rotate_vector(v);
         match *shape {
+            Shape::Convex(ref hull) => {
+                let s = t.scale;
+                let points: Vec<Vector> = hull
+                    .points
+                    .iter()
+                    .map(|p| t.translation + axis(Vector::new(p.x * s.x, p.y * s.y, p.z * s.z)))
+                    .collect();
+                let unit = |v: Vector| v / v.size().max(1e-300);
+                let normals = hull
+                    .normals
+                    .iter()
+                    .map(|n| unit(axis(Vector::new(n.x / s.x, n.y / s.y, n.z / s.z))))
+                    .collect();
+                let edges = hull
+                    .edges
+                    .iter()
+                    .map(|e| unit(axis(Vector::new(e.x * s.x, e.y * s.y, e.z * s.z))))
+                    .collect();
+                let center = points.iter().fold(Vector::ZERO, |a, p| a + *p) / points.len() as f64;
+                Solid::Convex {
+                    center,
+                    points,
+                    normals,
+                    edges,
+                }
+            }
             Shape::Sphere { radius } => Solid::Round {
                 a: t.translation,
                 b: t.translation,
@@ -324,6 +510,9 @@ impl Solid {
 
     pub(crate) fn overlaps(&self, other: &Solid) -> bool {
         match (self, other) {
+            (Solid::Convex { .. }, _) | (_, Solid::Convex { .. }) => {
+                core_distance(self, other).0 <= self.margin() + other.margin()
+            }
             (
                 Solid::Round {
                     a: a1,
@@ -360,6 +549,7 @@ impl Solid {
     /// Returns the fraction of `d` travelled before touching, and the surface normal.
     pub(crate) fn sweep_sphere(&self, o: Vector, d: Vector, radius: f64) -> CastHit {
         match self {
+            Solid::Convex { .. } => self.sweep_convex(&Solid::Round { a: o, b: o, radius }, d),
             Solid::Round { a, b, radius: r } => ray_capsule(o, d, *a, *b, r + radius),
             Solid::Box { center, axes, half } => {
                 if radius <= 0.0 {
@@ -567,7 +757,7 @@ impl Solid {
     fn margin(&self) -> f64 {
         match self {
             Solid::Round { radius, .. } => *radius,
-            Solid::Box { .. } => 0.0,
+            Solid::Box { .. } | Solid::Convex { .. } => 0.0,
         }
     }
 
@@ -589,6 +779,11 @@ impl Solid {
                 }
                 p
             }
+            Solid::Convex { points, .. } => points
+                .iter()
+                .copied()
+                .max_by(|a, b| a.dot(dir).total_cmp(&b.dot(dir)))
+                .unwrap_or(Vector::ZERO),
         }
     }
 
@@ -603,11 +798,14 @@ impl Solid {
         if dist > 0.0 {
             return (dist < margins).then_some((dir, margins - dist));
         }
+        // Directions whose cross products may separate the two: a box's axes,
+        // a hull's edges, a segment's direction.
         let axes_of = |s: &Solid| -> Vec<Vector> {
-            match *s {
+            match s {
                 Solid::Box { axes, .. } => axes.to_vec(),
+                Solid::Convex { edges, .. } => edges.clone(),
                 Solid::Round { a, b, .. } => {
-                    let d = b - a;
+                    let d = *b - *a;
                     if d.size() > 1e-9 {
                         vec![d / d.size()]
                     } else {
@@ -618,9 +816,11 @@ impl Solid {
         };
         let (mine, theirs) = (axes_of(self), axes_of(other));
         let mut candidates: Vec<Vector> = Vec::new();
-        for (solid, axes) in [(self, &mine), (other, &theirs)] {
-            if matches!(solid, Solid::Box { .. }) {
-                candidates.extend(axes.iter().copied());
+        for solid in [self, other] {
+            match solid {
+                Solid::Box { axes, .. } => candidates.extend(axes.iter().copied()),
+                Solid::Convex { normals, .. } => candidates.extend(normals.iter().copied()),
+                Solid::Round { .. } => {}
             }
         }
         for a in &mine {
@@ -636,10 +836,13 @@ impl Solid {
             return Some((Vector::UP, margins));
         }
         let extent = |s: &Solid, d: Vector| s.core_support(d).dot(d) + s.margin();
-        let center = |s: &Solid| match *s {
-            Solid::Round { a, b, .. } => (a + b) * 0.5,
-            Solid::Box { center, .. } => center,
+        let center = |s: &Solid| match s {
+            Solid::Round { a, b, .. } => (*a + *b) * 0.5,
+            Solid::Box { center, .. } | Solid::Convex { center, .. } => *center,
         };
+        // A hull is not symmetric, so both senses of each axis are tried.
+        let lopsided =
+            matches!(self, Solid::Convex { .. }) || matches!(other, Solid::Convex { .. });
         let mut best: Option<(Vector, f64)> = None;
         for axis in candidates {
             // Point the axis from `other` toward `self`.
@@ -648,7 +851,15 @@ impl Solid {
             } else {
                 axis
             };
-            let depth = extent(other, axis) + extent(self, -axis);
+            let mut depth = extent(other, axis) + extent(self, -axis);
+            let mut axis = axis;
+            if lopsided {
+                let flipped = extent(other, -axis) + extent(self, axis);
+                if flipped < depth {
+                    depth = flipped;
+                    axis = -axis;
+                }
+            }
             if depth <= 0.0 {
                 return None;
             }
@@ -670,6 +881,17 @@ impl Solid {
                 center: center + by,
                 axes,
                 half,
+            },
+            Solid::Convex {
+                center,
+                ref points,
+                ref normals,
+                ref edges,
+            } => Solid::Convex {
+                center: center + by,
+                points: points.iter().map(|p| *p + by).collect(),
+                normals: normals.clone(),
+                edges: edges.clone(),
             },
         }
     }
@@ -697,6 +919,16 @@ impl Solid {
                     max: *center + e,
                 }
             }
+            Solid::Convex { points, center, .. } => points.iter().fold(
+                Aabb {
+                    min: *center,
+                    max: *center,
+                },
+                |b, p| Aabb {
+                    min: Vector::new(b.min.x.min(p.x), b.min.y.min(p.y), b.min.z.min(p.z)),
+                    max: Vector::new(b.max.x.max(p.x), b.max.y.max(p.y), b.max.z.max(p.z)),
+                },
+            ),
         }
     }
 
@@ -1149,5 +1381,59 @@ mod tests {
             5.0,
         );
         assert_hit(hit, 0.425, Vector::new(-1.0, 0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod hull_tests {
+    use super::*;
+
+    #[test]
+    fn a_hull_keeps_only_its_corners_and_measures_its_volume() {
+        let mut points = Vec::new();
+        for x in [-1.0, 1.0] {
+            for y in [-2.0, 2.0] {
+                for z in [-3.0, 3.0] {
+                    points.push(Vector::new(x, y, z));
+                }
+            }
+        }
+        points.push(Vector::new(0.2, 0.1, -0.3)); // inside
+        points.push(Vector::new(0.0, 2.0, 0.0)); // on a face
+        let hull = Hull::new(&points).unwrap();
+        assert_eq!(hull.points().len(), 8);
+        assert!((hull.volume() - 48.0).abs() < 1e-9, "{}", hull.volume());
+        assert_eq!(hull.normals.len(), 6);
+        assert_eq!(hull.edges.len(), 3);
+    }
+
+    #[test]
+    fn a_tetrahedron_pushes_a_sphere_out_through_its_nearest_face() {
+        let hull = Hull::new(&[
+            Vector::ZERO,
+            Vector::new(10.0, 0.0, 0.0),
+            Vector::new(0.0, 10.0, 0.0),
+            Vector::new(0.0, 0.0, 10.0),
+        ])
+        .unwrap();
+        let solid = Solid::new(&Shape::Convex(Arc::new(hull)), &Transform::IDENTITY);
+        let ball = Solid::Round {
+            a: Vector::new(2.0, 2.0, -1.0),
+            b: Vector::new(2.0, 2.0, -1.0),
+            radius: 1.5,
+        };
+        let (normal, depth) = ball.penetration(&solid).unwrap();
+        assert!((normal - Vector::new(0.0, 0.0, -1.0)).size() < 1e-9);
+        assert!((depth - 0.5).abs() < 1e-9);
+        // A line trace down onto the slanted face x + y + z = 10.
+        let (t, n) = solid
+            .sweep_sphere(
+                Vector::new(2.0, 2.0, 20.0),
+                Vector::new(0.0, 0.0, -20.0),
+                0.0,
+            )
+            .unwrap();
+        assert!((t - 0.7).abs() < 1e-5, "{t}");
+        assert!((n - Vector::ONE / 3f64.sqrt()).size() < 1e-5, "{n:?}");
     }
 }

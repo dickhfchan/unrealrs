@@ -75,6 +75,7 @@ impl RigidBodyComponent {
     /// hitting a 20 cm sphere shares momentum 1.6235 : 1, (64 / 33.51)^0.75).
     pub fn mass_of(shape: &Shape) -> f64 {
         let volume = match *shape {
+            Shape::Convex(ref hull) => hull.volume(),
             Shape::Sphere { radius } => 4.0 / 3.0 * std::f64::consts::PI * radius.powi(3),
             Shape::Box { half_extent } => 8.0 * half_extent.x * half_extent.y * half_extent.z,
             Shape::Capsule {
