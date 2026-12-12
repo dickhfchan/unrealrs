@@ -134,9 +134,7 @@ pub fn compare(a: &Frames, b: &Frames, tolerance: f64) -> Report {
                 .map(|i| (loc_a[i] - loc_b[i]).powi(2))
                 .sum::<f64>()
                 .sqrt();
-            let rot = (0..3)
-                .map(|i| Rotator::normalize_axis(rot_a[i] - rot_b[i]).abs())
-                .fold(0.0, f64::max);
+            let rot = rotation_between(*rot_a, *rot_b);
             if loc > report.max_location.0 {
                 report.max_location = (loc, frame, name.clone());
             }
@@ -149,6 +147,16 @@ pub fn compare(a: &Frames, b: &Frames, tolerance: f64) -> Report {
         }
     }
     report
+}
+
+/// The angle (degrees) of the turn from one orientation to the other, so two
+/// ways of writing the same rotation, such as pitch 100 and pitch 80 turned
+/// round in yaw and roll, do not differ.
+fn rotation_between(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let qa = Rotator::new(a[0], a[1], a[2]).quaternion();
+    let qb = Rotator::new(b[0], b[1], b[2]).quaternion();
+    let dot = (qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w).abs();
+    2.0 * dot.min(1.0).acos().to_degrees()
 }
 
 #[cfg(test)]
@@ -202,6 +210,13 @@ mod tests {
             !compare(&Frames::new(), &Frames::new(), 1.0).passed(),
             "nothing compared"
         );
+    }
+
+    #[test]
+    fn rotation_error_ignores_how_a_rotation_is_written() {
+        // Pitch 100 is pitch 80 turned round: the same orientation.
+        assert!(rotation_between([100.0, 0.0, 0.0], [80.0, 180.0, 180.0]) < 1e-6);
+        assert!((rotation_between([0.0, 0.0, 0.0], [0.0, 0.0, 30.0]) - 30.0).abs() < 1e-9);
     }
 
     #[test]

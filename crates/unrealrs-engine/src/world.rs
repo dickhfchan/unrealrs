@@ -318,6 +318,11 @@ impl World {
 
     // ---- actor access --------------------------------------------------
 
+    /// Whether the actor has had BeginPlay and so takes part in the frame.
+    pub(crate) fn has_begun(&self, id: ActorId) -> bool {
+        self.raw(id).is_some_and(|a| a.begun)
+    }
+
     fn raw(&self, id: ActorId) -> Option<&Actor> {
         let slot = self.slots.get(id.index as usize)?;
         if slot.gen == id.gen {
@@ -1330,6 +1335,7 @@ impl World {
         self.time += dt;
         let ids = self.actor_ids();
         self.run_tick_group(&ids, TickGroup::PrePhysics, dt);
+        crate::physics::step_bodies(self, dt);
         self.update_overlaps();
         self.run_tick_group(&ids, TickGroup::DuringPhysics, dt);
         self.run_tick_group(&ids, TickGroup::PostPhysics, dt);

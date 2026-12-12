@@ -2,11 +2,12 @@
 //! `conformance/unreal/probes/rigid_*.ues`.
 //!
 //! What matches Unreal closely: free flight (gravity, linear and angular
-//! damping, spin), and spheres bouncing, sliding and rolling on static
-//! geometry. Other shapes collide and slide, but contacts never turn them,
-//! and bodies hitting each other only exchange speed along the contact normal;
-//! Unreal's solver also tips boxes over and makes them chatter on landing,
-//! which is not modelled (see `conformance/unreal/README.md`).
+//! damping, spin); spheres bouncing, sliding and rolling on static geometry;
+//! boxes landing and sliding flat; and bodies hitting each other, which share
+//! the push by mass and keep momentum. Contacts never turn a box, though, so
+//! Unreal's boxes chattering on landing or tipping over while sliding are not
+//! modelled, nor is a ball being pressed into the floor by another one rolling
+//! into it (see `conformance/unreal/README.md`).
 
 use unrealrs_core::{Quat, Transform, Vector};
 
@@ -15,6 +16,7 @@ use crate::gameplay::ShapeComponent;
 use crate::world::{ActorId, Component, World};
 
 /// A simulated body on its actor's own (root) shape.
+#[derive(Clone, Debug)]
 pub struct RigidBodyComponent {
     /// cm/s, world space.
     pub velocity: Vector,
@@ -67,7 +69,10 @@ impl RigidBodyComponent {
         }
     }
 
-    /// Mass in kg of a shape of density 1 g/cm³.
+    /// Unreal's default mass for a shape, in kg: its mass at density
+    /// 1 g/cm³ raised to the power 0.75, the default physical material's
+    /// `RaiseMassToPower` (UE 5.8.4, `rigid_pairs.ues` `BS`: a 40 cm box
+    /// hitting a 20 cm sphere shares momentum 1.6235 : 1, (64 / 33.51)^0.75).
     pub fn mass_of(shape: &Shape) -> f64 {
         let volume = match *shape {
             Shape::Sphere { radius } => 4.0 / 3.0 * std::f64::consts::PI * radius.powi(3),
@@ -80,17 +85,7 @@ impl RigidBodyComponent {
                 std::f64::consts::PI * radius * radius * (cylinder + 4.0 / 3.0 * radius)
             }
         };
-        volume / 1000.0
-    }
-
-    /// The other side's friction and restitution: its body's if it has one,
-    /// otherwise the default material's.
-    fn other_material(world: &World, other: ActorId) -> (f64, f64) {
-        world
-            .component::<RigidBodyComponent>(other)
-            .map_or((Self::DEFAULT_FRICTION, Self::DEFAULT_RESTITUTION), |b| {
-                (b.friction, b.restitution)
-            })
+        (volume / 1000.0).powf(0.75)
     }
 
     /// Turns `rotation` by the angular velocity for `dt`, the way integrating
@@ -117,127 +112,329 @@ impl RigidBodyComponent {
         }
         .normalized()
     }
+}
 
-    fn step(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        let start = world.world_transform(owner);
-        let x0 = start.translation;
-        // Free flight: gravity, then damping on the new velocity, then the
-        // move at that velocity (UE 5.8.4, `rigid_drop.ues`: a body falls
-        // g dt² (1 - c dt) the first frame and its speed keeps a factor
-        // 1 - c dt a frame for damping c).
-        if self.enable_gravity {
-            self.velocity.z += world.settings.gravity_z * dt;
+/// One contact between a body and what it overlaps, the other side another
+/// simulated body (`Some`) or static geometry (`None`).
+struct Contact {
+    a: usize,
+    b: Option<usize>,
+    /// Out of `b`, towards `a`.
+    n: Vector,
+    /// How far the two were pushed apart (cm).
+    push: f64,
+}
+
+/// A body's state while the world's bodies are stepped together.
+struct Body {
+    id: ActorId,
+    rb: RigidBodyComponent,
+    /// The velocity after free flight, before any contact: what a bounce reflects.
+    approach: Vector,
+    /// Where it ends the step.
+    x: Vector,
+    /// Sphere radius: spheres turn on contact, other shapes do not.
+    radius: Option<f64>,
+    /// The rotation it starts the step with.
+    start_rotation: Quat,
+    /// The angular velocity (deg/s) friction gave it while it was pushed out:
+    /// it turns by that in the same step.
+    turned: Vector,
+    /// Its angular velocity after free flight.
+    free_spin: Vector,
+}
+
+impl Body {
+    fn inv_mass(&self) -> f64 {
+        1.0 / self.rb.mass
+    }
+
+    /// How much harder a sideways push at the contact is to give than one
+    /// through the centre, × the inverse mass: 1 + r²/I, 7/2 for a sphere
+    /// (inertia 2/5 m r²).
+    fn tangential_factor(&self) -> f64 {
+        if self.radius.is_some() {
+            3.5
+        } else {
+            1.0
         }
-        self.velocity = self.velocity * (1.0 - self.linear_damping * dt).max(0.0);
-        self.angular_velocity = self.angular_velocity * (1.0 - self.angular_damping * dt).max(0.0);
-        let rotation = Self::spin(start.rotation, self.angular_velocity, dt);
-        world.set_world_transform(owner, Transform { rotation, ..start });
+    }
 
+    /// The velocity of its surface at the contact on its side `out` of it.
+    fn point_velocity(&self, out: Vector) -> Vector {
+        match self.radius {
+            Some(r) => self.rb.velocity + (self.rb.angular_velocity * TO_RAD).cross(out * r),
+            None => self.rb.velocity,
+        }
+    }
+
+    /// Turns a sphere as a sideways velocity change `dv` of its centre,
+    /// caused at its surface on the side `out`, does.
+    /// `now`: the change is made while pushing out, so it turns it this step too.
+    fn turn_by(&mut self, out: Vector, dv: Vector, now: bool) {
+        if let Some(r) = self.radius {
+            let dw = out.cross(dv) * (2.5 / r / TO_RAD);
+            self.rb.angular_velocity = self.rb.angular_velocity + dw;
+            if now {
+                self.turned = self.turned + dw;
+            }
+        }
+    }
+}
+
+const TO_RAD: f64 = std::f64::consts::PI / 180.0;
+
+/// Steps every simulated body of the world one frame, together, as Unreal's
+/// physics scene does between the pre-physics and during-physics tick groups.
+///
+/// Each body first flies freely to where its velocity takes it; then each
+/// overlap found there is pushed apart, with the bodies' inverse masses
+/// sharing the push (UE 5.8.4, `rigid_pairs.ues`: masses 10 and 40 move 4/5
+/// and 1/5 of it), friction undoing the slip; the push becomes velocity up to
+/// stopping the approach; and an approach faster than
+/// `BOUNCE_THRESHOLD` bounces at restitution × its speed, conserving momentum.
+pub(crate) fn step_bodies(world: &mut World, dt: f64) {
+    if dt <= 0.0 {
+        return;
+    }
+    let mut bodies: Vec<Body> = Vec::new();
+    for id in world.actor_ids() {
+        if !world.has_begun(id) {
+            continue;
+        }
+        let Some(rb) = world.component::<RigidBodyComponent>(id).cloned() else {
+            continue;
+        };
+        if !world.check_still_in_world(id) {
+            continue;
+        }
         let radius = world
-            .component::<ShapeComponent>(owner)
+            .component::<ShapeComponent>(id)
             .and_then(|s| match s.shape {
                 Shape::Sphere { radius } => Some(radius),
                 _ => None,
             });
-        let approach = self.velocity;
-        let mut target = x0 + self.velocity * dt;
-        // Contacts are found where the move ends, not along it, each pushing
-        // the body out along its shortest way out at no more than
-        // `MAX_DEPENETRATION_SPEED`. That push moves the body without adding to
-        // its velocity, so a box that gets more than halfway through a thin
-        // floor is pushed on through it and keeps falling (UE 5.8.4,
-        // `rigid_drop.ues` `Free`: 16.67 cm further down, then free fall).
-        let mut resolved: Vec<ActorId> = Vec::new();
-        for _ in 0..Self::MAX_CONTACTS {
-            let Some(&(other, n, depth)) = world
-                .penetrations(owner, target)
-                .iter()
-                .find(|(a, _, d)| *d > 1e-9 && !resolved.contains(a))
-            else {
+        bodies.push(Body {
+            id,
+            rb,
+            approach: Vector::ZERO,
+            x: Vector::ZERO,
+            radius,
+            start_rotation: Quat::IDENTITY,
+            turned: Vector::ZERO,
+            free_spin: Vector::ZERO,
+        });
+    }
+    // Free flight: gravity, then damping on the new velocity, then the move
+    // at that velocity (UE 5.8.4, `rigid_drop.ues`: a body falls
+    // g dt² (1 - c dt) the first frame and its speed keeps a factor
+    // 1 - c dt a frame for damping c).
+    for body in &mut bodies {
+        let rb = &mut body.rb;
+        if rb.enable_gravity {
+            rb.velocity.z += world.settings.gravity_z * dt;
+        }
+        rb.velocity = rb.velocity * (1.0 - rb.linear_damping * dt).max(0.0);
+        rb.angular_velocity = rb.angular_velocity * (1.0 - rb.angular_damping * dt).max(0.0);
+        let start = world.world_transform(body.id);
+        body.start_rotation = start.rotation;
+        let rotation = RigidBodyComponent::spin(start.rotation, rb.angular_velocity, dt);
+        body.approach = rb.velocity;
+        body.free_spin = rb.angular_velocity;
+        body.x = start.translation + rb.velocity * dt;
+        world.set_world_transform(
+            body.id,
+            Transform {
+                rotation,
+                translation: body.x,
+                ..start
+            },
+        );
+    }
+    let index_of = |bodies: &[Body], id: ActorId| bodies.iter().position(|b| b.id == id);
+    let mut done: Vec<(ActorId, ActorId)> = Vec::new();
+    let mut contacts: Vec<Contact> = Vec::new();
+    for a in 0..bodies.len() {
+        for _ in 0..RigidBodyComponent::MAX_CONTACTS {
+            let me = bodies[a].id;
+            let found = world
+                .penetrations(me, bodies[a].x)
+                .into_iter()
+                .find(|(o, _, d)| *d > 1e-9 && !done.contains(&(me.min(*o), me.max(*o))));
+            let Some((other, n, depth)) = found else {
                 break;
             };
-            resolved.push(other);
-            let (other_friction, other_restitution) = Self::other_material(world, other);
-            let friction = 0.5 * (self.friction + other_friction);
-            let restitution = 0.5 * (self.restitution + other_restitution);
-            // Against another simulated body each side takes the share of the
-            // push the other's mass gives it.
-            let other_mass = world.component::<RigidBodyComponent>(other).map(|b| b.mass);
-            let share_of_depth = other_mass.map_or(1.0, |m| m / (m + self.mass));
-            let push = depth.min(Self::MAX_DEPENETRATION_SPEED * dt) * share_of_depth;
-            target = target + n * push;
-            // Friction: undo the slip of the contact point over the step, up
-            // to friction × the push. A sphere shares that between moving and
-            // turning (inertia 2/5 m r², so 2/7 of the slip comes off its centre
-            // and it spins up to rolling at 5/7 of its speed, as in
-            // `rigid_spheres.ues`); other shapes do not turn.
-            let point_velocity = match radius {
-                Some(r) => {
-                    self.velocity
-                        + (self.angular_velocity * (std::f64::consts::PI / 180.0)).cross(n * -r)
-                }
-                None => self.velocity,
-            };
-            let slip = (point_velocity - n * point_velocity.dot(n)) * dt;
-            let wanted = slip * if radius.is_some() { 2.0 / 7.0 } else { 1.0 };
-            let limit = friction * push;
-            let correction = if wanted.size() > limit {
-                wanted * (limit / wanted.size())
-            } else {
-                wanted
-            };
-            target = target - correction;
-            // Friction changes the velocity, and turns a sphere, only on a
-            // contact the body is moving into; pushed on through one, it keeps
-            // its speed along it (UE 5.8.4, `rigid_drop.ues` `Heavy`).
-            if -self.velocity.dot(n) > 0.0 {
-                self.velocity = self.velocity - correction * (1.0 / dt);
-                if let Some(r) = radius {
-                    // The friction impulse at the contact point turns the sphere.
-                    let dw = n.cross(correction) * (2.5 / (r * dt));
-                    self.angular_velocity =
-                        self.angular_velocity + dw * (180.0 / std::f64::consts::PI);
-                }
-            }
-            // The push slows the approach along the normal by push / dt, but
-            // never past stopping it (UE 5.8.4: a sphere settling 0.01 cm onto
-            // the floor leaves at -0.6 cm/s, `rigid_spheres.ues` `Roll`; a box
-            // pushed on through the floor keeps its falling speed, `Free`). A
-            // fast enough approach then bounces back at restitution × its
-            // speed (`rigid_drop.ues` `DropBall`/`Bouncy`, every bounce to rest).
-            let approach_speed = -approach.dot(n);
-            let into = -self.velocity.dot(n);
-            if into > 0.0 {
-                self.velocity = self.velocity + n * (push / dt).min(into);
-            }
-            if approach_speed > Self::BOUNCE_THRESHOLD {
-                let along = self.velocity.dot(n);
-                self.velocity = self.velocity + n * (restitution * approach_speed - along);
-            }
-            // Another simulated body takes its share of the hit.
-            let my_mass = self.mass;
-            if let Some(body) = world.component_mut::<RigidBodyComponent>(other) {
-                let closing = (approach - body.velocity).dot(n);
-                if closing < 0.0 {
-                    let theirs = my_mass / (my_mass + body.mass);
-                    body.velocity = body.velocity + n * ((1.0 + restitution) * closing * theirs);
-                }
+            done.push((me.min(other), me.max(other)));
+            let b = index_of(&bodies, other);
+            let mut contact = Contact { a, b, n, push: 0.0 };
+            push_apart(&mut bodies, &mut contact, depth, dt);
+            contacts.push(contact);
+        }
+    }
+    // Every overlap is pushed apart before any contact changes velocities.
+    for contact in &contacts {
+        settle(&mut bodies, contact, dt);
+    }
+    for body in bodies {
+        if body.turned != Vector::ZERO {
+            // Friction while pushing out turns a sphere in the same step
+            // (UE 5.8.4, `rigid_pairs.ues` `Spin`).
+            let start = world.world_transform(body.id);
+            let omega = body.free_spin + body.turned;
+            let rotation = RigidBodyComponent::spin(body.start_rotation, omega, dt);
+            world.set_world_transform(body.id, Transform { rotation, ..start });
+        }
+        world.set_location(body.id, body.x);
+        if let Some(rb) = world.component_mut::<RigidBodyComponent>(body.id) {
+            *rb = body.rb;
+        }
+    }
+}
+
+/// The friction and restitution of a contact: the two sides' averaged.
+fn materials(bodies: &[Body], c: &Contact) -> (f64, f64) {
+    let (other_friction, other_restitution) = match c.b {
+        Some(b) => (bodies[b].rb.friction, bodies[b].rb.restitution),
+        None => (
+            RigidBodyComponent::DEFAULT_FRICTION,
+            RigidBodyComponent::DEFAULT_RESTITUTION,
+        ),
+    };
+    (
+        0.5 * (bodies[c.a].rb.friction + other_friction),
+        0.5 * (bodies[c.a].rb.restitution + other_restitution),
+    )
+}
+
+/// Inverse masses of the two sides along the normal and, scaled by how
+/// much harder they are to move sideways at the contact, across it.
+fn inverse_masses(bodies: &[Body], c: &Contact) -> (f64, f64, f64, f64) {
+    let wa = bodies[c.a].inv_mass();
+    let wb = c.b.map_or(0.0, |b| bodies[b].inv_mass());
+    let ka = wa * bodies[c.a].tangential_factor();
+    let kb = c.b.map_or(0.0, |b| wb * bodies[b].tangential_factor());
+    (wa, wb, ka, kb)
+}
+
+/// The two sides' relative velocity at the contact, across the normal.
+fn slip_velocity(bodies: &[Body], c: &Contact) -> Vector {
+    let pa = bodies[c.a].point_velocity(-c.n);
+    let pb = c.b.map_or(Vector::ZERO, |b| bodies[b].point_velocity(c.n));
+    let rel = pa - pb;
+    rel - c.n * rel.dot(c.n)
+}
+
+/// How fast the two sides part along the normal (negative: approaching).
+fn relative_normal(bodies: &[Body], c: &Contact) -> f64 {
+    let vb = c.b.map_or(Vector::ZERO, |b| bodies[b].rb.velocity);
+    (bodies[c.a].rb.velocity - vb).dot(c.n)
+}
+
+/// Pushes one overlap apart, with the friction that comes with the push.
+fn push_apart(bodies: &mut [Body], c: &mut Contact, depth: f64, dt: f64) {
+    let n = c.n;
+    let (friction, _) = materials(bodies, c);
+    let (wa, wb, ka, kb) = inverse_masses(bodies, c);
+    let w = wa + wb;
+
+    // The push, at most `MAX_DEPENETRATION_SPEED`, shared by inverse mass.
+    let push = depth.min(RigidBodyComponent::MAX_DEPENETRATION_SPEED * dt);
+    c.push = push;
+    let normal_impulse = push / w;
+    bodies[c.a].x = bodies[c.a].x + n * (push * wa / w);
+    if let Some(b) = c.b {
+        bodies[b].x = bodies[b].x - n * (push * wb / w);
+    }
+
+    // Friction: undo the slip of the contact points over the step, up to
+    // friction × the push. A sphere shares that between moving and turning
+    // (2/7 of a slip on static ground comes off its centre, and it spins up
+    // to rolling at 5/7 of its speed, as in `rigid_spheres.ues`).
+    let slip = slip_velocity(bodies, c) * dt;
+    let wanted = slip.size() / (ka + kb);
+    let impulse = wanted.min(friction * normal_impulse);
+    // Friction changes velocities, and turns spheres, only on a contact the
+    // bodies are moving into; pushed on through one, a body keeps its speed
+    // along it (UE 5.8.4, `rigid_drop.ues` `Heavy`).
+    let approaching = relative_normal(bodies, c) < 0.0;
+    if impulse > 0.0 {
+        let dir = slip * (1.0 / slip.size());
+        let move_a = dir * (impulse * wa);
+        bodies[c.a].x = bodies[c.a].x - move_a;
+        if approaching {
+            let dv = move_a * (-1.0 / dt);
+            bodies[c.a].rb.velocity = bodies[c.a].rb.velocity + dv;
+            bodies[c.a].turn_by(-n, dv, true);
+        }
+        if let Some(b) = c.b {
+            let move_b = dir * (impulse * wb);
+            bodies[b].x = bodies[b].x + move_b;
+            if approaching {
+                let dv = move_b * (1.0 / dt);
+                bodies[b].rb.velocity = bodies[b].rb.velocity + dv;
+                bodies[b].turn_by(n, dv, true);
             }
         }
-        world.set_location(owner, target);
+    }
+}
+
+/// Gives the two sides of a contact the velocity the push, a bounce and the
+/// bounce's friction leave them.
+fn settle(bodies: &mut [Body], c: &Contact, dt: f64) {
+    let n = c.n;
+    let push = c.push;
+    let (friction, restitution) = materials(bodies, c);
+    let (wa, wb, ka, kb) = inverse_masses(bodies, c);
+    let w = wa + wb;
+    // The push slows the approach by push / dt, but never past stopping it
+    // (UE 5.8.4: a sphere settling 0.01 cm onto the floor leaves at
+    // -0.6 cm/s, `rigid_spheres.ues` `Roll`; a box pushed on through the
+    // floor keeps its falling speed, `Free`). A fast enough approach then
+    // bounces back at restitution × its speed (`rigid_drop.ues`
+    // `DropBall`/`Bouncy`; `rigid_pairs.ues`).
+    let into = -relative_normal(bodies, c);
+    if into > 0.0 {
+        apply_normal(bodies, c, (push / dt).min(into), wa, wb);
+    }
+    let approach_b = c.b.map_or(Vector::ZERO, |b| bodies[b].approach);
+    let approach_speed = -(bodies[c.a].approach - approach_b).dot(n);
+    if approach_speed > RigidBodyComponent::BOUNCE_THRESHOLD {
+        let kick = restitution * approach_speed - relative_normal(bodies, c);
+        apply_normal(bodies, c, kick, wa, wb);
+        // A bounce also brakes the slip, by friction × the speed it added
+        // along the normal, never past stopping the slip (UE 5.8.4,
+        // `rigid_drop.ues` `Slide*`: a box landing at 32.66 cm/s while
+        // sliding loses 0.35 × 23.47 cm/s more).
+        let slip = slip_velocity(bodies, c);
+        let size = slip.size();
+        if size > 0.0 && kick > 0.0 {
+            let impulse = (friction * kick / w).min(size / (ka + kb));
+            let dir = slip * (1.0 / size);
+            let dv = dir * (-impulse * wa);
+            bodies[c.a].rb.velocity = bodies[c.a].rb.velocity + dv;
+            bodies[c.a].turn_by(-n, dv, false);
+            if let Some(b) = c.b {
+                let dv = dir * (impulse * wb);
+                bodies[b].rb.velocity = bodies[b].rb.velocity + dv;
+                bodies[b].turn_by(n, dv, false);
+            }
+        }
+    }
+}
+
+/// Changes the speed at which the two sides part along the normal by `kick`,
+/// shared by inverse mass so momentum is kept.
+fn apply_normal(bodies: &mut [Body], c: &Contact, kick: f64, wa: f64, wb: f64) {
+    let w = wa + wb;
+    bodies[c.a].rb.velocity = bodies[c.a].rb.velocity + c.n * (kick * wa / w);
+    if let Some(b) = c.b {
+        bodies[b].rb.velocity = bodies[b].rb.velocity - c.n * (kick * wb / w);
     }
 }
 
 impl Component for RigidBodyComponent {
     fn type_name(&self) -> &'static str {
         "RigidBodyComponent"
-    }
-
-    fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        if dt <= 0.0 || !world.check_still_in_world(owner) {
-            return;
-        }
-        self.step(owner, world, dt);
     }
 
     crate::properties! {

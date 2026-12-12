@@ -1,0 +1,32 @@
+# Two rigid bodies meeting in the air (both falling alike, so only the hit
+# differs): A moving at 300 cm/s into B at rest, 100 cm apart centre to centre.
+# Masses default (D: density 1 g/cm3) or set; restitution 1 (R1) or 0 (R0);
+# a spinning A (Spin: 900 deg/s about y) and an off-centre hit (Off: B 20 cm aside).
+set kill_z=-100000
+spawn Actor SDA loc=-6000,-7000,3000 radius=20 collision=block physics=true vel=300,0,0 
+spawn Actor SDB loc=-5900,-7000,3000 radius=20 collision=block physics=true
+spawn Actor SDR1A loc=-6000,-6600,3000 radius=20 restitution=1 collision=block physics=true vel=300,0,0 
+spawn Actor SDR1B loc=-5900,-6600,3000 radius=20 restitution=1 collision=block physics=true
+spawn Actor SDR0A loc=-6000,-6200,3000 radius=20 restitution=0 collision=block physics=true vel=300,0,0 
+spawn Actor SDR0B loc=-5900,-6200,3000 radius=20 restitution=0 collision=block physics=true
+spawn Actor SMA loc=-6000,-5800,3000 radius=20 mass=10 collision=block physics=true vel=300,0,0 
+spawn Actor SMB loc=-5900,-5800,3000 radius=20 mass=10 collision=block physics=true
+spawn Actor SM14A loc=-6000,-5400,3000 radius=20 mass=10 collision=block physics=true vel=300,0,0 
+spawn Actor SM14B loc=-5900,-5400,3000 radius=20 mass=40 collision=block physics=true
+spawn Actor SM41A loc=-6000,-5000,3000 radius=20 mass=40 collision=block physics=true vel=300,0,0 
+spawn Actor SM41B loc=-5900,-5000,3000 radius=20 mass=10 collision=block physics=true
+spawn Actor SM14R1A loc=-6000,-4600,3000 radius=20 mass=10 restitution=1 collision=block physics=true vel=300,0,0 
+spawn Actor SM14R1B loc=-5900,-4600,3000 radius=20 mass=40 restitution=1 collision=block physics=true
+spawn Actor BDA loc=-6000,-4200,3000 box=20,20,20 collision=block physics=true vel=300,0,0 
+spawn Actor BDB loc=-5900,-4200,3000 box=20,20,20 collision=block physics=true
+spawn Actor BM14A loc=-6000,-3800,3000 box=20,20,20 mass=10 collision=block physics=true vel=300,0,0 
+spawn Actor BM14B loc=-5900,-3800,3000 box=20,20,20 mass=40 collision=block physics=true
+spawn Actor BSA loc=-6000,-3400,3000 box=20,20,20 collision=block physics=true vel=300,0,0 
+spawn Actor BSB loc=-5900,-3400,3000 radius=20 collision=block physics=true
+spawn Actor SpinA loc=-6000,-3000,3000 radius=20 collision=block physics=true vel=300,0,0 angvel=0,900,0 
+spawn Actor SpinB loc=-5900,-3000,3000 radius=20 collision=block physics=true
+spawn Actor OffA loc=-6000,-2600,3000 radius=20 collision=block physics=true vel=300,0,0 
+spawn Actor OffB loc=-5900,-2580,3000 radius=20 collision=block physics=true
+spawn Actor OffR1A loc=-6000,-2200,3000 radius=20 restitution=1 friction=0 collision=block physics=true vel=300,0,0 
+spawn Actor OffR1B loc=-5900,-2180,3000 radius=20 restitution=1 friction=0 collision=block physics=true
+run 40

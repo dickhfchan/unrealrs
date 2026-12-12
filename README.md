@@ -63,7 +63,8 @@ macro. The release binary is about 0.5 MB.
 - A response per shape (`Ignore`, `Overlap`, `Block`); a pair interacts by the weaker of the two.
 - Simulated rigid bodies (`physics=true` in the scene script, `RigidBodyComponent`): gravity, linear
   and angular damping, spin, contacts found where a move ends and pushed out at up to 1000 cm/s,
-  restitution and friction averaged with the other surface's, and spheres that roll. Measured in
+  restitution and friction averaged with the other surface's, spheres that roll, and bodies that hit
+  each other sharing the push by mass and keeping momentum, all stepped together. Measured in
   UE 5.8.4 (`conformance/unreal/probes/rigid_*.ues`).
 - Begin/end overlap events between any shape pair.
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
@@ -107,7 +108,8 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 - Gameplay framework: actors, components, world, tick, timers, game mode and controllers (done here).
 - Math and transform conventions, matched to the documented behaviour (done here).
 - Collision queries on primitive shapes, and simulated rigid bodies (done here, matching UE 5.8.4 for
-  spheres and free flight; boxes and multi-body contact are approximate).
+  spheres, free flight, boxes sliding flat and head-on hits; boxes turning on contact and stacking are
+  approximate).
 - Navigation, AI (behaviour trees), the replication *model* (roles, RPCs, relevancy).
 - Deterministic, fast, embeddable simulation: the main thing real Unreal cannot offer headless.
 
@@ -158,7 +160,7 @@ not "a drop-in replacement for Unreal".
 
 1. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
    is and looks like rounding inside Unreal.
-2. Rigid bodies: boxes tipping and chattering on contact, several contacts at once, and stacking
+2. Rigid bodies: boxes turning on contact (tipping, chattering), several contacts solved together, and stacking
    (open difference 5 in `conformance/unreal/README.md`).
 3. A level exporter in the conformance plugin, writing Unreal levels as unrealrs scenes through the
    public API, rather than a `.uasset` reader (`docs/uasset.md`), when there is a level to run.

@@ -88,6 +88,8 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rigid_drop.ues` | boxes and spheres in free flight (thrown, damped, spinning, heavy), dropped onto the floor with restitution 0, default and 0.8, and boxes sliding with friction 0, default and 1 | each frame velocity gains g·dt, then keeps a factor 1 − damping·dt (default 0.01; mass does not matter), then the body moves by it; spin keeps 1 − angular damping·dt and turns 2·atan(ω·dt/2) a frame; friction and restitution are averaged with the floor's default material (0.7, 0.3); a sphere bounces at restitution × its approach speed, every bounce to rest; contacts are found where a move ends and pushed out the shortest way at no more than 1000 cm/s, a push that does not add to velocity beyond stopping the approach, so a 40 cm box falling 40 cm a frame is pushed on through a 20 cm floor |
 | `rigid_spheres.ues` | spheres sliding into rolling under three frictions, an oblique bounce, a spinning drop, a wall hit, a head-on hit on a 50 kg sphere by one of default mass, rolling down a 20° slope | friction takes up to friction × the normal push off the contact point's slip, 2/7 of it from the centre and the rest as spin (a solid ball), so a sphere rolls on at 5/7 of its sliding speed; friction changes velocity only on a contact the body moves into |
 | `rigid_bounce_threshold.ues` | spheres meeting the floor at 18–60 cm/s with restitution 0.65 | an approach of 26.3 cm/s bounces; a resting sphere (16.3 cm/s each frame) does not |
+| `rigid_box_threshold.ues` | boxes and spheres 0.01 or 0.5 cm above the floor thrown down at 2–60 cm/s, restitution 1 | boxes bounce at the same approach speeds as spheres, judged by the speed before the push; a bounce also brakes the slip at the contact by friction × the speed it adds along the normal, never past stopping it |
+| `rigid_pairs.ues` | two bodies meeting in the air: spheres and boxes, default and set masses, restitution 0, default and 1, a spinning sphere, an off-centre hit | the overlap is pushed apart shared by inverse mass (10 and 40 kg move 4/5 and 1/5 of it), and the next frame they part at restitution × the approach speed, keeping momentum; default mass is the mass at 1 g/cm³ raised to the power 0.75 (the default physical material's `RaiseMassToPower`: a 40 cm box and a 20 cm sphere share momentum 1.6235 : 1); friction between spinning spheres turns both the same way in the frame they meet |
 
 ## Results against UE 5.8.4
 
@@ -127,8 +129,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/attach_components.ues` | 0.0001 cm | none |
 | `probes/orient_rotation.ues` | 0.0001 cm, 0.0003° | none |
 | `probes/rigid_bounce_threshold.ues` | 0.054 cm | 6 (`V30`, `V32`: the threshold, open difference 5) |
-| `probes/rigid_drop.ues` | 16.2 cm | 3 (the box lanes, open difference 5); every sphere and free-flight lane 0.09 cm or less |
-| `probes/rigid_spheres.ues` | 152 cm | 10 (`HitA`/`HitB` and `WallBall`, open difference 5); rolling, bouncing, spinning and slope lanes 0.18 cm or less |
+| `probes/rigid_box_threshold.ues` | 0.42 cm | 2 (boxes chatter and drift, open difference 5); spheres 0.06 cm or less |
+| `probes/rigid_drop.ues` | 10.8 cm | 2 (`SlideRough` tips over, `DropBox`/`Dead` chatter: open difference 5); sliding boxes 0.31 cm, sphere and free-flight lanes 0.09 cm or less |
+| `probes/rigid_pairs.ues` | 1.58 cm | 14 (spinning and off-centre hits, boxes: open difference 5); head-on sphere hits match |
+| `probes/rigid_spheres.ues` | 37.6 cm | 10 (`HitA`, open difference 5); `HitB` 0.72 cm, `WallBall` 0.11 cm, rolling, bouncing, spinning and slope lanes 0.18 cm or less |
 | `examples/lob.ues` | 0.0001 cm | none |
 | `probes/projectile_settle.ues` | 0.0001 cm | none |
 | `probes/projectile_slide.ues` | 0.0001 cm | none |
@@ -211,15 +215,16 @@ Open differences:
    `tilted_step_reach.ues` confirms the reach: rolled or pitched 32.8° (lowest point 6.93 cm up) the
    character is sat down, at 33.1° (6.99 cm) it is not, with `MaxStepHeight` 30, 45 or 60.
    `orient_rotation.ues` still starts its tilted character in the air.
-5. **Rigid bodies.** Free flight and a sphere bouncing, sliding, rolling and spinning on static
-   geometry match to 0.18 cm or better. Three things do not, and look like the order in which Unreal's
-   solver works through several contacts:
-   - boxes landing or sliding chatter up to 0.3 cm off the floor, turn slightly, and with friction 1
-     tip over (`rigid_drop.ues` `DropBox`, `Dead`, `Slide*`); unrealrs never turns a body on contact
-     unless it is a sphere;
-   - a spinning ball hitting a wall just after bouncing off the floor leaves the wall at −128 cm/s
-     where restitution alone gives −179, and rises faster (`rigid_spheres.ues` `WallBall`);
-   - two spheres hitting each other while rolling do not conserve momentum in any mass split that fits
-     (`HitA`/`HitB`); unrealrs exchanges speed along the normal by mass (default mass: density 1 g/cm³,
-     not measured).
+5. **Rigid bodies.** Free flight; spheres bouncing, sliding, rolling and spinning on static geometry;
+   boxes landing and sliding flat; and two bodies hitting head-on match to 0.31 cm or better. What is
+   left looks like Unreal's solver working through several contact points, or several contacts, at
+   once, which unrealrs takes one at a time with no turning of anything but spheres:
+   - boxes landing chatter up to 0.3 cm off the floor and turn slightly, and with friction 1 a sliding
+     box tips over onto its face (`rigid_drop.ues` `DropBox`, `Dead`, `SlideRough`);
+   - a ball rolling into another resting on the floor rises twice as high and leaves 13 cm/s faster
+     than unrealrs gives, as if friction between the balls pressed the other into the floor
+     (`rigid_spheres.ues` `HitA`);
+   - spinning and off-centre hits are up to 1.6 cm off over 30 frames: the pushed ball rises 6% more
+     than one friction step gives, as if the contact normal turned while the solver worked
+     (`rigid_pairs.ues` `Spin`, `Off*`).
    The bounce threshold is only bracketed, 16.4–26.3 cm/s; unrealrs uses 20.

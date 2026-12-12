@@ -150,3 +150,71 @@ fn physics_keys_are_validated() {
         assert_eq!(s.exec_line(line), Err(expected.to_string()), "{line}");
     }
 }
+
+/// Both bodies' x velocity over the next frame.
+fn x_speeds(s: &mut Session, a: &str, b: &str) -> (f64, f64) {
+    let (a0, b0) = (loc(s, a).x, loc(s, b).x);
+    s.exec_line("run 1").unwrap();
+    ((loc(s, a).x - a0) / DT, (loc(s, b).x - b0) / DT)
+}
+
+#[test]
+fn bodies_that_hit_share_the_push_by_mass_then_bounce_keeping_momentum() {
+    // rigid_pairs.ues `SM14R1`: 10 kg at 299.4 cm/s into 40 kg at rest,
+    // restitution 1. The hit frame moves them 4/5 and 1/5 of the overlap
+    // apart; the next frame they part as an elastic collision gives.
+    let mut s = scene(
+        "spawn Actor A loc=-6000,0,3000 radius=20 collision=block physics=true vel=300,0,0 mass=10 restitution=1\n\
+         spawn Actor B loc=-5900,0,3000 radius=20 collision=block physics=true mass=40 restitution=1",
+    );
+    s.exec_line("run 12").unwrap();
+    let (va, vb) = x_speeds(&mut s, "A", "B");
+    assert!(
+        (va - 62.99).abs() < 0.01 && (vb - 59.09).abs() < 0.01,
+        "{va} {vb}"
+    );
+    let (va, vb) = x_speeds(&mut s, "A", "B");
+    assert!(
+        (va + 179.58).abs() < 0.01 && (vb - 119.72).abs() < 0.01,
+        "{va} {vb}"
+    );
+}
+
+#[test]
+fn default_mass_is_the_volume_mass_to_the_power_three_quarters() {
+    // rigid_pairs.ues `BS`: a 40 cm box and a 20 cm sphere share momentum 1.6235 : 1.
+    let s = scene(
+        "spawn Actor A loc=0,0,3000 box=20,20,20 collision=block physics=true\n\
+         spawn Actor B loc=0,500,3000 radius=20 collision=block physics=true",
+    );
+    let ratio = body(&s, "A").mass / body(&s, "B").mass;
+    assert!((ratio - 1.6235).abs() < 2e-3, "{ratio}");
+}
+
+#[test]
+fn a_bounce_brakes_a_sliding_body_by_friction_times_the_bounce() {
+    // rigid_drop.ues `SlideIce`: landing at 32.66 cm/s while sliding, the
+    // box covers 8.0428 cm the frame after (friction 0.35 against the floor).
+    let mut s = scene(
+        "spawn Actor S loc=0,0,20.5 box=20,20,20 collision=block physics=true vel=500,0,0 friction=0",
+    );
+    s.exec_line("run 2").unwrap();
+    let before = loc(&s, "S").x;
+    s.exec_line("run 1").unwrap();
+    let covered = loc(&s, "S").x - before;
+    assert!((covered - 8.0428).abs() < 0.002, "{covered}");
+}
+
+#[test]
+fn friction_between_spheres_turns_both_in_the_frame_they_hit() {
+    // rigid_pairs.ues `Spin`: a ball spinning at 900 deg/s hits one at rest;
+    // that frame the resting ball turns about 5.2 degrees, the same way.
+    let mut s = scene(
+        "spawn Actor A loc=-6000,0,3000 radius=20 collision=block physics=true vel=300,0,0 angvel=0,900,0\n\
+         spawn Actor B loc=-5900,0,3000 radius=20 collision=block physics=true",
+    );
+    s.exec_line("run 13").unwrap();
+    let id = s.world.find_actor("B").unwrap();
+    let pitch = s.world.world_transform(id).rotation.rotator().pitch;
+    assert!((pitch - 5.1822).abs() < 0.3, "{pitch}");
+}
