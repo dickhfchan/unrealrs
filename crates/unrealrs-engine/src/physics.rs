@@ -972,10 +972,6 @@ fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact) {
 /// (`rigid_ledge.ues` `O25`/`O35`): a box turning fast over the ledge's edge
 /// is pressed into it by its own turning, a push that does not become
 /// velocity, so it is not braked by friction on that push either.
-///
-/// Only on static surfaces: between two bodies it makes a box resting 10 cm
-/// aside on another creep (`rigid_box_stack.ues` `Off*`), and the ball hits
-/// above need it on the floor only.
 fn velocity_friction(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
     let n = c.n;
     let moving_in = c.points.iter().any(|p| p.approach > 0.0);
@@ -983,7 +979,7 @@ fn velocity_friction(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
         .points
         .iter()
         .any(|p| p.lambda > 0.0 && p.approach > RigidBodyComponent::BOUNCE_THRESHOLD);
-    if !moving_in || bounce || c.b.is_some() {
+    if !moving_in || bounce {
         return;
     }
     let (friction, _) = manifold_materials(bodies, c);
