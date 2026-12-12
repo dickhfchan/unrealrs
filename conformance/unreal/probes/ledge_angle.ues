@@ -1,0 +1,24 @@
+# bCanWalkOffLedges=false walking at an angle into a ledge: each character
+# (capsule 20,50) walks from 100 cm before the edge of its own wide platform (edge
+# at x = 0, 200 cm drop), at A degrees from the edge's normal.
+set kill_z=-1000
+spawn Actor Top_A45 loc=-300,-3000,-10 box=300,400,10 collision=block
+spawn Pawn A45 loc=-100,-3200,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+spawn Actor Top_A30 loc=-300,-2000,-10 box=300,400,10 collision=block
+spawn Pawn A30 loc=-100,-2200,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+spawn Actor Top_A60 loc=-300,-1000,-10 box=300,400,10 collision=block
+spawn Pawn A60 loc=-100,-1200,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+spawn Actor Top_A10 loc=-300,0,-10 box=300,400,10 collision=block
+spawn Pawn A10 loc=-100,-200,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+spawn Actor Top_A45s loc=-300,1000,-10 box=300,400,10 collision=block
+spawn Pawn A45s loc=-100,800,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false MaxWalkSpeed=30
+spawn Actor Top_A45f loc=-300,2000,-10 box=300,400,10 collision=block
+spawn Pawn A45f loc=-100,1800,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false MaxWalkSpeed=1200 MaxAcceleration=100000
+run 5
+input A45 walk=0.707107,0.707107
+input A30 walk=0.866025,0.500000
+input A60 walk=0.500000,0.866025
+input A10 walk=0.984808,0.173648
+input A45s walk=0.707107,0.707107
+input A45f walk=0.707107,0.707107
+run 45

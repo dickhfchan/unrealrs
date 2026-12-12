@@ -1,0 +1,25 @@
+# Moving bases, second round (capsule 20,50 on blocking boxes moved by projectile
+# movement without gravity or turned by spin=): jumping off a moving platform,
+# walking off a turning one, landing on a moving one, a platform stopped by a wall
+# (not touching it exactly) then walked off, and platforms rising at 200 cm/s and
+# sinking at 1000 cm/s.
+set kill_z=-3000
+spawn Actor PJump loc=0,-4000,190 box=150,150,10 collision=block vel=200,0,0 gravity=0
+spawn Pawn JumpX loc=0,-4000,252.15 capsule=20,50 collision=block walk=0,0
+spawn Actor PSpin loc=0,-3000,190 box=100,100,10 collision=block spin=0,90,0
+spawn Pawn SpinOff loc=0,-3000,252.15 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=150
+spawn Actor PLand loc=0,-2000,190 box=150,150,10 collision=block vel=100,0,0 gravity=0
+spawn Pawn LandOn loc=0,-2000,300 capsule=20,50 collision=block walk=0,0
+spawn Actor PStop2 loc=0,-1000,190 box=150,150,10 collision=block vel=150,0,0 gravity=0
+spawn Actor Wall2 loc=320.3,-1000,150 box=20,150,35 collision=block
+spawn Pawn Stop2 loc=0,-1000,252.15 capsule=20,50 collision=block walk=0,0
+spawn Actor PUpFast loc=0,0,190 box=150,150,10 collision=block vel=0,0,200 gravity=0
+spawn Pawn UpFast loc=0,0,252.15 capsule=20,50 collision=block walk=0,0
+spawn Actor PSink loc=0,1000,190 box=150,150,10 collision=block vel=0,0,-1000 gravity=0
+spawn Pawn Sink loc=0,1000,252.15 capsule=20,50 collision=block walk=0,0
+run 10
+input JumpX jump=true
+input SpinOff walk=1,0
+run 60
+input Stop2 walk=0,1
+run 60

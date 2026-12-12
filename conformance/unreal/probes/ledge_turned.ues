@@ -1,0 +1,21 @@
+# bCanWalkOffLedges=false walking at an angle into the ledge of a platform turned
+# 30 degrees (yaw): each character (capsule 20,50) starts 100 cm inside the edge
+# and walks at A degrees from the edge's normal (200 cm drop).
+set kill_z=-1000
+spawn Actor Top_R45 loc=0,-2000,-10 rot=0,30,0 box=300,400,10 collision=block
+spawn Pawn R45 loc=248.2051,-2029.9038,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+spawn Actor Top_R20 loc=0,-1000,-10 rot=0,30,0 box=300,400,10 collision=block
+spawn Pawn R20 loc=248.2051,-1029.9038,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+spawn Actor Top_R70 loc=0,0,-10 rot=0,30,0 box=300,400,10 collision=block
+spawn Pawn R70 loc=248.2051,-29.9038,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+spawn Actor Top_R45f loc=0,1000,-10 rot=0,30,0 box=300,400,10 collision=block
+spawn Pawn R45f loc=248.2051,970.0962,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false MaxWalkSpeed=1200 MaxAcceleration=100000
+spawn Actor Top_M45 loc=0,2000,-10 rot=0,30,0 box=300,400,10 collision=block
+spawn Pawn M45 loc=98.2051,2229.9038,52.15 capsule=20,50 collision=block walk=0,0 bCanWalkOffLedges=false 
+run 5
+input R45 walk=0.258819,0.965926
+input R20 walk=0.642788,0.766044
+input R70 walk=-0.173648,0.984808
+input R45f walk=0.258819,0.965926
+input M45 walk=0.965926,-0.258819
+run 45

@@ -12,6 +12,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "GameFramework/RotatingMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
@@ -377,6 +378,9 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	bool bPhysics = false, bHasAngVel = false, bHasMass = false, bHasFriction = false,
 		bHasRestitution = false, bHasDamping = false, bHasAngDamping = false;
 	FVector AngVel = FVector::ZeroVector;
+	// spin=pitch,yaw,roll (deg/s) adds a stock URotatingMovementComponent.
+	FVector Spin = FVector::ZeroVector;
+	bool bHasSpin = false;
 	double Mass = 0.0, Friction = 0.0, Restitution = 0.0, Damping = 0.0, AngDamping = 0.0;
 	FString Collision = TEXT("overlap");
 	FString MeshPath;
@@ -406,6 +410,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("lifespan")) { bOk = ParseNumber(Value, LifeSpan); }
 		else if (Key == TEXT("physics")) { bPhysics = Value == TEXT("true"); bOk = bPhysics || Value == TEXT("false"); }
 		else if (Key == TEXT("angvel")) { bOk = bHasAngVel = ParseNumbers(Value, 3, AngVel); }
+		else if (Key == TEXT("spin")) { bOk = bHasSpin = ParseNumbers(Value, 3, Spin); }
 		else if (Key == TEXT("mass")) { bOk = bHasMass = ParseNumber(Value, Mass); }
 		else if (Key == TEXT("friction")) { bOk = bHasFriction = ParseNumber(Value, Friction); }
 		else if (Key == TEXT("restitution")) { bOk = bHasRestitution = ParseNumber(Value, Restitution); }
@@ -593,6 +598,15 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			Body->SetSimulatePhysics(true);
 			if (bHasVelocity) { Body->SetPhysicsLinearVelocity(Velocity); }
 			if (bHasAngVel) { Body->SetPhysicsAngularVelocityInDegrees(AngVel); }
+		}
+		if (bHasSpin)
+		{
+			URotatingMovementComponent* Rotating =
+				NewObject<URotatingMovementComponent>(Actor, TEXT("RotatingMovement"));
+			Rotating->RotationRate = FRotator(Spin.X, Spin.Y, Spin.Z);
+			Rotating->SetUpdatedComponent(Root);
+			Rotating->RegisterComponent();
+			Rotating->AddTickPrerequisiteActor(this);
 		}
 		if (bProjectile)
 		{

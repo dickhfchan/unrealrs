@@ -61,6 +61,8 @@ pub trait Component: Any {
     fn tick_group(&self) -> TickGroup {
         TickGroup::PrePhysics
     }
+    /// Runs once when the owner begins play, for components it already has then.
+    fn begin_play(&mut self, _owner: ActorId, _world: &mut World) {}
     fn tick(&mut self, _owner: ActorId, _world: &mut World, _dt: f64) {}
     fn properties(&self) -> Vec<(&'static str, Value)> {
         Vec::new()
@@ -142,6 +144,8 @@ pub struct Actor {
     behavior: Option<Box<dyn Behavior>>,
     begun: bool,
     pending_kill: bool,
+    /// The world transform at the start of the current frame.
+    frame_start: Transform,
 }
 
 impl Actor {
@@ -438,6 +442,7 @@ impl World {
             behavior: Some(behavior),
             begun: false,
             pending_kill: false,
+            frame_start: transform,
         };
         let id = match self.free.pop() {
             Some(index) => {
@@ -880,6 +885,36 @@ impl World {
         })
     }
 
+    /// A character's floor sweep with its upright capsule narrowed by `inset` cm
+    /// of radius, its bottom kept where it is, swept `reach` cm straight down.
+    /// Returns the hit and the height of the contact point. `None` for a shape
+    /// that is not round, or an inset that leaves no radius.
+    pub fn sweep_floor_narrowed(&self, id: ActorId, inset: f64, reach: f64) -> Option<(Hit, f64)> {
+        let Solid::Round { a, b, radius } = self.floor_solid(id)? else {
+            return None;
+        };
+        if inset >= radius {
+            return None;
+        }
+        let (low, high) = if a.z <= b.z { (a, b) } else { (b, a) };
+        let narrowed_radius = radius - inset;
+        let narrowed = Solid::Round {
+            a: low - Vector::new(0.0, 0.0, inset),
+            b: high + Vector::new(0.0, 0.0, inset),
+            radius: narrowed_radius,
+        };
+        let location = self.location(id);
+        let hit = self.cast(
+            &narrowed,
+            location,
+            Vector::new(0.0, 0.0, -reach),
+            &[id],
+            false,
+        )?;
+        let contact_z = low.z - inset - hit.distance - hit.normal.z * narrowed_radius;
+        Some((hit, contact_z))
+    }
+
     /// Whether `solid` (the actor's, at `location`) overlaps a blocking shape
     /// below it by more than `TOUCHING`, rather than only touching it.
     fn buried(&self, solid: &Solid, location: Vector, id: ActorId) -> bool {
@@ -1083,6 +1118,12 @@ impl World {
         }
     }
 
+    /// The actor's world transform as it was when the current frame began
+    /// (before anything ticked), or at the start of the last frame between frames.
+    pub fn frame_start_transform(&self, id: ActorId) -> Transform {
+        self.raw(id).map_or(Transform::IDENTITY, |a| a.frame_start)
+    }
+
     pub fn location(&self, id: ActorId) -> Vector {
         self.world_transform(id).translation
     }
@@ -1198,6 +1239,21 @@ impl World {
         }
         actor.begun = true;
         self.with_behavior(id, |b, w| b.begin_play(id, w));
+        let count = self.actor(id).map_or(0, |a| a.components.len());
+        for index in 0..count {
+            // Checked out while it runs, as in `run_tick_group`.
+            let Some(mut component) = self
+                .actor_mut(id)
+                .and_then(|a| a.components.get_mut(index))
+                .and_then(Option::take)
+            else {
+                continue;
+            };
+            component.begin_play(id, self);
+            if let Some(slot) = self.raw_mut(id).and_then(|a| a.components.get_mut(index)) {
+                *slot = Some(component);
+            }
+        }
     }
 
     /// Starts play: spawns the GameMode (if configured), then dispatches BeginPlay to every actor.
@@ -1334,6 +1390,12 @@ impl World {
         self.frame += 1;
         self.time += dt;
         let ids = self.actor_ids();
+        for &id in &ids {
+            let start = self.world_transform(id);
+            if let Some(actor) = self.raw_mut(id) {
+                actor.frame_start = start;
+            }
+        }
         self.run_tick_group(&ids, TickGroup::PrePhysics, dt);
         crate::physics::step_bodies(self, dt);
         self.update_overlaps();

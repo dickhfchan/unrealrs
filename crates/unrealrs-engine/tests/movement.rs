@@ -1238,3 +1238,161 @@ fn a_character_pressing_into_a_wall_hits_it_every_frame() {
     assert_eq!(hits("Hit Bumper Floor"), vec![18]);
     assert_eq!(hits("Hit Bumper Wall"), (18..=30).collect::<Vec<_>>());
 }
+
+/// Runs `script` in a fresh session and returns the session.
+fn scripted(script: &str) -> Session {
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(script);
+    assert_eq!(err, None);
+    s
+}
+
+fn place(s: &Session, name: &str) -> (Vector, f64) {
+    let id = s.world.find_actor(name).unwrap();
+    let t = s.world.world_transform(id);
+    (t.translation, t.rotation.rotator().yaw)
+}
+
+fn close(a: Vector, b: Vector, tolerance: f64) -> bool {
+    (a - b).size() <= tolerance
+}
+
+#[test]
+fn a_character_rides_a_moving_platform_from_the_first_frame() {
+    // UE 5.8.4, conformance/unreal/probes/moving_base.ues `StillX`, `Up`, `Down`:
+    // carried with the platform the frame it moves, keeping its 2.15 cm gap.
+    let mut s = scripted(
+        "spawn Actor PX loc=0,0,190 box=150,150,10 collision=block vel=100,0,0 gravity=0\n\
+         spawn Pawn StillX loc=0,0,252.15 capsule=20,50 collision=block walk=0,0\n\
+         spawn Actor PUp loc=0,800,190 box=150,150,10 collision=block vel=0,0,50 gravity=0\n\
+         spawn Pawn Up loc=0,800,252.15 capsule=20,50 collision=block walk=0,0\n\
+         run 1",
+    );
+    assert!(close(
+        place(&s, "StillX").0,
+        Vector::new(1.6667, 0.0, 252.15),
+        1e-4
+    ));
+    assert!(close(
+        place(&s, "Up").0,
+        Vector::new(0.0, 800.0, 252.9833),
+        1e-4
+    ));
+    assert_eq!(s.run_script("run 101").1, None);
+    assert!(close(
+        place(&s, "StillX").0,
+        Vector::new(170.0, 0.0, 252.15),
+        1e-4
+    ));
+    assert!(close(
+        place(&s, "Up").0,
+        Vector::new(0.0, 800.0, 337.15),
+        1e-4
+    ));
+}
+
+#[test]
+fn a_character_turns_with_a_turning_platform_unless_told_not_to() {
+    // UE 5.8.4, moving_spin.ues `Off`, `Ignore`: 100 cm out on a platform turning
+    // 45 deg/s, after 120 frames it is a quarter turn round, facing 90 (or still 0).
+    let s = scripted(
+        "spawn Actor S loc=0,0,190 box=200,200,10 collision=block spin=0,45,0\n\
+         spawn Pawn Off loc=100,0,252.15 capsule=20,50 collision=block walk=0,0\n\
+         spawn Actor T loc=0,1000,190 box=200,200,10 collision=block spin=0,45,0\n\
+         spawn Pawn Ignore loc=100,1000,252.15 capsule=20,50 collision=block walk=0,0 \
+         bIgnoreBaseRotation=true\n\
+         run 120",
+    );
+    let (off, yaw) = place(&s, "Off");
+    assert!(close(off, Vector::new(0.0, 100.0, 252.15), 1e-4), "{off:?}");
+    assert!((yaw - 90.0).abs() < 1e-4, "{yaw}");
+    let (ignore, yaw) = place(&s, "Ignore");
+    assert!(
+        close(ignore, Vector::new(0.0, 1100.0, 252.15), 1e-4),
+        "{ignore:?}"
+    );
+    assert!(yaw.abs() < 1e-4, "{yaw}");
+}
+
+#[test]
+fn walking_off_a_moving_platform_keeps_its_velocity() {
+    // UE 5.8.4, moving_base.ues `WalkAgainst`: walking at 600 cm/s against a
+    // platform moving at 200, the character falls on at 400 cm/s: 6.6809 cm its
+    // first falling frame, a little more with air control pulling it on.
+    let mut s = scripted(
+        "spawn Actor P loc=0,0,190 box=300,150,10 collision=block vel=200,0,0 gravity=0\n\
+         spawn Pawn W loc=250,0,252.15 capsule=20,50 collision=block walk=-1,0\n\
+         run 66",
+    );
+    let before = place(&s, "W").0;
+    assert_eq!(s.run_script("run 1").1, None);
+    let step = place(&s, "W").0 - before;
+    assert!((step.x + 6.6809).abs() < 1e-4, "{step:?}");
+    assert!((step.z + 0.1361).abs() < 1e-4, "{step:?}");
+}
+
+#[test]
+fn a_character_that_may_not_walk_off_a_ledge_stops_on_its_edge() {
+    // UE 5.8.4, ledge_settings.ues `NL200`: bCanWalkOffLedges=false at full speed
+    // ends perched 19.3156 cm past the edge, 37.3374 cm up.
+    let s = scripted(
+        "spawn Actor Top loc=-300,0,-10 box=300,80,10 collision=block\n\
+         spawn Pawn NL loc=-100,0,52.15 capsule=20,50 collision=block walk=1,0 \
+         bCanWalkOffLedges=false\n\
+         run 120",
+    );
+    let at = place(&s, "NL").0;
+    assert!(
+        close(at, Vector::new(19.3156, 0.0, 37.3374), 1e-3),
+        "{at:?}"
+    );
+}
+
+#[test]
+fn a_character_kept_from_a_ledge_slides_along_it() {
+    // UE 5.8.4, ledge_angle.ues `A45`: walking at 45 degrees into the edge, the
+    // character slides along it, perched 19.184 cm past it, at 0 in x.
+    let s = scripted(
+        "spawn Actor Top loc=-300,0,-10 box=300,400,10 collision=block\n\
+         spawn Pawn A loc=-100,-200,52.15 capsule=20,50 collision=block walk=0,0 \
+         bCanWalkOffLedges=false\n\
+         run 5\n\
+         input A walk=0.707107,0.707107\n\
+         run 45",
+    );
+    let at = place(&s, "A").0;
+    assert!(
+        close(at, Vector::new(19.184, 78.8084, 37.8045), 1e-3),
+        "{at:?}"
+    );
+}
+
+#[test]
+fn a_perch_radius_threshold_keeps_characters_off_edges_near_their_rim() {
+    // UE 5.8.4, perch_fine.ues and perch_height.ues: PerchRadiusThreshold=5 holds a
+    // 20/50 capsule on an edge 5.01 cm inside its rim, not 4.99; with 10, an edge
+    // 5 cm inside holds it over a floor 87.39 cm below the edge (45 + 40 + 2.4),
+    // not 87.41.
+    let s = scripted(
+        "set kill_z=-1000\n\
+         spawn Actor T1 loc=-300,0,-10 box=300,80,10 collision=block\n\
+         spawn Pawn In loc=14.99,0,45.3901 capsule=20,50 collision=block walk=0,0 \
+         PerchRadiusThreshold=5\n\
+         spawn Actor T2 loc=-300,200,-10 box=300,80,10 collision=block\n\
+         spawn Pawn Out loc=15.01,200,45.3674 capsule=20,50 collision=block walk=0,0 \
+         PerchRadiusThreshold=5\n\
+         spawn Actor T3 loc=-300,400,-10 box=300,80,10 collision=block\n\
+         spawn Actor L3 loc=300,400,-97.39 box=300,80,10 collision=block\n\
+         spawn Pawn Near loc=15,400,45.3788 capsule=20,50 collision=block walk=0,0 \
+         PerchRadiusThreshold=10\n\
+         spawn Actor T4 loc=-300,600,-10 box=300,80,10 collision=block\n\
+         spawn Actor L4 loc=300,600,-97.41 box=300,80,10 collision=block\n\
+         spawn Pawn Far loc=15,600,45.3788 capsule=20,50 collision=block walk=0,0 \
+         PerchRadiusThreshold=10\n\
+         run 20",
+    );
+    assert!((place(&s, "In").0.z - 45.3901).abs() < 1e-4);
+    assert!(place(&s, "Out").0.z < 40.0);
+    assert!((place(&s, "Near").0.z - 45.3788).abs() < 1e-4);
+    assert!(place(&s, "Far").0.z < 20.0);
+}

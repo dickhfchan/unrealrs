@@ -40,6 +40,9 @@ pub(crate) fn register_builtins(world: &mut World) {
     world.register_component("ProjectileMovementComponent", || {
         Box::new(ProjectileMovementComponent::new(Vector::ZERO))
     });
+    world.register_component("RotatingMovementComponent", || {
+        Box::new(RotatingMovementComponent::new(Vector::ZERO))
+    });
 }
 
 /// `APlayerController`: records the pawn it possesses.
@@ -431,11 +434,49 @@ impl Component for ProjectileMovementComponent {
     }
 }
 
+/// `URotatingMovementComponent`: turns its owner at a constant rate, in its
+/// own (local) frame, without sweeping.
+pub struct RotatingMovementComponent {
+    /// Degrees per second about pitch, yaw and roll (x, y, z) (`RotationRate`).
+    pub rotation_rate: Vector,
+}
+
+impl RotatingMovementComponent {
+    pub fn new(rotation_rate: Vector) -> Self {
+        Self { rotation_rate }
+    }
+}
+
+impl Component for RotatingMovementComponent {
+    fn type_name(&self) -> &'static str {
+        "RotatingMovementComponent"
+    }
+
+    fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        let r = self.rotation_rate * dt;
+        if r == Vector::ZERO {
+            return;
+        }
+        let mut transform = world.world_transform(owner);
+        let step = Rotator::new(r.x, r.y, r.z).quaternion();
+        transform.rotation = (transform.rotation * step).normalized();
+        world.set_world_transform(owner, transform);
+    }
+
+    crate::properties! {
+        "RotationRate" => rotation_rate,
+    }
+}
+
 /// A floor under a character: how far below it is, and the height of the contact
 /// (on an edge, the edge's height rather than the point under the capsule's axis).
 struct Floor {
     gap: f64,
     height: f64,
+    /// What the character stands on, its movement base.
+    actor: ActorId,
+    /// The contact's normal.
+    normal: Vector,
 }
 
 /// What drives a character's horizontal velocity: on the ground or in the air.
@@ -519,7 +560,26 @@ pub struct CharacterMovementComponent {
     floor_accepted: bool,
     /// The capsule half-height to stand up to, while crouched (`bIsCrouched`).
     standing_half_height: Option<f64>,
-    /// The actor that blocked the character's last move, if any.
+    /// Whether a walking character may walk off a ledge; if not, a move that
+    /// would leave it without a floor is undone (`bCanWalkOffLedges`).
+    pub can_walk_off_ledges: bool,
+    /// An edge less than this far (cm) inside the capsule's rim holds the
+    /// character only over walkable ground within `max_step_height +
+    /// perch_additional_height` below it (`PerchRadiusThreshold`).
+    pub perch_radius_threshold: f64,
+    /// See `perch_radius_threshold` (`PerchAdditionalHeight`).
+    pub perch_additional_height: f64,
+    /// Follow the base's moves but not its turning (`bIgnoreBaseRotation`).
+    pub ignore_base_rotation: bool,
+    /// What the character stands on, and that actor's transform when it was
+    /// last checked, so its moves since then can be followed.
+    base: Option<(ActorId, Transform)>,
+    /// cm/s and rad/s: how fast the base moved and turned last frame.
+    base_velocity: Vector,
+    base_spin: Vector,
+    /// Everything the character has stood on (see `set_base`).
+    stood_on: Vec<ActorId>,
+    /// The actor blocking the character last tick, so a wall is reported once, not every frame.
     last_blocker: Option<ActorId>,
     /// Whether the first tick has looked for a floor to start out walking on.
     started: bool,
@@ -560,6 +620,14 @@ impl Default for CharacterMovementComponent {
             can_walk_off_ledges_when_crouching: false,
             floor_accepted: false,
             standing_half_height: None,
+            can_walk_off_ledges: true,
+            perch_radius_threshold: 0.0,
+            perch_additional_height: 40.0,
+            ignore_base_rotation: false,
+            base: None,
+            base_velocity: Vector::ZERO,
+            base_spin: Vector::ZERO,
+            stood_on: Vec::new(),
             last_blocker: None,
             started: false,
             step_found_floor: false,
@@ -606,13 +674,55 @@ impl CharacterMovementComponent {
             && (surface.location.z - contact_z).abs() <= Self::EDGE_SURFACE_TOLERANCE
     }
 
+    /// Whether the character may stand on what its floor sweep met, as far as
+    /// `perch_radius_threshold` goes: a contact at least that far inside the
+    /// capsule's rim (and at least `EDGE_INSET`) always holds it; one nearer the
+    /// rim holds it only over walkable ground close enough below. That is, the
+    /// capsule narrowed by the threshold, bottom kept, swept straight down,
+    /// meets a walkable floor at most `max_step_height + perch_additional_height
+    /// + MAX_FLOOR_DIST` below the contact (UE 5.8.4, `ledge_settings.ues`,
+    /// `perch_fine.ues`, `perch_height.ues`: with a threshold of 5 a 20/50
+    /// capsule stays on an edge 5.01 cm inside its rim and falls at 4.99; with
+    /// 10, on an edge 2, 5 or 8 cm inside the rim, it stays over a floor 87.39 cm
+    /// below the edge and falls over one 87.41 cm below, or 67.39 and 67.41 with
+    /// `PerchAdditionalHeight` 20).
+    ///
+    /// `swept` is whether `hit` comes from a sweep the character has not moved
+    /// along (a floor check) rather than from a move that stopped at it.
+    fn perch_allows(&self, owner: ActorId, world: &World, hit: &Hit, swept: bool) -> bool {
+        let threshold = self.perch_radius_threshold;
+        if threshold <= 0.0 {
+            return true;
+        }
+        let at_contact = Hit {
+            distance: if swept { hit.distance } else { 0.0 },
+            ..*hit
+        };
+        let (Some(offset), Some(radius), Some(contact_z)) = (
+            world.contact_offset(owner, hit),
+            world.round_radius(owner),
+            world.sweep_contact_z(owner, &at_contact),
+        ) else {
+            return true;
+        };
+        if radius - offset >= threshold - Self::ROUNDING_SLACK {
+            return true;
+        }
+        let depth = self.max_step_height + self.perch_additional_height + Self::MAX_FLOOR_DIST;
+        let lowest = contact_z - depth - Self::ROUNDING_SLACK;
+        let reach = world.location(owner).z - lowest;
+        world
+            .sweep_floor_narrowed(owner, threshold, reach.max(0.0))
+            .is_some_and(|(floor, z)| floor.normal.z >= Self::WALKABLE_FLOOR_Z && z >= lowest)
+    }
+
     /// The gap down to the walkable floor within `FLOOR_REACH`, if any. A steep
     /// contact still counts if it is the edge of a walkable surface the character
     /// is perched on (`stands_on_edge`). Otherwise, when the swept shape first
     /// meets a surface too steep to stand on (such as a steep slope beside the
     /// character), a line straight down from the bottom of the shape decides.
-    fn find_floor(owner: ActorId, world: &World) -> Option<f64> {
-        Self::find_floor_within(owner, world, Self::FLOOR_REACH, false).map(|floor| floor.gap)
+    fn find_floor(&self, owner: ActorId, world: &World) -> Option<Floor> {
+        self.find_floor_within(owner, world, Self::FLOOR_REACH, false)
     }
 
     /// `find_floor`, looking down `reach` cm. After a step-up (`stepped_up`), only
@@ -622,6 +732,7 @@ impl CharacterMovementComponent {
     /// (`conformance/unreal/probes/step_touch.ues`, the `e0` lanes; walking off a
     /// ledge, such a contact does not count, `step_up.ues` `H30`).
     fn find_floor_within(
+        &self,
         owner: ActorId,
         world: &World,
         reach: f64,
@@ -632,10 +743,13 @@ impl CharacterMovementComponent {
         let swept = |hit: Hit| Floor {
             gap: hit.distance,
             height: world.sweep_contact_z(owner, &hit).unwrap_or(hit.location.z),
+            actor: hit.actor,
+            normal: hit.normal,
         };
         match world.sweep_floor(owner, Vector::new(0.0, 0.0, -reach), stepped_up)? {
-            hit if walkable(&hit) => Some(swept(hit)),
-            hit if Self::stands_on_edge(owner, world, &hit, reach) => Some(swept(hit)),
+            hit if walkable(&hit) || Self::stands_on_edge(owner, world, &hit, reach) => self
+                .perch_allows(owner, world, &hit, true)
+                .then(|| swept(hit)),
             _ if stepped_up => None,
             _ => world
                 .line_trace_below(owner, reach)
@@ -643,6 +757,8 @@ impl CharacterMovementComponent {
                 .map(|hit| Floor {
                     gap: hit.distance,
                     height: hit.location.z,
+                    actor: hit.actor,
+                    normal: hit.normal,
                 }),
         }
     }
@@ -891,6 +1007,7 @@ impl CharacterMovementComponent {
                 && self.velocity.z <= 0.0
                 && hit.normal.z >= Self::WALKABLE_FLOOR_Z
                 && Self::touches_within_radius(owner, world, &hit)
+                && self.perch_allows(owner, world, &hit, false)
             {
                 self.last_blocker = blocker;
                 return Some(used);
@@ -986,7 +1103,7 @@ impl CharacterMovementComponent {
     /// rolled 30 (6.17 cm) at 48.13; pitched 20 and rolled 30 (7.74 cm), pitched 60
     /// or 90, or rolled 60, it stays at 52.15 and does not move the next frame.
     fn step_up(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
-        let Some(old) = Self::find_floor_within(owner, world, Self::FLOOR_REACH, false) else {
+        let Some(old) = self.find_floor_within(owner, world, Self::FLOOR_REACH, false) else {
             return false;
         };
         let start = world.location(owner);
@@ -1037,7 +1154,7 @@ impl CharacterMovementComponent {
         let reach = moved.z - start.z + Self::FLOOR_REACH;
         // It must come to rest on what it stepped onto: a slope too steep to
         // stand on does not count, whatever lies below it.
-        let stepped = match Self::find_floor_within(owner, world, reach, true) {
+        let stepped = match self.find_floor_within(owner, world, reach, true) {
             Some(floor) => {
                 let rise = floor.height - old.height;
                 (rise <= self.max_step_height + Self::ROUNDING_SLACK).then_some(floor.gap)
@@ -1075,7 +1192,7 @@ impl CharacterMovementComponent {
         // `tilted_step_reach.ues` `P32_8`, 1.87 and 2.63 cm in: a second frame
         // without moving; `tilted.ues` `WP20`, 0.34 cm clear of it: one).
         self.keeps_velocity =
-            world.is_tilted(owner) && Self::find_floor(owner, world).is_some_and(|gap| gap < 0.0);
+            world.is_tilted(owner) && self.find_floor(owner, world).is_some_and(|f| f.gap < 0.0);
         self.slide(owner, world, self.velocity * dt, self.velocity * dt);
         // After a blocked move the velocity becomes the ground covered this frame
         // (UE 5.8.4, `conformance/unreal/probes/blocked_walk.ues`: after covering
@@ -1101,27 +1218,180 @@ impl CharacterMovementComponent {
         // checks again.
         let still = velocity == Vector::ZERO && self.walk_input == Vector::ZERO;
         let keep = still && self.floor_accepted;
-        match Self::find_floor(owner, world) {
-            Some(gap) if !keep => {
-                Self::keep_floor_gap(owner, world, gap);
-                self.floor_accepted = gap >= 0.0;
+        match self.find_floor(owner, world) {
+            Some(floor) => {
+                if !keep {
+                    Self::keep_floor_gap(owner, world, floor.gap);
+                    self.floor_accepted = floor.gap >= 0.0;
+                }
+                self.set_base(world, floor.actor);
             }
-            Some(_) => {}
-            None if self.is_crouched() && !self.can_walk_off_ledges_when_crouching => {
-                // Crouched, it may not walk off a ledge: the move is undone and
-                // it stops (UE 5.8.4, `crouch.ues` `Ledge`).
+            None if !self.can_walk_off_ledges() => {
+                // The move is undone and made along the ledge instead (UE 5.8.4,
+                // `ledge_settings.ues`; crouched, `crouch.ues` `Ledge`).
                 world.set_location(owner, before);
-                self.velocity = Vector::ZERO;
+                self.move_along_ledge(owner, world, self.velocity * dt, dt);
             }
             None => {
                 self.falling = true;
+                self.leave_base(owner, world);
                 world.log(format!("StartFalling {}", world.actor_name(owner)));
             }
         }
     }
 
+    /// A walking character that may not walk off a ledge, back where it was
+    /// before a move (`delta`) that would have left it without a floor, makes
+    /// the move along the ledge instead: without its part across the edge it is
+    /// perched on. If that keeps it on a floor, its velocity becomes that move;
+    /// otherwise the move is undone and it stops. UE 5.8.4 (`ledge_settings.ues`
+    /// `NL200`: walking straight at the edge at 10 cm a frame it ends perched
+    /// 19.3156 cm past it, the last move that kept a floor, and each later move
+    /// is undone again; `ledge_angle.ues`: walking at 45 degrees to the edge it
+    /// slides along it, the next frame's velocity being that slide).
+    fn move_along_ledge(&mut self, owner: ActorId, world: &mut World, delta: Vector, dt: f64) {
+        let before = world.location(owner);
+        let across = self
+            .find_floor(owner, world)
+            .map(|floor| Vector::new(floor.normal.x, floor.normal.y, 0.0))
+            .filter(|n| n.size() > 1e-6)
+            .map(|n| n / n.size());
+        let flat = Vector::new(delta.x, delta.y, 0.0);
+        let along = match across {
+            Some(n) if flat.dot(n) > 0.0 => flat - n * flat.dot(n),
+            _ => Vector::ZERO,
+        };
+        if along.size() > 1e-9 && dt > 0.0 {
+            self.slide(owner, world, along, along);
+            if let Some(floor) = self.find_floor(owner, world) {
+                Self::keep_floor_gap(owner, world, floor.gap);
+                let moved = world.location(owner) - before;
+                self.velocity = Vector::new(moved.x, moved.y, 0.0) / dt;
+                return;
+            }
+            world.set_location(owner, before);
+        }
+        self.velocity = Vector::ZERO;
+    }
+
+    /// Whether a walking character may walk off a ledge, where there is no floor
+    /// within reach (`bCanWalkOffLedges`).
+    fn can_walk_off_ledges(&self) -> bool {
+        self.can_walk_off_ledges
+            && !(self.is_crouched() && !self.can_walk_off_ledges_when_crouching)
+    }
+
+    /// Stands on `actor`: from now on the character follows its moves.
+    ///
+    /// This also stands in for Unreal's tick order. A character ticks after
+    /// anything it has stood on, but before other movers, so the first time it
+    /// stands on something, that base's moves are followed from the start of
+    /// the frame: the base has not made this frame's move yet when the character
+    /// lands. UE 5.8.4, `moving_base2.ues`: landing on a platform moving 1.667 cm
+    /// a frame, a character is carried 3.333 cm the next frame, then 1.667 a
+    /// frame (`LandOn`); landing back on the platform it jumped from, only one
+    /// frame's move (`JumpX`).
+    fn set_base(&mut self, world: &World, actor: ActorId) {
+        let reference = match self.base {
+            Some((old, _)) if old == actor => world.world_transform(actor),
+            _ if self.stood_on.contains(&actor) => world.world_transform(actor),
+            _ => {
+                self.stood_on.push(actor);
+                world.frame_start_transform(actor)
+            }
+        };
+        self.base = Some((actor, reference));
+    }
+
+    /// Leaves its movement base, taking the base's velocity at the character
+    /// along: the velocity and spin it moved with the frame before, the spin
+    /// turned into the speed of the point where the character is (UE 5.8.4,
+    /// `moving_base.ues` `WalkAgainst`, `WalkAcross`: walking off a platform
+    /// moving at 200 or 300 cm/s, the character falls on at its walking velocity
+    /// plus the platform's; `WalkWith`: still 200 cm/s when the platform was
+    /// stopped short that frame; `moving_base2.ues` `JumpX`: jumping off one,
+    /// likewise; `SpinOff`: walking off a platform turning at 90 deg/s, 135.6 cm
+    /// from its centre, it takes 213 cm/s along the turn).
+    fn leave_base(&mut self, owner: ActorId, world: &World) {
+        let around = match self.base {
+            Some((base, _)) if world.is_valid(base) => world.location(owner) - world.location(base),
+            _ => Vector::ZERO,
+        };
+        self.velocity = self.velocity + self.base_velocity + self.base_spin.cross(around);
+        self.base = None;
+        self.base_velocity = Vector::ZERO;
+        self.base_spin = Vector::ZERO;
+    }
+
+    /// Based movement: a character standing on something that has moved or
+    /// turned since its last floor check is carried with it first, keeping its
+    /// place relative to the base, and turned by the base's change in yaw
+    /// unless `ignore_base_rotation`. Its own velocity is left as it was
+    /// (UE 5.8.4, `moving_base.ues`, `moving_spin.ues`: carried in the same frame
+    /// the base moves, up, down, sideways or around, to 0.0001 cm; a character
+    /// walking on a turning platform keeps walking straight in the world).
+    ///
+    /// Returns the base's velocity (cm/s) and spin (rad/s) over the frame.
+    fn follow_base(&mut self, owner: ActorId, world: &mut World, dt: f64) -> (Vector, Vector) {
+        let still = (Vector::ZERO, Vector::ZERO);
+        let Some((base, old)) = self.base else {
+            return still;
+        };
+        if !world.is_valid(base) {
+            // Gone: nothing to follow, and nothing to take along when falling
+            // (UE 5.8.4, `moving_base.ues` `Gone`).
+            self.base = None;
+            self.base_velocity = Vector::ZERO;
+            self.base_spin = Vector::ZERO;
+            return still;
+        }
+        let now = world.world_transform(base);
+        if now == old {
+            return still;
+        }
+        let at = world.world_transform(owner);
+        let local = old
+            .rotation
+            .inverse()
+            .rotate_vector(at.translation - old.translation)
+            / old.scale;
+        let delta = now.transform_position(local) - at.translation;
+        world.move_actor(owner, delta, true);
+        let change = (now.rotation * old.rotation.inverse()).normalized();
+        if !self.ignore_base_rotation {
+            let turn = change.rotator().yaw;
+            if turn != 0.0 {
+                let r = at.rotation.rotator();
+                let location = world.location(owner);
+                world.set_world_transform(
+                    owner,
+                    Transform::new(
+                        Rotator::new(r.pitch, r.yaw + turn, r.roll),
+                        location,
+                        at.scale,
+                    ),
+                );
+            }
+        }
+        self.base = Some((base, now));
+        if dt <= 0.0 {
+            return still;
+        }
+        // The spin as an axis times an angle, the shorter way round.
+        let sign = if change.w < 0.0 { -1.0 } else { 1.0 };
+        let axis = Vector::new(change.x, change.y, change.z) * sign;
+        let half = axis.size().atan2(change.w * sign);
+        let spin = if axis.size() > 1e-12 {
+            axis * (2.0 * half / axis.size() / dt)
+        } else {
+            Vector::ZERO
+        };
+        ((now.translation - old.translation) / dt, spin)
+    }
+
     fn fall(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         self.floor_accepted = false;
+        self.base = None;
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let v0 = self.velocity;
         let lateral = self.next_lateral_velocity(&self.falling_settings(), dt);
@@ -1196,25 +1466,45 @@ impl Component for CharacterMovementComponent {
         "CharacterMovementComponent"
     }
 
+    /// Notes what the character starts out standing on, so that the base's
+    /// first move is followed (UE 5.8.4, `moving_base.ues`: a character on a
+    /// platform is carried from the first frame).
+    fn begin_play(&mut self, owner: ActorId, world: &mut World) {
+        if let Some(floor) = self.find_floor(owner, world) {
+            self.set_base(world, floor.actor);
+        }
+    }
+
     fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         if !world.check_still_in_world(owner) {
             return;
         }
+        // Based movement comes first, except on the frame the character jumps
+        // off (UE 5.8.4, `moving_base2.ues` `JumpX`: it moves only by the
+        // platform's velocity, taken along, that frame).
+        let jumping = self.jump_pressed && !self.falling;
+        let carried = if (!self.falling || !self.started) && !jumping {
+            self.follow_base(owner, world, dt)
+        } else {
+            (Vector::ZERO, Vector::ZERO)
+        };
         if !self.started {
             self.started = true;
             // The first floor check already keeps the floor gap (UE 5.8.4: a
             // tilted character whose upright capsule starts buried rises two
             // checks' worth on the first frame, `tilted_buried.ues`).
             if self.falling {
-                if let Some(gap) = Self::find_floor(owner, world) {
+                if let Some(floor) = self.find_floor(owner, world) {
                     self.falling = false;
-                    Self::keep_floor_gap(owner, world, gap);
+                    Self::keep_floor_gap(owner, world, floor.gap);
+                    self.set_base(world, floor.actor);
                 }
             }
         }
         self.update_crouch(owner, world);
         if self.jump_pressed && !self.falling {
-            // Take off with the ground velocity it has.
+            // Take off with the ground velocity it has, and the base's.
+            self.leave_base(owner, world);
             self.velocity.z = self.jump_z_velocity;
             self.falling = true;
             world.log(format!("Jump {}", world.actor_name(owner)));
@@ -1228,6 +1518,11 @@ impl Component for CharacterMovementComponent {
         } else {
             self.walk(owner, world, dt);
         }
+        (self.base_velocity, self.base_spin) = if self.base.is_some() {
+            carried
+        } else {
+            (Vector::ZERO, Vector::ZERO)
+        };
     }
 
     crate::properties! {
@@ -1254,5 +1549,9 @@ impl Component for CharacterMovementComponent {
         "RotationRate" => rotation_rate,
         "bFalling" => falling,
         "bPressedJump" => jump_pressed,
+        "bCanWalkOffLedges" => can_walk_off_ledges,
+        "PerchRadiusThreshold" => perch_radius_threshold,
+        "PerchAdditionalHeight" => perch_additional_height,
+        "bIgnoreBaseRotation" => ignore_base_rotation,
     }
 }

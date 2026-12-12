@@ -3,7 +3,10 @@
 use unrealrs_core::{Rotator, Transform, Value, Vector};
 
 use crate::collision::{CollisionResponse, Shape};
-use crate::gameplay::{CharacterMovementComponent, ProjectileMovementComponent, ShapeComponent};
+use crate::gameplay::{
+    CharacterMovementComponent, ProjectileMovementComponent, RotatingMovementComponent,
+    ShapeComponent,
+};
 use crate::physics::RigidBodyComponent;
 use crate::world::World;
 
@@ -17,6 +20,7 @@ One command per line; # starts a comment.
            | convex=x,y,z;x,y,z;...]   a convex hull of four or more points
           [collision=overlap|block|ignore]      default overlap
           [vel=x,y,z] [gravity=<scale>] [bounce=<bounciness>]   projectile movement
+          [spin=pitch,yaw,roll]   rotating movement, deg/s in the actor's own frame
           [walk=x,y]     character movement (needs a blocking shape); x,y is the
                          direction of travel, length 0..1 of full walking speed
           [lifespan=<s>] [tag=<t>] [<Property>=<value> ...]
@@ -371,6 +375,7 @@ impl Session {
         let mut character: Option<Vector> = None;
         let mut life_span = 0.0;
         let mut physics = false;
+        let mut spin: Option<Vector> = None;
         // Rigid-body settings, applied once the body exists: (key, value).
         let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
         let mut projectile_only = false;
@@ -390,6 +395,7 @@ impl Session {
             }
             match k {
                 "collision" => response = Some(collision_arg(v)?),
+                "spin" => spin = Some(vec3(k, v)?),
                 "vel" => moving(&mut movement).velocity = vec3(k, v)?,
                 "gravity" => {
                     projectile_only = true;
@@ -485,6 +491,9 @@ impl Session {
                 }
             }
             world.add_component(id, rigid);
+        }
+        if let Some(rate) = spin {
+            world.add_component(id, RotatingMovementComponent::new(rate));
         }
         if let Some(movement) = movement {
             world.add_component(id, movement);

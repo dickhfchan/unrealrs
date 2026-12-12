@@ -26,7 +26,8 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 - `Actor` / `StaticMeshActor` with `box=`, `capsule=` or `radius=` becomes an actor whose root is a
   `UBoxComponent`, `UCapsuleComponent` or `USphereComponent` (a `USceneComponent` without a shape);
   `vel=`, `gravity=`, `bounce=` add a stock `UProjectileMovementComponent`; `lifespan=` and `attach`
-  map to `SetLifeSpan` and `AttachToActor`; `scale=` sets the actor's scale.
+  map to `SetLifeSpan` and `AttachToActor`; `scale=` sets the actor's scale; `spin=pitch,yaw,roll`
+  (deg/s) adds a stock `URotatingMovementComponent` with that `RotationRate`.
 - `physics=true` on such an actor with one blocking shape calls `SetSimulatePhysics` on it; `vel=` and
   `angvel=` (deg/s) then set `SetPhysicsLinearVelocity` and `SetPhysicsAngularVelocityInDegrees`,
   `mass=` `SetMassOverrideInKg`, `damping=`/`angdamping=` linear/angular damping, and `friction=`/
@@ -124,6 +125,12 @@ static.
 | `tilted_step_reach.ues` | characters rolled 31–34° or pitched 32.8° and 33.1° walking into a wall, with `MaxStepHeight` 30, 45 and 60, and pitched 90° or rolled 60° walking at 120 cm/s | the frame one reaches the wall, it is sat 2.15 cm above the floor on its tilted capsule if that capsule's lowest point is less than 6.95 cm (`2.15 + 2 × 2.4`) above the floor (32.8°: 6.93 cm, sat at 47.37; 33.1°: 6.99, not), whatever `MaxStepHeight`; then it stays put one frame, two if its upright capsule was left in the floor |
 | `tilted_land.ues` | 10/50, 20/50 and 30/50 capsules pitched 20–90° falling onto a floor | a falling character lands only if it touches the floor less than its radius out from its axis: 20/50 pitched 40° (19.28 cm out) lands and stands up to 52.15, pitched 45° (21.21) does not, falls on, and lies 0.1 cm above the floor; 10/50 at 20° (13.7 of 10) does not; 30/50 at 90° (20 of 30) does |
 | `tilted_buried.ues`, `tilted_buried_sizes.ues` | characters lying on a floor (pitch 90) whose upright capsule would be buried, radii 5–40 | each floor check lifts them by at most their radius plus 2.15 cm (7.15 for radius 5, 12.15 for 10, 22.15 for 20, 32.15 for 30), two checks on the first frame, until the upright capsule stands 2.15 cm above the floor |
+| `moving_base.ues` | characters on blocking boxes moved by projectile movement without gravity: standing on platforms moving at 100–600 cm/s, up at 50 and down at 50 and 400 cm/s; walking with, against and across the motion and off the end; a platform stopped by a wall; a platform whose life span ends | a character is carried by its base's whole move the frame the base makes it (horizontal, up or down, keeping its 2.15 cm gap), its own velocity unchanged, so walking adds to it; walking off, it falls on at its walking velocity plus the platform's (−600 + 200 = −400 cm/s); when the platform stops the character stops with it; when the platform is destroyed it falls straight down, taking nothing along |
+| `moving_spin.ues` | characters on platforms turned by `spin=` at 45, 90 and 180 deg/s: at the centre, 100 cm out, walking, on a platform both moving and turning, and with `bIgnoreBaseRotation` | the character keeps its place on the base and turns with it by the base's change in yaw (to 0.0001 cm and degrees); its velocity is not turned, so one walking on a turning platform walks straight on in the world; with `bIgnoreBaseRotation` it is carried round but keeps its yaw |
+| `moving_base2.ues` | jumping off a moving platform, walking off a turning one, landing on a moving one, a platform stopped by a wall then walked off, platforms rising at 200 and sinking at 1000 cm/s | on the frame it jumps the character is not carried, but takes the base's velocity along; walking off a turning platform it takes the speed of the point it stands on (ω × r: 213 cm/s at 135.6 cm, 90 deg/s); the velocity taken along is the base's of the frame before (`moving_base.ues` `WalkWith`: 200 cm/s when the platform was stopped short that frame); a character landing on a platform it has never stood on is carried two frames' moves the next frame, as if it had ticked before the platform; landing back on the one it jumped off, one |
+| `ledge_settings.ues` | `bCanWalkOffLedges=false` walking at full speed and slowly off drops of 10–200 cm; at rest on edges 2–12 cm inside the rim with `PerchRadiusThreshold` 5 and 10 over floors 30–200 cm down, with `PerchAdditionalHeight` 0, 20, 40 and 60; walking slowly off with a threshold | a character that may not walk off a ledge has a move that would leave it without a floor within reach undone and stops (perched 19.3156 cm past the edge at 10 cm a frame, 19.5 at 0.5); a drop it can step down to is no ledge (from that perch a 60 cm drop is within 47.4 cm of its bottom and is stepped down); an edge less than `PerchRadiusThreshold` inside the rim does not hold the character unless there is walkable ground close enough below (next rows), in which case it perches as usual |
+| `perch_fine.ues`, `perch_height.ues` | the threshold to 0.02 cm (thresholds 0.1, 0.3 and 5), and how far below that ground may be, to 0.02 cm, for edges 2, 5 and 8 cm inside the rim, with `PerchAdditionalHeight` 20 and `MaxStepHeight` 25 | the edge must be at least the threshold inside the rim (5.01 stands, 4.99 falls) and at least 0.145 as always (threshold 0.1: 0.16 stands, 0.13 falls); otherwise the capsule narrowed by the threshold must find walkable ground at most `MaxStepHeight + PerchAdditionalHeight + 2.4` below the edge: 87.39 cm stands and 87.41 falls whichever edge, 67.39 and 67.41 with `PerchAdditionalHeight` 20 or `MaxStepHeight` 25 |
+| `ledge_angle.ues`, `ledge_turned.ues` | `bCanWalkOffLedges=false` walking at 10–70° into an edge, slowly and at 20 cm a frame, on a level platform and one turned 30° | a move that would leave the floor is made instead without its part across the edge (along the horizontal normal of the edge contact), if that keeps a floor; the next frame's velocity is that move; straight at the edge nothing is left and it stops |
 | `edge_repeat.ues` | `edge_limit_fine.ues` lanes `R10_in0_09` and `R10_in0_12` repeated at 24 places along the edge | the same fall gives different results at different places: 9 of 24 lanes are pushed 0.27–0.29 cm out along the contact normal on the contact frame, and the outward speed after it ranges 8.67–10.5 cm/s (unrealrs: 8.66 and 9.97) |
 | `offset_band.ues`, `offset_blocked.ues`, `offset_edge.ues` | `floor_band_top.ues` lanes A and B, `blocked_repeat.ues` `Q7`–`Q11` and `edge_repeat.ues` `A*`/`B*`, each layout (floors, walls and characters) repeated translated by (0, 0, 0), (20000, 0, 0), (100000, 0, 0), (0, 20000, 0) and (0, 0, 10000) | the outcome does not depend on absolute position: every lane repeats the untranslated one to 0.0000 cm at every offset, including x = 100000 where single precision would round positions to 0.008 cm, with one exception: `Q9` skips the redo of its blocked move at the first four offsets but makes it at z + 10000 |
 
@@ -196,6 +203,13 @@ frame: they match in every scene but those noted below and under open difference
 | `probes/rigid_spheres.ues` | 37.6 cm | 10 (`HitA`, open difference 5); `HitB` 0.72 cm, `WallBall` 0.11 cm, rolling, bouncing, spinning and slope lanes 0.18 cm or less |
 | `probes/events.ues` | 0.0001 cm | none; every event in its frame |
 | `probes/crouch.ues` | 0 | none; every event in its frame |
+| `probes/moving_base.ues` | 0.25 cm | 52 (`PStop`, a platform reaching a wall exactly at the end of a move, open difference 7) |
+| `probes/moving_spin.ues` | 0.0001 cm | none |
+| `probes/moving_base2.ues` | 0.0064 cm | none |
+| `probes/ledge_settings.ues` | 7.8 cm | 5 (`NLdiag`, two characters meeting on a ledge, open difference 7; characters sliding off a corner, open difference 2: up to 0.16 cm, 2.1 cm for one frame where they land a frame apart) |
+| `probes/perch_fine.ues` | 0.12 cm | 5 (characters sliding off a corner, open difference 2) |
+| `probes/perch_height.ues` | 0.08 cm | 5 (likewise) |
+| `probes/ledge_angle.ues`, `ledge_turned.ues` | 0.002 cm | none |
 | `examples/lob.ues` | 0.0001 cm | none |
 | `probes/projectile_settle.ues` | 0.0001 cm | none |
 | `probes/projectile_slide.ues` | 0.0001 cm | none |
@@ -314,3 +328,14 @@ Open differences:
    `attach_components.ues` ends an overlap one frame early (2 frames differ). There the shapes touch
    exactly, and Unreal's frame time is 1/60 s rounded to single precision, a little over, so its
    actors are 0.00002 cm further along than in unrealrs. That is timing, not behaviour.
+7. **Moving bases and ledges.** Matched, but for two lanes.
+   - A platform moved by projectile movement that reaches a wall exactly at the end of a frame's move
+     (2.5 cm a frame, 2.5 cm away) is not blocked in Unreal and stops touching the wall the next frame;
+     unrealrs counts the touch and stops 0.25 cm short (`moving_base.ues` `PStop`; 0.3 cm off
+     the touch, `moving_base2.ues` `Stop2`, matches). A character walking into a step exactly is
+     blocked in both (`step_touch.ues`), so this looks like a rounding tie, as at 2.4 cm above a floor.
+   - `ledge_settings.ues` `NLdiag` walks diagonally along its ledge onto the next lane's platform and
+     into the character standing there; Unreal stops it 2.29 cm short of touching, unrealrs 0.83.
+   unrealrs follows Unreal's tick order only as far as these recordings show it: a character ticks
+   after anything it has stood on and before other movers. Bases moved some other way than by
+   projectile or rotating movement, and a base's pitch and roll, are not recorded yet.

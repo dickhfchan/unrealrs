@@ -140,14 +140,16 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, overlap and hit events, crouching, and where a blocked move stops. Behaviour learned from
+  acceleration and braking, air control, walking, falling, floors, ledges (`bCanWalkOffLedges`, `PerchRadiusThreshold`, `PerchAdditionalHeight`), standing on edges, moving and turning bases, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, overlap and hit events, crouching, and where a blocked move stops. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
 
 - An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
   inside each other are not pushed apart.
-- Character movement has no swimming, and does not ride moving floors.
+- Character movement has no swimming. It rides moving and turning floors (based movement,
+  `bIgnoreBaseRotation`), but only the base's location and yaw are followed, and tick order is
+  emulated only as far as recordings show it (a character ticks after what it has stood on).
   Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings, but there is
   no separate braking friction (`bUseSeparateBrakingFriction`).
 - Bounces use one restitution and one friction factor, and a ball whose bounces die out slides to a stop;

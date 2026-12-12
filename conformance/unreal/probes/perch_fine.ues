@@ -1,0 +1,101 @@
+# Perch settings, fine: at rest d cm past a platform's edge (capsule 20,50) with
+# PerchRadiusThreshold T near the inset 20 - d, and with the lower floor h cm down
+# near MaxStepHeight + PerchAdditionalHeight (85) below the capsule's bottom.
+set kill_z=-1000
+spawn Actor Top_T5_d14_9 loc=-300,-3200,-10 box=300,80,10 collision=block
+spawn Actor Low_T5_d14_9 loc=300,-3200,-210.0000 box=300,80,10 collision=block
+spawn Pawn T5_d14_9 loc=14.9,-3200,45.4913 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=5
+spawn Actor Top_T5_d14_95 loc=-300,-3000,-10 box=300,80,10 collision=block
+spawn Actor Low_T5_d14_95 loc=300,-3000,-210.0000 box=300,80,10 collision=block
+spawn Pawn T5_d14_95 loc=14.95,-3000,45.4352 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=5
+spawn Actor Top_T5_d14_99 loc=-300,-2800,-10 box=300,80,10 collision=block
+spawn Actor Low_T5_d14_99 loc=300,-2800,-210.0000 box=300,80,10 collision=block
+spawn Pawn T5_d14_99 loc=14.99,-2800,45.3901 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=5
+spawn Actor Top_T5_d15_01 loc=-300,-2600,-10 box=300,80,10 collision=block
+spawn Actor Low_T5_d15_01 loc=300,-2600,-210.0000 box=300,80,10 collision=block
+spawn Pawn T5_d15_01 loc=15.01,-2600,45.3674 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=5
+spawn Actor Top_T5_d15_05 loc=-300,-2400,-10 box=300,80,10 collision=block
+spawn Actor Low_T5_d15_05 loc=300,-2400,-210.0000 box=300,80,10 collision=block
+spawn Pawn T5_d15_05 loc=15.05,-2400,45.3218 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=5
+spawn Actor Top_T5_d15_1 loc=-300,-2200,-10 box=300,80,10 collision=block
+spawn Actor Low_T5_d15_1 loc=300,-2200,-210.0000 box=300,80,10 collision=block
+spawn Pawn T5_d15_1 loc=15.1,-2200,45.2645 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=5
+spawn Actor Top_T0_1_d19_8 loc=-300,-2000,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_1_d19_8 loc=300,-2000,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_1_d19_8 loc=19.8,-2000,34.9713 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.1
+spawn Actor Top_T0_1_d19_84 loc=-300,-1800,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_1_d19_84 loc=300,-1800,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_1_d19_84 loc=19.84,-1800,34.6748 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.1
+spawn Actor Top_T0_1_d19_87 loc=-300,-1600,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_1_d19_87 loc=300,-1600,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_1_d19_87 loc=19.87,-1600,34.4266 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.1
+spawn Actor Top_T0_1_d19_9 loc=-300,-1400,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_1_d19_9 loc=300,-1400,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_1_d19_9 loc=19.9,-1400,34.1475 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.1
+spawn Actor Top_T0_3_d19_6 loc=-300,-1200,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_3_d19_6 loc=300,-1200,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_3_d19_6 loc=19.6,-1200,36.1299 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.3
+spawn Actor Top_T0_3_d19_65 loc=-300,-1000,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_3_d19_65 loc=300,-1000,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_3_d19_65 loc=19.65,-1000,35.8753 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.3
+spawn Actor Top_T0_3_d19_7 loc=-300,-800,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_3_d19_7 loc=300,-800,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_3_d19_7 loc=19.7,-800,35.6011 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.3
+spawn Actor Top_T0_3_d19_75 loc=-300,-600,-10 box=300,80,10 collision=block
+spawn Actor Low_T0_3_d19_75 loc=300,-600,-210.0000 box=300,80,10 collision=block
+spawn Pawn T0_3_d19_75 loc=19.75,-600,35.3024 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=0.3
+spawn Actor Top_T10_d15_h89_2 loc=-300,-400,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_h89_2 loc=300,-400,-99.2000 box=300,80,10 collision=block
+spawn Pawn T10_d15_h89_2 loc=15,-400,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d15_h89_4 loc=-300,-200,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_h89_4 loc=300,-200,-99.4000 box=300,80,10 collision=block
+spawn Pawn T10_d15_h89_4 loc=15,-200,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d15_h89_5 loc=-300,0,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_h89_5 loc=300,0,-99.5000 box=300,80,10 collision=block
+spawn Pawn T10_d15_h89_5 loc=15,0,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d15_h89_6 loc=-300,200,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_h89_6 loc=300,200,-99.6000 box=300,80,10 collision=block
+spawn Pawn T10_d15_h89_6 loc=15,200,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d15_h89_8 loc=-300,400,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_h89_8 loc=300,400,-99.8000 box=300,80,10 collision=block
+spawn Pawn T10_d15_h89_8 loc=15,400,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d12_h86_6 loc=-300,600,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d12_h86_6 loc=300,600,-96.6000 box=300,80,10 collision=block
+spawn Pawn T10_d12_h86_6 loc=12,600,48.1500 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d12_h86_8 loc=-300,800,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d12_h86_8 loc=300,800,-96.8000 box=300,80,10 collision=block
+spawn Pawn T10_d12_h86_8 loc=12,800,48.1500 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d12_h86_9 loc=-300,1000,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d12_h86_9 loc=300,1000,-96.9000 box=300,80,10 collision=block
+spawn Pawn T10_d12_h86_9 loc=12,1000,48.1500 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d12_h87_0 loc=-300,1200,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d12_h87_0 loc=300,1200,-97.0000 box=300,80,10 collision=block
+spawn Pawn T10_d12_h87_0 loc=12,1200,48.1500 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d12_h87_2 loc=-300,1400,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d12_h87_2 loc=300,1400,-97.2000 box=300,80,10 collision=block
+spawn Pawn T10_d12_h87_2 loc=12,1400,48.1500 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10
+spawn Actor Top_T10_d15_a20_h69_2 loc=-300,1600,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_a20_h69_2 loc=300,1600,-79.2000 box=300,80,10 collision=block
+spawn Pawn T10_d15_a20_h69_2 loc=15,1600,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 PerchAdditionalHeight=20
+spawn Actor Top_T10_d15_a20_h69_4 loc=-300,1800,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_a20_h69_4 loc=300,1800,-79.4000 box=300,80,10 collision=block
+spawn Pawn T10_d15_a20_h69_4 loc=15,1800,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 PerchAdditionalHeight=20
+spawn Actor Top_T10_d15_a20_h69_6 loc=-300,2000,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_a20_h69_6 loc=300,2000,-79.6000 box=300,80,10 collision=block
+spawn Pawn T10_d15_a20_h69_6 loc=15,2000,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 PerchAdditionalHeight=20
+spawn Actor Top_T10_d15_a20_h69_8 loc=-300,2200,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_a20_h69_8 loc=300,2200,-79.8000 box=300,80,10 collision=block
+spawn Pawn T10_d15_a20_h69_8 loc=15,2200,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 PerchAdditionalHeight=20
+spawn Actor Top_T10_d15_s25_h69_2 loc=-300,2400,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_s25_h69_2 loc=300,2400,-79.2000 box=300,80,10 collision=block
+spawn Pawn T10_d15_s25_h69_2 loc=15,2400,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 MaxStepHeight=25 PerchAdditionalHeight=40
+spawn Actor Top_T10_d15_s25_h69_4 loc=-300,2600,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_s25_h69_4 loc=300,2600,-79.4000 box=300,80,10 collision=block
+spawn Pawn T10_d15_s25_h69_4 loc=15,2600,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 MaxStepHeight=25 PerchAdditionalHeight=40
+spawn Actor Top_T10_d15_s25_h69_6 loc=-300,2800,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_s25_h69_6 loc=300,2800,-79.6000 box=300,80,10 collision=block
+spawn Pawn T10_d15_s25_h69_6 loc=15,2800,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 MaxStepHeight=25 PerchAdditionalHeight=40
+spawn Actor Top_T10_d15_s25_h69_8 loc=-300,3000,-10 box=300,80,10 collision=block
+spawn Actor Low_T10_d15_s25_h69_8 loc=300,3000,-79.8000 box=300,80,10 collision=block
+spawn Pawn T10_d15_s25_h69_8 loc=15,3000,45.3788 capsule=20,50 collision=block walk=0,0 PerchRadiusThreshold=10 MaxStepHeight=25 PerchAdditionalHeight=40
+run 30

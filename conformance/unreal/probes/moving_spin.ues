@@ -1,0 +1,20 @@
+# Rotating bases: blocking boxes turned by rotating movement (spin= pitch,yaw,roll
+# deg/s), 200 cm above nothing, with characters (capsule 20,50) on them: at the
+# centre, 100 cm out, walking outward, on a platform both moving and turning, and
+# with bIgnoreBaseRotation.
+set kill_z=-2000
+spawn Actor SCentre loc=0,-3000,190 box=200,200,10 collision=block spin=0,45,0
+spawn Pawn Centre loc=0,-3000,252.15 capsule=20,50 collision=block walk=0,0
+spawn Actor SOff loc=0,-2000,190 box=200,200,10 collision=block spin=0,45,0
+spawn Pawn Off loc=100,-2000,252.15 capsule=20,50 collision=block walk=0,0
+spawn Actor SFast loc=0,-1000,190 box=200,200,10 collision=block spin=0,180,0
+spawn Pawn Fast loc=100,-1000,252.15 capsule=20,50 collision=block walk=0,0
+spawn Actor SWalk loc=0,0,190 box=200,200,10 collision=block spin=0,90,0
+spawn Pawn Walk loc=0,0,252.15 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=100
+spawn Actor SMove loc=0,1000,190 box=200,200,10 collision=block spin=0,60,0 vel=100,0,0 gravity=0
+spawn Pawn Move loc=50,1000,252.15 capsule=20,50 collision=block walk=0,0
+spawn Actor SIgnore loc=0,2000,190 box=200,200,10 collision=block spin=0,45,0
+spawn Pawn Ignore loc=100,2000,252.15 capsule=20,50 collision=block walk=0,0 bIgnoreBaseRotation=true
+run 20
+input Walk walk=1,0
+run 100
