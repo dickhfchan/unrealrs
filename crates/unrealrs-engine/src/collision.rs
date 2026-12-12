@@ -592,6 +592,73 @@ impl Solid {
         }
     }
 
+    /// How far `self` is inside `other`: the unit normal pointing out of
+    /// `other` along which `self` must move, and the distance, or `None` if
+    /// they do not overlap. Exact while the cores (segment or box) are apart;
+    /// when they intersect, the shallowest of the separating-axis candidates
+    /// (each box's axes, their cross products, a segment's cross products).
+    pub(crate) fn penetration(&self, other: &Solid) -> Option<(Vector, f64)> {
+        let margins = self.margin() + other.margin();
+        let (dist, dir) = core_distance(self, other);
+        if dist > 0.0 {
+            return (dist < margins).then_some((dir, margins - dist));
+        }
+        let axes_of = |s: &Solid| -> Vec<Vector> {
+            match *s {
+                Solid::Box { axes, .. } => axes.to_vec(),
+                Solid::Round { a, b, .. } => {
+                    let d = b - a;
+                    if d.size() > 1e-9 {
+                        vec![d / d.size()]
+                    } else {
+                        Vec::new()
+                    }
+                }
+            }
+        };
+        let (mine, theirs) = (axes_of(self), axes_of(other));
+        let mut candidates: Vec<Vector> = Vec::new();
+        for (solid, axes) in [(self, &mine), (other, &theirs)] {
+            if matches!(solid, Solid::Box { .. }) {
+                candidates.extend(axes.iter().copied());
+            }
+        }
+        for a in &mine {
+            for b in &theirs {
+                let c = a.cross(*b);
+                if c.size() > 1e-6 {
+                    candidates.push(c / c.size());
+                }
+            }
+        }
+        if candidates.is_empty() {
+            // Two spheres, or parallel segments, sharing a centre: push up.
+            return Some((Vector::UP, margins));
+        }
+        let extent = |s: &Solid, d: Vector| s.core_support(d).dot(d) + s.margin();
+        let center = |s: &Solid| match *s {
+            Solid::Round { a, b, .. } => (a + b) * 0.5,
+            Solid::Box { center, .. } => center,
+        };
+        let mut best: Option<(Vector, f64)> = None;
+        for axis in candidates {
+            // Point the axis from `other` toward `self`.
+            let axis = if (center(self) - center(other)).dot(axis) < 0.0 {
+                -axis
+            } else {
+                axis
+            };
+            let depth = extent(other, axis) + extent(self, -axis);
+            if depth <= 0.0 {
+                return None;
+            }
+            if best.is_none_or(|(_, d)| depth < d) {
+                best = Some((axis, depth));
+            }
+        }
+        best
+    }
+
     pub(crate) fn translated(&self, by: Vector) -> Solid {
         match *self {
             Solid::Round { a, b, radius } => Solid::Round {

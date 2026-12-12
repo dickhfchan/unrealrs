@@ -27,6 +27,10 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   `UBoxComponent`, `UCapsuleComponent` or `USphereComponent` (a `USceneComponent` without a shape);
   `vel=`, `gravity=`, `bounce=` add a stock `UProjectileMovementComponent`; `lifespan=` and `attach`
   map to `SetLifeSpan` and `AttachToActor`; `scale=` sets the actor's scale.
+- `physics=true` on such an actor with one blocking shape calls `SetSimulatePhysics` on it; `vel=` and
+  `angvel=` (deg/s) then set `SetPhysicsLinearVelocity` and `SetPhysicsAngularVelocityInDegrees`,
+  `mass=` `SetMassOverrideInKg`, `damping=`/`angdamping=` linear/angular damping, and `friction=`/
+  `restitution=` a physical material override. unrealrs reads the same keys.
 - `add <Actor> <Name> box=|capsule=|radius= [loc=] [rot=] [scale=] [collision=] [parent=<Name>]`
   registers another shape component on the actor, attached to its root or to the shape `parent=`
   names, with that relative transform. Each such shape is recorded every frame as `Actor.Name`,
@@ -76,6 +80,14 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 These are observations of a black box: unrealrs is clean-room (see the top-level README), so its
 behaviour is designed from recordings like these and from public documentation, not engine source.
 
+### Rigid bodies
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `rigid_drop.ues` | boxes and spheres in free flight (thrown, damped, spinning, heavy), dropped onto the floor with restitution 0, default and 0.8, and boxes sliding with friction 0, default and 1 | each frame velocity gains g·dt, then keeps a factor 1 − damping·dt (default 0.01; mass does not matter), then the body moves by it; spin keeps 1 − angular damping·dt and turns 2·atan(ω·dt/2) a frame; friction and restitution are averaged with the floor's default material (0.7, 0.3); a sphere bounces at restitution × its approach speed, every bounce to rest; contacts are found where a move ends and pushed out the shortest way at no more than 1000 cm/s, a push that does not add to velocity beyond stopping the approach, so a 40 cm box falling 40 cm a frame is pushed on through a 20 cm floor |
+| `rigid_spheres.ues` | spheres sliding into rolling under three frictions, an oblique bounce, a spinning drop, a wall hit, a head-on hit on a 50 kg sphere by one of default mass, rolling down a 20° slope | friction takes up to friction × the normal push off the contact point's slip, 2/7 of it from the centre and the rest as spin (a solid ball), so a sphere rolls on at 5/7 of its sliding speed; friction changes velocity only on a contact the body moves into |
+| `rigid_bounce_threshold.ues` | spheres meeting the floor at 18–60 cm/s with restitution 0.65 | an approach of 26.3 cm/s bounces; a resting sphere (16.3 cm/s each frame) does not |
+
 ## Results against UE 5.8.4
 
 Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
@@ -112,6 +124,9 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/tilted_buried.ues`, `tilted_buried_sizes.ues` | 0 | none |
 | `probes/attach_components.ues` | 0.0001 cm | none |
 | `probes/orient_rotation.ues` | 0.0001 cm, 0.0003° | none |
+| `probes/rigid_bounce_threshold.ues` | 0.054 cm | 6 (`V30`, `V32`: the threshold, open difference 5) |
+| `probes/rigid_drop.ues` | 16.2 cm | 3 (the box lanes, open difference 5); every sphere and free-flight lane 0.09 cm or less |
+| `probes/rigid_spheres.ues` | 152 cm | 10 (`HitA`/`HitB` and `WallBall`, open difference 5); rolling, bouncing, spinning and slope lanes 0.18 cm or less |
 | `examples/lob.ues` | 0.0001 cm | none |
 | `probes/projectile_settle.ues` | 0.0001 cm | none |
 | `probes/projectile_slide.ues` | 0.0001 cm | none |
@@ -185,3 +200,15 @@ Open differences:
    (pitched 90°, or 20° and rolled 30°), does not move it at all on the next frame, as if its velocity
    had not become the ground covered (`tilted.ues` `WP20`, `WR30`, `WP90`, `WP20R30`: up to 4 cm for a
    frame). `orient_rotation.ues` still starts its tilted character in the air.
+5. **Rigid bodies.** Free flight and a sphere bouncing, sliding, rolling and spinning on static
+   geometry match to 0.18 cm or better. Three things do not, and look like the order in which Unreal's
+   solver works through several contacts:
+   - boxes landing or sliding chatter up to 0.3 cm off the floor, turn slightly, and with friction 1
+     tip over (`rigid_drop.ues` `DropBox`, `Dead`, `Slide*`); unrealrs never turns a body on contact
+     unless it is a sphere;
+   - a spinning ball hitting a wall just after bouncing off the floor leaves the wall at −128 cm/s
+     where restitution alone gives −179, and rises faster (`rigid_spheres.ues` `WallBall`);
+   - two spheres hitting each other while rolling do not conserve momentum in any mass split that fits
+     (`HitA`/`HitB`); unrealrs exchanges speed along the normal by mass (default mass: density 1 g/cm³,
+     not measured).
+   The bounce threshold is only bracketed, 16.4–26.3 cm/s; unrealrs uses 20.

@@ -61,6 +61,10 @@ macro. The release binary is about 0.5 MB.
   or to another named shape on it (`add` in the scene script). Only the actor's own shape is swept
   when it moves, as in UE 5.8.4; the others are carried along and still block other movers.
 - A response per shape (`Ignore`, `Overlap`, `Block`); a pair interacts by the weaker of the two.
+- Simulated rigid bodies (`physics=true` in the scene script, `RigidBodyComponent`): gravity, linear
+  and angular damping, spin, contacts found where a move ends and pushed out at up to 1000 cm/s,
+  restitution and friction averaged with the other surface's, and spheres that roll. Measured in
+  UE 5.8.4 (`conformance/unreal/probes/rigid_*.ues`).
 - Begin/end overlap events between any shape pair.
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
   location, normal and distance. Sphere sweeps use closed forms; box and capsule sweeps use GJK distance
@@ -102,7 +106,8 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 
 - Gameplay framework: actors, components, world, tick, timers, game mode and controllers (done here).
 - Math and transform conventions, matched to the documented behaviour (done here).
-- Collision queries on primitive shapes (done here); full rigid-body dynamics is a larger, well-understood job.
+- Collision queries on primitive shapes, and simulated rigid bodies (done here, matching UE 5.8.4 for
+  spheres and free flight; boxes and multi-body contact are approximate).
 - Navigation, AI (behaviour trees), the replication *model* (roles, RPCs, relevancy).
 - Deterministic, fast, embeddable simulation: the main thing real Unreal cannot offer headless.
 
@@ -131,7 +136,7 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, and where a blocked move stops. Behaviour learned from
+  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, and where a blocked move stops. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
@@ -154,6 +159,7 @@ not "a drop-in replacement for Unreal".
 1. Explain how a tilted character walking into a wall is placed the frame it makes the rest of its
    move again (open difference 4 in `conformance/unreal/README.md`); what is left of open differences
    1 and 2 varies with where a lane is and looks like rounding inside Unreal.
-2. Rigid-body dynamics (rotation, resting contact, stacking).
+2. Rigid bodies: boxes tipping and chattering on contact, several contacts at once, and stacking
+   (open difference 5 in `conformance/unreal/README.md`).
 3. A level exporter in the conformance plugin, writing Unreal levels as unrealrs scenes through the
    public API, rather than a `.uasset` reader (`docs/uasset.md`), when there is a level to run.

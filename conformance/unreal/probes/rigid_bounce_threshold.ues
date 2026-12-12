@@ -1,0 +1,22 @@
+# Rigid spheres resting 0.01 cm above a floor, thrown down at 2-44 cm/s with
+# restitution 1 (0.65 against the floor): which impact speeds bounce.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor V2 loc=-6000,-7000,20.01 radius=20 collision=block physics=true vel=0,0,-2 restitution=1
+spawn Actor V6 loc=-6000,-6600,20.01 radius=20 collision=block physics=true vel=0,0,-6 restitution=1
+spawn Actor V10 loc=-6000,-6200,20.01 radius=20 collision=block physics=true vel=0,0,-10 restitution=1
+spawn Actor V14 loc=-6000,-5800,20.01 radius=20 collision=block physics=true vel=0,0,-14 restitution=1
+spawn Actor V18 loc=-6000,-5400,20.01 radius=20 collision=block physics=true vel=0,0,-18 restitution=1
+spawn Actor V20 loc=-6000,-5000,20.01 radius=20 collision=block physics=true vel=0,0,-20 restitution=1
+spawn Actor V22 loc=-6000,-4600,20.01 radius=20 collision=block physics=true vel=0,0,-22 restitution=1
+spawn Actor V24 loc=-6000,-4200,20.01 radius=20 collision=block physics=true vel=0,0,-24 restitution=1
+spawn Actor V26 loc=-6000,-3800,20.01 radius=20 collision=block physics=true vel=0,0,-26 restitution=1
+spawn Actor V28 loc=-6000,-3400,20.01 radius=20 collision=block physics=true vel=0,0,-28 restitution=1
+spawn Actor V30 loc=-6000,-3000,20.01 radius=20 collision=block physics=true vel=0,0,-30 restitution=1
+spawn Actor V32 loc=-6000,-2600,20.01 radius=20 collision=block physics=true vel=0,0,-32 restitution=1
+spawn Actor V34 loc=-6000,-2200,20.01 radius=20 collision=block physics=true vel=0,0,-34 restitution=1
+spawn Actor V36 loc=-6000,-1800,20.01 radius=20 collision=block physics=true vel=0,0,-36 restitution=1
+spawn Actor V38 loc=-6000,-1400,20.01 radius=20 collision=block physics=true vel=0,0,-38 restitution=1
+spawn Actor V40 loc=-6000,-1000,20.01 radius=20 collision=block physics=true vel=0,0,-40 restitution=1
+spawn Actor V44 loc=-6000,-600,20.01 radius=20 collision=block physics=true vel=0,0,-44 restitution=1
+run 30

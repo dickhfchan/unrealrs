@@ -1,0 +1,22 @@
+# Rigid bodies (physics=true) without rotation-provoking contacts first: free fall,
+# thrown, damped, and spinning in the air; then dropped flat onto a floor with
+# different restitution and friction, and sliding along it.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+# In the air, far above the floor for the first 60 frames.
+spawn Actor Free loc=-6000,-6000,3000 box=20,20,20 collision=block physics=true
+spawn Actor Thrown loc=-6000,-5000,3000 radius=20 collision=block physics=true vel=300,0,400
+spawn Actor Damped loc=-6000,-4000,3000 radius=20 collision=block physics=true vel=300,0,0 damping=1
+spawn Actor Spin loc=-6000,-3000,3000 box=20,20,20 collision=block physics=true angvel=0,0,90
+spawn Actor SpinDamped loc=-6000,-2000,3000 box=20,20,20 collision=block physics=true angvel=0,0,90 angdamping=1
+spawn Actor Heavy loc=-6000,-1000,3000 radius=20 collision=block physics=true vel=300,0,0 mass=1000
+# Dropped flat 100 cm onto the floor.
+spawn Actor DropBox loc=-6000,0,120 box=20,20,20 collision=block physics=true
+spawn Actor DropBall loc=-6000,1000,120 radius=20 collision=block physics=true
+spawn Actor Bouncy loc=-6000,2000,120 radius=20 collision=block physics=true restitution=0.8
+spawn Actor Dead loc=-6000,3000,120 box=20,20,20 collision=block physics=true restitution=0
+# Sliding along the floor from just above it.
+spawn Actor Slide loc=-6000,4000,20.5 box=20,20,20 collision=block physics=true vel=500,0,0
+spawn Actor SlideIce loc=-6000,5000,20.5 box=20,20,20 collision=block physics=true vel=500,0,0 friction=0
+spawn Actor SlideRough loc=-6000,6000,20.5 box=20,20,20 collision=block physics=true vel=500,0,0 friction=1
+run 180

@@ -4,6 +4,7 @@ use unrealrs_core::{Rotator, Transform, Value, Vector};
 
 use crate::collision::CollisionResponse;
 use crate::gameplay::{CharacterMovementComponent, ProjectileMovementComponent, ShapeComponent};
+use crate::physics::RigidBodyComponent;
 use crate::world::World;
 
 /// Reference text for the script language.
@@ -21,6 +22,8 @@ One command per line; # starts a comment.
                          a property of the actor, else of its first component
                          that has it (such as MaxAcceleration=1000)
     attach <Child> <Parent>
+    spawn ... physics=true [vel=x,y,z] [angvel=x,y,z] [mass=kg] [friction=] [restitution=]
+          [damping=] [angdamping=]   a simulated rigid body on its shape (collision=block)
     add <Actor> <Name> radius=|box=|capsule= [loc=] [rot=] [scale=] [collision=]
           [parent=<Name>]       another shape on the actor, relative to the actor or
                                 to its shape <Name>; recorded as <Actor>.<Name>
@@ -360,6 +363,10 @@ impl Session {
         let mut movement: Option<ProjectileMovementComponent> = None;
         let mut character: Option<Vector> = None;
         let mut life_span = 0.0;
+        let mut physics = false;
+        // Rigid-body settings, applied once the body exists: (key, value).
+        let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
+        let mut projectile_only = false;
         let mut tags = Vec::new();
         let mut props = Vec::new();
         let mut set_shape = |s: ShapeComponent| match shape.replace(s) {
@@ -377,8 +384,34 @@ impl Session {
             match k {
                 "collision" => response = Some(collision_arg(v)?),
                 "vel" => moving(&mut movement).velocity = vec3(k, v)?,
-                "gravity" => moving(&mut movement).gravity_scale = number(k, v)?,
+                "gravity" => {
+                    projectile_only = true;
+                    moving(&mut movement).gravity_scale = number(k, v)?;
+                }
+                "physics" => {
+                    physics = match v {
+                        "true" => true,
+                        "false" => false,
+                        _ => return Err(format!("physics: expected true or false, got '{v}'")),
+                    }
+                }
+                "angvel" => body.push((k, 0.0, Some(vec3(k, v)?))),
+                "mass" | "damping" | "angdamping" => {
+                    let n = number(k, v)?;
+                    if n < 0.0 || (k == "mass" && n == 0.0) {
+                        return Err(format!("{k}: must be positive"));
+                    }
+                    body.push((k, n, None));
+                }
+                "friction" | "restitution" => {
+                    let n = number(k, v)?;
+                    if n < 0.0 {
+                        return Err(format!("{k}: must not be negative"));
+                    }
+                    body.push((k, n, None));
+                }
                 "bounce" => {
+                    projectile_only = true;
                     let b = number(k, v)?;
                     if !(0.0..=1.0).contains(&b) {
                         return Err("bounce: must be between 0 and 1".into());
@@ -406,9 +439,22 @@ impl Session {
                 return Err("walk: needs a shape with collision=block".into());
             }
         }
+        if physics {
+            if projectile_only || character.is_some() {
+                return Err("physics: cannot be combined with gravity, bounce or walk".into());
+            }
+            if shape.is_none() || response != Some(CollisionResponse::Block) {
+                return Err("physics: needs a shape with collision=block".into());
+            }
+        } else if !body.is_empty() {
+            return Err(format!("{}: needs physics=true", body[0].0));
+        }
         if response.is_some() && shape.is_none() {
             return Err("collision: needs a shape (radius, box or capsule)".into());
         }
+        let mass = shape
+            .as_ref()
+            .map_or(1.0, |s| RigidBodyComponent::mass_of(&s.shape));
         let world = &mut self.world;
         let id = world.spawn(class, transform, name)?;
         // The shape goes first so a movement component finds it when it ticks.
@@ -417,6 +463,21 @@ impl Session {
                 id,
                 shape.with_response(response.unwrap_or(CollisionResponse::Overlap)),
             );
+        }
+        if physics {
+            let mut rigid = RigidBodyComponent::new(mass);
+            rigid.velocity = movement.take().map_or(Vector::ZERO, |m| m.velocity);
+            for &(k, n, vector) in &body {
+                match k {
+                    "angvel" => rigid.angular_velocity = vector.unwrap_or(Vector::ZERO),
+                    "mass" => rigid.mass = n,
+                    "friction" => rigid.friction = n,
+                    "restitution" => rigid.restitution = n,
+                    "damping" => rigid.linear_damping = n,
+                    _ => rigid.angular_damping = n,
+                }
+            }
+            world.add_component(id, rigid);
         }
         if let Some(movement) = movement {
             world.add_component(id, movement);

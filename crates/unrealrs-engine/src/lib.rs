@@ -7,6 +7,7 @@
 
 mod collision;
 mod gameplay;
+mod physics;
 pub mod script;
 mod world;
 
@@ -15,6 +16,7 @@ pub use gameplay::{
     CharacterMovementComponent, GameModeBase, PlayerController, ProjectileMovementComponent,
     ShapeComponent,
 };
+pub use physics::RigidBodyComponent;
 pub use unrealrs_core::{PropertyType, Value};
 pub use world::{
     Actor, ActorId, Behavior, Component, EndPlayReason, Event, Hit, TickGroup, TimerHandle, World,

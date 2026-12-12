@@ -1,0 +1,17 @@
+# Rigid spheres (physics=true) on contact: sliding into rolling under three
+# frictions, an oblique bounce, a spinning drop, a wall hit, a head-on collision
+# between two spheres of different mass, and rolling down a 20 degree slope.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Roll loc=-6000,-6000,20.01 radius=20 collision=block physics=true vel=500,0,0
+spawn Actor RollIce loc=-6000,-5000,20.01 radius=20 collision=block physics=true vel=500,0,0 friction=0
+spawn Actor RollRough loc=-6000,-4000,20.01 radius=20 collision=block physics=true vel=500,0,0 friction=1
+spawn Actor Oblique loc=-6000,-3000,120 radius=20 collision=block physics=true vel=300,0,0 restitution=0.8
+spawn Actor SpinDrop loc=-6000,-2000,120 radius=20 collision=block physics=true angvel=0,720,0
+spawn Actor WallBall loc=-6000,-1000,60 radius=20 collision=block physics=true vel=600,0,0
+spawn Actor Wall loc=-5800,-1000,200 box=10,200,200 collision=block
+spawn Actor HitA loc=-6000,0,20.01 radius=20 collision=block physics=true vel=400,0,0
+spawn Actor HitB loc=-5800,0,20.01 radius=20 collision=block physics=true mass=50
+spawn Actor Slope loc=-5000,1500,300 rot=20,0,0 box=1000,300,10 collision=block
+spawn Actor SlopeBall loc=-5500,1500,600 radius=20 collision=block physics=true
+run 180

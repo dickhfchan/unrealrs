@@ -764,6 +764,33 @@ impl World {
 
     /// Sweeps the actor's first blocking shape by `delta` from where it stands,
     /// without moving it. The hit's distance is the exact distance to contact.
+    /// Where the actor's own blocking shape would overlap other blocking
+    /// shapes if it stood at `location`: each as the actor overlapped, the
+    /// unit normal pointing out of it, and how deep (cm), deepest first.
+    pub fn penetrations(&self, id: ActorId, location: Vector) -> Vec<(ActorId, Vector, f64)> {
+        let Some(solid) = self.blocking_solid(id) else {
+            return Vec::new();
+        };
+        let moved = solid.translated(location - self.location(id));
+        let bounds = moved.aabb();
+        let mut found = Vec::new();
+        for other in self.actor_ids() {
+            if other == id {
+                continue;
+            }
+            for (s, response) in self.solids(other) {
+                if response != CollisionResponse::Block || !bounds.overlaps(&s.aabb()) {
+                    continue;
+                }
+                if let Some((normal, depth)) = moved.penetration(&s) {
+                    found.push((other, normal, depth));
+                }
+            }
+        }
+        found.sort_by(|a, b| b.2.total_cmp(&a.2));
+        found
+    }
+
     pub fn sweep_actor(&self, id: ActorId, delta: Vector) -> Option<Hit> {
         let solid = self.blocking_solid(id)?;
         self.cast(&solid, self.location(id), delta, &[id], false)

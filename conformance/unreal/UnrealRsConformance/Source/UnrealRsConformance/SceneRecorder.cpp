@@ -13,6 +13,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogUnrealRs, Log, All);
 
@@ -331,6 +332,12 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	double Radius = 0.0, GravityScale = 1.0, Bounciness = 0.0, LifeSpan = 0.0;
 	bool bHasBox = false, bHasCapsule = false, bHasRadius = false, bHasWalk = false;
 	bool bHasVelocity = false, bHasGravity = false, bHasBounce = false;
+	// Rigid bodies: physics=true simulates the root shape; vel= and angvel= (deg/s) then
+	// set its initial velocities, and the rest its body and material settings.
+	bool bPhysics = false, bHasAngVel = false, bHasMass = false, bHasFriction = false,
+		bHasRestitution = false, bHasDamping = false, bHasAngDamping = false;
+	FVector AngVel = FVector::ZeroVector;
+	double Mass = 0.0, Friction = 0.0, Restitution = 0.0, Damping = 0.0, AngDamping = 0.0;
 	FString Collision = TEXT("overlap");
 	TArray<TPair<FString, FString>> MovementProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
@@ -356,6 +363,13 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("gravity")) { bOk = bHasGravity = ParseNumber(Value, GravityScale); }
 		else if (Key == TEXT("bounce")) { bOk = bHasBounce = ParseNumber(Value, Bounciness); }
 		else if (Key == TEXT("lifespan")) { bOk = ParseNumber(Value, LifeSpan); }
+		else if (Key == TEXT("physics")) { bPhysics = Value == TEXT("true"); bOk = bPhysics || Value == TEXT("false"); }
+		else if (Key == TEXT("angvel")) { bOk = bHasAngVel = ParseNumbers(Value, 3, AngVel); }
+		else if (Key == TEXT("mass")) { bOk = bHasMass = ParseNumber(Value, Mass); }
+		else if (Key == TEXT("friction")) { bOk = bHasFriction = ParseNumber(Value, Friction); }
+		else if (Key == TEXT("restitution")) { bOk = bHasRestitution = ParseNumber(Value, Restitution); }
+		else if (Key == TEXT("damping")) { bOk = bHasDamping = ParseNumber(Value, Damping); }
+		else if (Key == TEXT("angdamping")) { bOk = bHasAngDamping = ParseNumber(Value, AngDamping); }
 		else if (Key == TEXT("collision")) { Collision = Value; }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
 		{
@@ -390,7 +404,19 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		return true;
 	}
 
-	const bool bProjectile = bHasVelocity || bHasGravity || bHasBounce;
+	const bool bProjectile = !bPhysics && (bHasVelocity || bHasGravity || bHasBounce);
+	const bool bBodySettings = bHasAngVel || bHasMass || bHasFriction || bHasRestitution || bHasDamping || bHasAngDamping;
+	if (bPhysics && (bHasGravity || bHasBounce || bHasWalk || Collision != TEXT("block") ||
+		int32(bHasBox) + int32(bHasCapsule) + int32(bHasRadius) != 1))
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("spawn: physics=true needs one blocking shape, and takes no gravity=, bounce= or walk="));
+		return false;
+	}
+	if (bBodySettings && !bPhysics)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("spawn: angvel=, mass=, friction=, restitution=, damping= and angdamping= need physics=true"));
+		return false;
+	}
 	if (MovementProps.Num() > 0 && !(Class == TEXT("Pawn") && bHasWalk))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: movement properties need a walking Pawn"));
@@ -478,6 +504,23 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		Root->RegisterComponent();
 		Actor->SetActorTransform(Transform);
 
+		if (bPhysics)
+		{
+			UPrimitiveComponent* Body = CastChecked<UPrimitiveComponent>(Root);
+			if (bHasFriction || bHasRestitution)
+			{
+				UPhysicalMaterial* Material = NewObject<UPhysicalMaterial>(Actor);
+				if (bHasFriction) { Material->Friction = Friction; Material->StaticFriction = Friction; }
+				if (bHasRestitution) { Material->Restitution = Restitution; }
+				Body->SetPhysMaterialOverride(Material);
+			}
+			if (bHasMass) { Body->SetMassOverrideInKg(NAME_None, Mass, true); }
+			if (bHasDamping) { Body->SetLinearDamping(Damping); }
+			if (bHasAngDamping) { Body->SetAngularDamping(AngDamping); }
+			Body->SetSimulatePhysics(true);
+			if (bHasVelocity) { Body->SetPhysicsLinearVelocity(Velocity); }
+			if (bHasAngVel) { Body->SetPhysicsAngularVelocityInDegrees(AngVel); }
+		}
 		if (bProjectile)
 		{
 			UProjectileMovementComponent* Movement =

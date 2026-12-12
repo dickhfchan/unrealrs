@@ -17,7 +17,8 @@ class ACharacter;
  *
  * Supported script subset: set kill_z/gravity_z; spawn Actor/StaticMeshActor
  * with box=, capsule= or radius=, collision=, lifespan=, and projectile vel=,
- * gravity=, bounce=; spawn Pawn with capsule= collision=block walk= and character movement
+ * gravity=, bounce=; rigid bodies with physics=true and vel=, angvel= (deg/s), mass= (kg),
+ * friction=, restitution=, damping=, angdamping=; spawn Pawn with capsule= collision=block walk= and character movement
  * properties by their Unreal names (MaxAcceleration=2048, Velocity=600,0,0, ...); attach;
  * add <Actor> <Name> <shape> [loc= rot= scale= collision= parent=], recorded as "Actor.Name";
  * input walk=/jump=; run <frames>. gamemode, PlayerStart, trace and dump are
