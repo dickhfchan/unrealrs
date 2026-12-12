@@ -743,11 +743,36 @@ impl Motion {
     }
 }
 
+/// Two balls touch along the line between their centres, wherever the
+/// solve has moved them: friction pushing one up and the other down turns
+/// the contact over the frame (UE 5.8.4, `rigid_pairs.ues` `Spin`: the
+/// pushed ball drops 6% more than friction alone gives, as if pushed along a
+/// normal turned about 2.3 degrees, the 1.5 cm they slide past each other
+/// over 40).
+fn turn_round_normal(bodies: &[Body], c: &mut ManifoldContact) {
+    let Some(b) = c.b else { return };
+    let (a, b) = (&bodies[c.a], &bodies[b]);
+    let (Some(ra), Some(rb)) = (a.radius, b.radius) else {
+        return;
+    };
+    let d = a.x - b.x;
+    let len = d.size();
+    if len < 1e-9 {
+        return;
+    }
+    let n = d * (1.0 / len);
+    c.n = n;
+    let p = &mut c.points[0];
+    p.on_a = a.pred_rotation.inverse().rotate_vector(n * -ra);
+    p.on_b = b.pred_rotation.inverse().rotate_vector(n * rb);
+}
+
 /// Pushes a manifold's points apart and lets friction hold them, the
 /// points solved one after another, several times over, on the bodies'
 /// motion taken as linear in the impulses; the result then moves and turns
 /// the bodies at once.
 fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
+    turn_round_normal(bodies, c);
     let n = c.n;
     let (friction, _) = manifold_materials(bodies, c);
     struct Point {
