@@ -143,6 +143,8 @@ struct Body {
     push_dth: Vector,
     /// Where it starts the step.
     x0: Vector,
+    /// The rotation free flight gives it, where its contacts are found.
+    pred_rotation: Quat,
 }
 
 impl Body {
@@ -320,6 +322,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             push_dx: Vector::ZERO,
             push_dth: Vector::ZERO,
             x0: Vector::ZERO,
+            pred_rotation: Quat::IDENTITY,
         });
     }
     // Free flight: gravity, then damping on the new velocity, then the move
@@ -341,6 +344,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         body.free_spin = rb.angular_velocity;
         body.x = start.translation + rb.velocity * dt;
         body.rotation = rotation;
+        body.pred_rotation = rotation;
         world.set_world_transform(
             body.id,
             Transform {
@@ -391,6 +395,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     for _ in 0..VELOCITY_ITERATIONS {
         for contact in &mut manifolds {
             solve_velocities(&mut bodies, contact);
+            velocity_friction(&mut bodies, contact, dt);
         }
     }
     for contact in &mut manifolds {
@@ -470,6 +475,10 @@ struct ManifoldContact {
     /// the normal.
     held: Vector,
     held_twist: f64,
+    /// Whether friction's positional impulse became velocity.
+    rubbed: bool,
+    /// Friction's velocity impulse so far (kg cm/s).
+    held_v: Vector,
 }
 
 fn new_manifold_contact(
@@ -518,21 +527,35 @@ fn new_manifold_contact(
         points,
         held: Vector::ZERO,
         held_twist: 0.0,
+        rubbed: false,
+        held_v: Vector::ZERO,
     }
 }
 
-/// The offsets of a point from each side's centre and its separation.
+/// The offsets of a point from each side's centre, the lever arms its
+/// impulses act through, and its separation.
+///
+/// The separation follows the bodies as they turn, but the lever arms stay
+/// where the contact was found, at the end of free flight (UE 5.8.4,
+/// `rigid_ledge.ues` `O25`: a box turning at 271 deg/s that lands on its
+/// corner leaves the floor at the velocity and spin of one Coulomb impact,
+/// friction stopping the corner, through the corner where free flight put
+/// it, 0.77 cm behind the centre, not where the push turned it to, 0.03 cm
+/// ahead of it).
 fn point_offsets(bodies: &[Body], c: &ManifoldContact, p: &PointContact) -> (Vector, Vector, f64) {
     let a = &bodies[c.a];
-    let ra = a.rotation.rotate_vector(p.on_a);
-    let (pb, rb) = match c.b {
+    let (pb, lever_b) = match c.b {
         Some(b) => {
-            let rb = bodies[b].rotation.rotate_vector(p.on_b);
-            (bodies[b].x + rb, rb)
+            let b = &bodies[b];
+            (
+                b.x + b.rotation.rotate_vector(p.on_b),
+                b.pred_rotation.rotate_vector(p.on_b),
+            )
         }
         None => (p.on_b, Vector::ZERO),
     };
-    (ra, rb, (a.x + ra - pb).dot(c.n))
+    let sep = (a.x + a.rotation.rotate_vector(p.on_a) - pb).dot(c.n);
+    (a.pred_rotation.rotate_vector(p.on_a), lever_b, sep)
 }
 
 fn inv_mass_pair(bodies: &[Body], c: &ManifoldContact, ra: Vector, rb: Vector, d: Vector) -> f64 {
@@ -658,6 +681,7 @@ fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
             }
             let d = total - c.held;
             c.held = total;
+            c.rubbed = moving_in;
             ma.rub_dx = ma.rub_dx + d * bodies[c.a].inv_mass();
             ma.rub_dth = ma.rub_dth + bodies[c.a].inv_inertia(ra.cross(d));
             if let Some(b) = c.b {
@@ -772,6 +796,79 @@ fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact) {
         kicks.push((n * dj[i], offsets[i].0, offsets[i].1));
     }
     apply_kicks(bodies, c, &kicks);
+}
+
+/// Friction in the velocity solve. A contact's friction has a budget of
+/// friction × the normal impulse it keeps (the push, as velocity, less what
+/// the velocity solve took back) each step, shared between the push's
+/// friction and this. Whatever the push's friction left unused stops the
+/// slip now, and friction the push gave beyond the budget is taken back.
+///
+/// UE 5.8.4 (`rigid_ball_hit.ues` `F0`): a ball resting on the floor that a
+/// frictionless ball hits leaves at the speed of the hit alone, yet spinning
+/// at about two steps of floor friction (81.9 deg/s, one step is 40.9): the
+/// push used little of the step's friction, the bounce set it sliding, and
+/// the rest of the budget spun it up, while the bounce, settled again, kept
+/// the balls' parting speed. The ball that hit loses as much more spin.
+/// (`rigid_ledge.ues` `O25`/`O35`): a box turning fast over the ledge's edge
+/// is pressed into it by its own turning, a push that does not become
+/// velocity, so it is not braked by friction on that push either.
+///
+/// Only on static surfaces: between two bodies it makes a box resting 10 cm
+/// aside on another creep (`rigid_box_stack.ues` `Off*`), and the ball hits
+/// above need it on the floor only.
+fn velocity_friction(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
+    let n = c.n;
+    let moving_in = c.points.iter().any(|p| p.approach > 0.0);
+    let bounce = c
+        .points
+        .iter()
+        .any(|p| p.lambda > 0.0 && p.approach > RigidBodyComponent::BOUNCE_THRESHOLD);
+    if !moving_in || bounce || c.b.is_some() {
+        return;
+    }
+    let (friction, _) = manifold_materials(bodies, c);
+    let kept: f64 = c
+        .points
+        .iter()
+        .map(|p| p.lambda.max(0.0) / dt + p.jn)
+        .sum::<f64>()
+        .max(0.0);
+    let pushed: Vec<&PointContact> = c.points.iter().filter(|p| p.lambda > 0.0).collect();
+    if pushed.is_empty() {
+        return;
+    }
+    let k = 1.0 / pushed.len() as f64;
+    let (mut ra, mut rb) = (Vector::ZERO, Vector::ZERO);
+    for p in &pushed {
+        let (a, b, _) = point_offsets(bodies, c, p);
+        ra = ra + a * k;
+        rb = rb + b * k;
+    }
+    let rel = relative_velocity(bodies, c, ra, rb);
+    let slip = rel - n * rel.dot(n);
+    let size = slip.size();
+    let mut want = c.held_v;
+    if size > 1e-9 {
+        let t = slip * (1.0 / size);
+        want = want - t * (size / inv_mass_pair(bodies, c, ra, rb, t));
+    }
+    let pos = if c.rubbed {
+        c.held * (1.0 / dt)
+    } else {
+        Vector::ZERO
+    };
+    let mut total = pos + want;
+    let cap = friction * kept;
+    if total.size() > cap {
+        total = total * (cap / total.size());
+    }
+    let new = total - pos;
+    let d = new - c.held_v;
+    c.held_v = new;
+    if d != Vector::ZERO {
+        apply_kicks(bodies, c, &[(d, ra, rb)]);
+    }
 }
 
 /// A bounce brakes the slip, by friction × the impulse.

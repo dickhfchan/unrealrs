@@ -1037,16 +1037,16 @@ impl Solid {
         let mut points: Vec<(Vector, f64)> = Vec::new();
         if theirs_dot >= FACE && theirs_dot + 1e-6 >= mine_dot {
             // Their face is the reference: my face clipped to it.
-            let plane = theirs_poly[0].dot(n);
+            // Depth measured square to their face: a huge floor's far corner
+            // is no reference along a normal tilted by a hair.
             for p in clip_to_face(&mine_poly, &theirs_poly, n) {
-                points.push((p, plane - p.dot(n)));
+                points.push((p, (theirs_poly[0] - p).dot(theirs_normal) / theirs_dot));
             }
         } else if mine_dot >= FACE {
             // My face is the reference: their face clipped to mine, each
             // point then on my face.
-            let plane = mine_poly[0].dot(n);
             for q in clip_to_face(&theirs_poly, &mine_poly, n) {
-                let d = q.dot(n) - plane;
+                let d = (q - mine_poly[0]).dot(mine_normal) / -mine_dot;
                 points.push((q - n * d, d));
             }
         } else {
