@@ -34,6 +34,59 @@ pub struct RigidBodyComponent {
     /// Fraction of the angular velocity lost per second (`AngularDamping`).
     pub angular_damping: f64,
     pub enable_gravity: bool,
+    /// Whether it has settled and stopped being simulated, and how still it
+    /// has been.
+    sleep: Sleep,
+}
+
+/// How a body falls asleep, as UE 5.8.4's bodies with the default physical
+/// material do: its speed and spin, smoothed, under 1 cm/s and 0.05 rad/s
+/// (the material's `SleepLinearVelocityThreshold` and
+/// `SleepAngularVelocityThreshold` defaults) for a few steps in a row,
+/// together with every body it touches; asleep, it neither moves nor falls
+/// until something moving touches it.
+#[derive(Clone, Debug, Default)]
+struct Sleep {
+    asleep: bool,
+    /// Smoothed speed (cm/s) and spin (deg/s) over the steps it has moved.
+    smoothed: Option<(f64, f64)>,
+    /// Steps in a row it has been under both thresholds.
+    still: u32,
+}
+
+impl Sleep {
+    const LINEAR: f64 = 1.0;
+    const ANGULAR: f64 = 0.05 * 180.0 / std::f64::consts::PI;
+    /// Fitted: the weight of each step's speed in the smoothed one and the
+    /// steps it must stay under the thresholds (UE 5.8.4, every `rigid_*`
+    /// lane that settles: 59 of 72 freeze within 2 frames of Unreal).
+    const SMOOTHING: f64 = 0.3;
+    const STEPS: u32 = 3;
+
+    fn wake(&mut self) {
+        *self = Sleep::default();
+    }
+
+    /// Counts a step moved `speed` cm/s and turned `spin` deg/s.
+    fn observe(&mut self, speed: f64, spin: f64) {
+        let (l, a) = match self.smoothed {
+            None => (speed, spin),
+            Some((l, a)) => {
+                let k = Self::SMOOTHING;
+                (l + (speed - l) * k, a + (spin - a) * k)
+            }
+        };
+        self.smoothed = Some((l, a));
+        if l < Self::LINEAR && a < Self::ANGULAR {
+            self.still += 1;
+        } else {
+            self.still = 0;
+        }
+    }
+
+    fn settled(&self) -> bool {
+        self.still >= Self::STEPS
+    }
 }
 
 impl RigidBodyComponent {
@@ -66,6 +119,7 @@ impl RigidBodyComponent {
             linear_damping: 0.01,
             angular_damping: 0.0,
             enable_gravity: true,
+            sleep: Sleep::default(),
         }
     }
 
@@ -145,6 +199,8 @@ struct Body {
     x0: Vector,
     /// The rotation free flight gives it, where its contacts are found.
     pred_rotation: Quat,
+    /// Asleep all through the step: it is left where it is.
+    slept: bool,
 }
 
 impl Body {
@@ -212,6 +268,15 @@ impl Body {
             (self.free_spin + self.turned) * (TO_RAD * dt)
         } else {
             Vector::ZERO
+        }
+    }
+
+    /// The rotation it ends the step with.
+    fn rotation_now(&self, dt: f64) -> Quat {
+        if self.inertia.is_some() {
+            self.rotation
+        } else {
+            RigidBodyComponent::spin(self.start_rotation, self.free_spin + self.turned, dt)
         }
     }
 
@@ -323,36 +388,46 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             push_dth: Vector::ZERO,
             x0: Vector::ZERO,
             pred_rotation: Quat::IDENTITY,
+            slept: false,
         });
     }
-    // Free flight: gravity, then damping on the new velocity, then the move
-    // at that velocity (UE 5.8.4, `rigid_drop.ues`: a body falls
-    // g dt² (1 - c dt) the first frame and its speed keeps a factor
-    // 1 - c dt a frame for damping c).
     for body in &mut bodies {
         let rb = &mut body.rb;
-        if rb.enable_gravity {
-            rb.velocity.z += world.settings.gravity_z * dt;
+        if rb.sleep.asleep && (rb.velocity != Vector::ZERO || rb.angular_velocity != Vector::ZERO) {
+            // Given a velocity, it wakes.
+            rb.sleep.wake();
         }
-        rb.velocity = rb.velocity * (1.0 - rb.linear_damping * dt).max(0.0);
-        rb.angular_velocity = rb.angular_velocity * (1.0 - rb.angular_damping * dt).max(0.0);
         let start = world.world_transform(body.id);
         body.start_rotation = start.rotation;
         body.x0 = start.translation;
-        let rotation = RigidBodyComponent::spin(start.rotation, rb.angular_velocity, dt);
-        body.approach = rb.velocity;
-        body.free_spin = rb.angular_velocity;
-        body.x = start.translation + rb.velocity * dt;
-        body.rotation = rotation;
-        body.pred_rotation = rotation;
-        world.set_world_transform(
-            body.id,
-            Transform {
-                rotation,
-                translation: body.x,
-                ..start
-            },
-        );
+        body.x = start.translation;
+        body.rotation = start.rotation;
+        body.pred_rotation = start.rotation;
+        if !body.rb.sleep.asleep {
+            fly(world, body, dt);
+        }
+    }
+    // Something awake about to touch a sleeping body wakes it, before its
+    // contacts are found.
+    loop {
+        let mut woke = false;
+        for i in 0..bodies.len() {
+            if !bodies[i].rb.sleep.asleep {
+                continue;
+            }
+            let touched = world
+                .contact_manifolds(bodies[i].id, CONTACT_REACH)
+                .iter()
+                .any(|(other, _)| bodies.iter().any(|b| b.id == *other && !b.rb.sleep.asleep));
+            if touched {
+                bodies[i].rb.sleep.wake();
+                fly(world, &mut bodies[i], dt);
+                woke = true;
+            }
+        }
+        if !woke {
+            break;
+        }
     }
     let index_of = |bodies: &[Body], id: ActorId| bodies.iter().position(|b| b.id == id);
     let mut done: Vec<(ActorId, ActorId)> = Vec::new();
@@ -376,6 +451,10 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             let b = index_of(&bodies, other);
             manifolds.push(new_manifold_contact(&bodies, a, b, &m, dt));
         }
+    }
+    manifolds.retain(|c| !bodies[c.a].rb.sleep.asleep);
+    for body in &mut bodies {
+        body.slept = body.rb.sleep.asleep;
     }
     for _ in 0..POSITION_ITERATIONS {
         for contact in &mut manifolds {
@@ -401,7 +480,14 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     for contact in &mut manifolds {
         bounce_friction(&mut bodies, contact);
     }
+    fall_asleep(&mut bodies, &manifolds, dt);
     for body in bodies {
+        if body.slept {
+            if let Some(rb) = world.component_mut::<RigidBodyComponent>(body.id) {
+                *rb = body.rb;
+            }
+            continue;
+        }
         if body.inertia.is_some() {
             let start = world.world_transform(body.id);
             world.set_world_transform(
@@ -423,6 +509,79 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         world.set_location(body.id, body.x);
         if let Some(rb) = world.component_mut::<RigidBodyComponent>(body.id) {
             *rb = body.rb;
+        }
+    }
+}
+
+/// Free flight: gravity, then damping on the new velocity, then the move at
+/// that velocity (UE 5.8.4, `rigid_drop.ues`: a body falls g dt² (1 - c dt)
+/// the first frame and its speed keeps a factor 1 - c dt a frame for
+/// damping c).
+fn fly(world: &mut World, body: &mut Body, dt: f64) {
+    let rb = &mut body.rb;
+    if rb.enable_gravity {
+        rb.velocity.z += world.settings.gravity_z * dt;
+    }
+    rb.velocity = rb.velocity * (1.0 - rb.linear_damping * dt).max(0.0);
+    rb.angular_velocity = rb.angular_velocity * (1.0 - rb.angular_damping * dt).max(0.0);
+    let start = world.world_transform(body.id);
+    let rotation = RigidBodyComponent::spin(start.rotation, rb.angular_velocity, dt);
+    body.approach = rb.velocity;
+    body.free_spin = rb.angular_velocity;
+    body.x = start.translation + rb.velocity * dt;
+    body.rotation = rotation;
+    body.pred_rotation = rotation;
+    world.set_world_transform(
+        body.id,
+        Transform {
+            rotation,
+            translation: body.x,
+            ..start
+        },
+    );
+}
+
+/// Counts how still each body was this step, and puts to sleep every group
+/// of touching bodies that have all been still long enough.
+fn fall_asleep(bodies: &mut [Body], manifolds: &[ManifoldContact], dt: f64) {
+    for body in bodies.iter_mut() {
+        if body.rb.sleep.asleep {
+            continue;
+        }
+        let speed = (body.x - body.x0).size() / dt;
+        let spin = rotation_vector(body.rotation_now(dt) * body.start_rotation.inverse()).size()
+            / (dt * TO_RAD);
+        body.rb.sleep.observe(speed, spin);
+    }
+    // Groups of bodies touching one another.
+    let mut group: Vec<usize> = (0..bodies.len()).collect();
+    fn root(group: &mut [usize], i: usize) -> usize {
+        let mut i = i;
+        while group[i] != i {
+            group[i] = group[group[i]];
+            i = group[i];
+        }
+        i
+    }
+    for c in manifolds {
+        if let Some(b) = c.b {
+            let (ra, rb) = (root(&mut group, c.a), root(&mut group, b));
+            group[ra] = rb;
+        }
+    }
+    let roots: Vec<usize> = (0..bodies.len()).map(|i| root(&mut group, i)).collect();
+    for i in 0..bodies.len() {
+        if bodies[i].rb.sleep.asleep {
+            continue;
+        }
+        let all_still = (0..bodies.len())
+            .filter(|&j| roots[j] == roots[i])
+            .all(|j| bodies[j].rb.sleep.settled());
+        if all_still {
+            let rb = &mut bodies[i].rb;
+            rb.sleep.asleep = true;
+            rb.velocity = Vector::ZERO;
+            rb.angular_velocity = Vector::ZERO;
         }
     }
 }

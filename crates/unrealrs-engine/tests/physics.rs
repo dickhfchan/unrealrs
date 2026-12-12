@@ -321,3 +321,70 @@ fn a_tall_box_resting_on_the_floor_stays_still() {
         assert!(pitch(&s, "C").abs() < 0.01, "{}", pitch(&s, "C"));
     }
 }
+
+#[test]
+fn a_ball_hit_on_the_floor_spins_up_with_the_rest_of_its_friction() {
+    // rigid_ball_hit.ues `F0`: a frictionless ball hits one resting on the
+    // floor; the one hit leaves at the speed of the hit alone, spinning at
+    // about two steps of floor friction (UE 5.8.4 frame 52: 178.74 cm/s,
+    // 81.87 deg/s; one step is 40.9).
+    let mut s = scene(
+        "spawn Actor A loc=-6000,-4000,20.01 radius=20 collision=block physics=true vel=400,0,0 friction=0\n\
+         spawn Actor B loc=-5700,-4000,20.01 radius=20 collision=block physics=true friction=0",
+    );
+    s.exec_line("run 52").unwrap();
+    let b = body(&s, "B");
+    assert!((b.velocity.x - 178.74).abs() < 0.1, "{:?}", b.velocity);
+    assert!(
+        (b.angular_velocity.y - 81.87).abs() < 1.0,
+        "{:?}",
+        b.angular_velocity
+    );
+}
+
+#[test]
+fn a_box_resting_on_the_floor_stays_on_it() {
+    // A box on an 8000 cm floor: the contact's depth is measured square to
+    // the floor, so a normal tilted by a hair does not lift it off.
+    let mut s = scene(
+        "spawn Actor A loc=-6000,-5200,20.01 box=20,20,20 collision=block physics=true\n\
+         spawn Actor B loc=-6000,-5200,60.02 box=20,20,20 collision=block physics=true",
+    );
+    s.exec_line("run 120").unwrap();
+    assert!(
+        (loc(&s, "A").z - 19.998).abs() < 0.003,
+        "{:?}",
+        loc(&s, "A")
+    );
+}
+
+#[test]
+fn a_settled_stack_falls_asleep() {
+    // rigid_box_stack.ues `Offa`/`Offb`: UE 5.8.4 freezes both from frame 5.
+    let mut s = scene(
+        "spawn Actor A loc=-6000,-4400,20.01 box=20,20,20 collision=block physics=true\n\
+         spawn Actor B loc=-5990,-4400,60.02 box=20,20,20 collision=block physics=true",
+    );
+    s.exec_line("run 30").unwrap();
+    let before = loc(&s, "B");
+    s.exec_line("run 90").unwrap();
+    assert_eq!(loc(&s, "B"), before);
+    assert_eq!(body(&s, "B").velocity, Vector::ZERO);
+}
+
+#[test]
+fn a_sleeping_ball_wakes_when_hit() {
+    // rigid_ball_hit.ues `V400D`: the resting ball falls asleep long before
+    // the other reaches it, and is knocked on all the same (UE 5.8.4 frame
+    // 60: x -5686.07).
+    let mut s = scene(
+        "spawn Actor A loc=-6000,-5200,20.01 radius=20 collision=block physics=true vel=400,0,0\n\
+         spawn Actor B loc=-5700,-5200,20.01 radius=20 collision=block physics=true",
+    );
+    s.exec_line("run 60").unwrap();
+    assert!(
+        (loc(&s, "B").x + 5686.07).abs() < 0.05,
+        "{:?}",
+        loc(&s, "B")
+    );
+}
