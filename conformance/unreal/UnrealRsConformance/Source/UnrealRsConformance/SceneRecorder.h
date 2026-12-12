@@ -21,7 +21,9 @@ class ACharacter;
  * friction=, restitution=, damping=, angdamping=; spawn Pawn with capsule= collision=block walk= and character movement
  * properties by their Unreal names (MaxAcceleration=2048, Velocity=600,0,0, ...); attach;
  * add <Actor> <Name> <shape> [loc= rot= scale= collision= parent=], recorded as "Actor.Name";
- * input walk=/jump=; run <frames>. gamemode, PlayerStart, trace and dump are
+ * input walk=/jump=/crouch=; run <frames>. Each frame also lists the
+ * BeginOverlap, EndOverlap and Hit events of the scene's actors that fired
+ * since the previous one, as "events": ["BeginOverlap A B", ...]. gamemode, PlayerStart, trace and dump are
  * skipped. Anything else stops the run with an error.
  *
  * The recorder ticks in TG_PrePhysics ahead of every character's movement
@@ -46,7 +48,16 @@ private:
 		TWeakObjectPtr<ACharacter> Character;
 		FVector WalkInput = FVector::ZeroVector;
 		bool bJump = false;
+		bool bCrouch = false;
 	};
+
+	UFUNCTION()
+	void OnBeginOverlap(AActor* Overlapped, AActor* Other);
+	UFUNCTION()
+	void OnEndOverlap(AActor* Overlapped, AActor* Other);
+	UFUNCTION()
+	void OnHit(AActor* Self, AActor* Other, FVector NormalImpulse, const FHitResult& Hit);
+	void AddEvent(const TCHAR* Kind, const AActor* A, const AActor* B);
 
 	/** Runs commands until the next `run`. Returns false at the end of the script. */
 	bool RunCommandsUntilFrames();
@@ -78,4 +89,6 @@ private:
 	TMap<FString, TWeakObjectPtr<USceneComponent>> Components;
 	TArray<FString> ComponentOrder;
 	TArray<FString> Recording;
+	/** Events since the last recorded frame. */
+	TArray<FString> PendingEvents;
 };

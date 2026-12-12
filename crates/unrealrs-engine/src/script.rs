@@ -28,7 +28,7 @@ One command per line; # starts a comment.
           [parent=<Name>]       another shape on the actor, relative to the actor or
                                 to its shape <Name>; recorded as <Actor>.<Name>
     destroy <Name>
-    input <Name> [walk=x,y] [jump=true]   steer a character
+    input <Name> [walk=x,y] [jump=true] [crouch=true|false]   steer a character
     move <Name> <dx,dy,dz> [sweep=true]   offset an actor; with sweep it stops at
                                           the first blocking shape in the way
     run <frames> [dt=<seconds>]      default dt is 1/60
@@ -50,6 +50,8 @@ pub struct Session {
     pub allow_fs: bool,
     /// When set, every frame advanced by `run` appends one `World::frame_json` line here.
     pub frame_log: Option<Vec<String>>,
+    /// How many of the world's events earlier frames of `frame_log` listed.
+    events_logged: usize,
 }
 
 struct Args<'a> {
@@ -170,6 +172,7 @@ impl Session {
             events_reported: 0,
             allow_fs: true,
             frame_log: None,
+            events_logged: 0,
         }
     }
 
@@ -506,9 +509,13 @@ impl Session {
         let id = self.find(name)?;
         let mut walk = None;
         let mut jump = false;
+        let mut crouch = None;
         for &(k, v) in &args.pairs {
             match (k, v) {
                 ("walk", _) => walk = Some(walk_input(k, v)?),
+                ("crouch", "true") => crouch = Some(true),
+                ("crouch", "false") => crouch = Some(false),
+                ("crouch", _) => return Err(format!("crouch: expected true or false, got '{v}'")),
                 ("jump", "true") => jump = true,
                 ("jump", "false") => jump = false,
                 ("jump", _) => return Err(format!("jump: expected true or false, got '{v}'")),
@@ -523,6 +530,9 @@ impl Session {
             character.walk_input = walk;
         }
         character.jump_pressed = jump;
+        if let Some(crouch) = crouch {
+            character.wants_to_crouch = crouch;
+        }
         Ok(())
     }
 
@@ -572,7 +582,8 @@ impl Session {
         for _ in 0..frames {
             self.world.tick(dt);
             if let Some(log) = &mut self.frame_log {
-                log.push(self.world.frame_json());
+                log.push(self.world.frame_json_since(self.events_logged));
+                self.events_logged = self.world.events.len();
             }
         }
         Ok(())

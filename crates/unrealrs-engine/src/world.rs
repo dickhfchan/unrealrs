@@ -1362,6 +1362,18 @@ impl World {
     /// One compact JSON line with every actor's world location and rotation,
     /// for recording a run frame by frame and comparing it with another.
     pub fn frame_json(&self) -> String {
+        self.frame_json_with(None)
+    }
+
+    /// `frame_json` plus `"events"`: the overlap and hit events logged from
+    /// index `first` of `events` on, as Unreal's `OnActorBeginOverlap`,
+    /// `OnActorEndOverlap` and `OnActorHit` report them
+    /// (`"BeginOverlap A B"`, `"EndOverlap A B"`, `"Hit A B"`).
+    pub fn frame_json_since(&self, first: usize) -> String {
+        self.frame_json_with(Some(first))
+    }
+
+    fn frame_json_with(&self, first_event: Option<usize>) -> String {
         let actors: Vec<String> = self
             .actor_ids()
             .into_iter()
@@ -1400,11 +1412,26 @@ impl World {
                 .collect::<Vec<_>>()
         });
         let actors: Vec<String> = actors.into_iter().chain(shapes).collect();
+        let events = first_event.map_or(String::new(), |first| {
+            let listed: Vec<String> = self
+                .events
+                .get(first..)
+                .unwrap_or_default()
+                .iter()
+                .filter(|e| {
+                    let kind = e.message.split(' ').next().unwrap_or("");
+                    matches!(kind, "BeginOverlap" | "EndOverlap" | "Hit")
+                })
+                .map(|e| json_str(&e.message))
+                .collect();
+            format!(",\"events\":[{}]", listed.join(","))
+        });
         format!(
-            "{{\"frame\":{},\"time\":{},\"actors\":{{{}}}}}",
+            "{{\"frame\":{},\"time\":{},\"actors\":{{{}}}{}}}",
             self.frame,
             num(self.time),
-            actors.join(",")
+            actors.join(","),
+            events
         )
     }
 

@@ -180,9 +180,15 @@ fn character_stops_at_a_wall_and_slides_along_it() {
         (279.89..280.0).contains(&loc.x) && (300.0..600.0 / 2.0_f64.sqrt()).contains(&loc.y),
         "{loc:?}"
     );
-    // The wall is reported once, not on every frame the character leans on it.
+    // The wall is hit on every frame the character leans on it (UE 5.8.4,
+    // `events.ues`, `walk.ues`).
+    let walls = messages(&w)
+        .iter()
+        .filter(|m| **m == "Hit Hero Wall")
+        .count();
+    assert!(walls >= 80, "{walls}");
     assert_eq!(
-        messages(&w),
+        messages(&w)[..3],
         ["Hit Hero Floor", "Landed Hero", "Hit Hero Wall"]
     );
 }
@@ -1121,4 +1127,114 @@ fn a_tilted_character_reaching_a_wall_sits_on_its_tilted_capsule_for_a_frame() {
     assert!((r30[11].z - 48.1308).abs() < 1e-3, "{r30:?}");
     assert_eq!((r30[12].x, r30[13].x), (r30[11].x, r30[11].x), "{r30:?}");
     assert!((r30[14].x + 20.10057).abs() < 1e-4, "{r30:?}");
+}
+
+fn session(script: &str) -> Session {
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(script);
+    assert_eq!(err, None);
+    s
+}
+
+fn location_of(s: &Session, name: &str) -> Vector {
+    s.world.location(s.world.find_actor(name).unwrap())
+}
+
+#[test]
+fn crouching_keeps_the_capsule_bottom_and_caps_walking_speed() {
+    // crouch.ues `Still`, `Small` and `Walk`.
+    let mut s = session(
+        "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+         spawn Pawn Still loc=0,0,92.15 capsule=30,90 collision=block walk=0,0\n\
+         spawn Pawn Small loc=0,300,92.15 capsule=30,90 collision=block walk=0,0 CrouchedHalfHeight=60\n\
+         spawn Pawn Walk loc=-600,600,92.15 capsule=30,90 collision=block walk=1,0\n\
+         run 10\n\
+         input Still crouch=true\n\
+         input Small crouch=true\n\
+         input Walk walk=1,0 crouch=true\n\
+         run 1",
+    );
+    assert!((location_of(&s, "Still").z - 42.15).abs() < 1e-9);
+    assert!((location_of(&s, "Small").z - 62.15).abs() < 1e-9);
+    let before = location_of(&s, "Walk").x;
+    s.exec_line("run 1").unwrap();
+    assert!(
+        (location_of(&s, "Walk").x - before - 5.0).abs() < 1e-9,
+        "300 cm/s"
+    );
+}
+
+#[test]
+fn standing_up_needs_room_and_ends_just_above_the_floor() {
+    // crouch.ues: stood up in the open at 90.151 cm, and kept crouched under a ceiling.
+    let s = session(
+        "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+         spawn Actor Ceiling loc=0,300,140 box=100,100,10 collision=block\n\
+         spawn Pawn Open loc=0,0,92.15 capsule=30,90 collision=block walk=0,0\n\
+         spawn Pawn Under loc=0,300,42.15 capsule=30,40 collision=block walk=0,0 CrouchedHalfHeight=40\n\
+         input Open crouch=true\n\
+         run 5\n\
+         input Open crouch=false\n\
+         run 20",
+    );
+    assert!((location_of(&s, "Open").z - 90.151).abs() < 1e-9);
+    // A 40 cm capsule cannot crouch lower; it was never crouched, so it stays.
+    assert!((location_of(&s, "Under").z - 42.15).abs() < 1e-9);
+    let id = s.world.find_actor("Open").unwrap();
+    assert!(!movement(&s.world, id).is_crouched());
+
+    let s = session(
+        "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+         spawn Actor Ceiling loc=0,0,140 box=100,100,10 collision=block\n\
+         spawn Pawn Under loc=-200,0,92.15 capsule=30,90 collision=block walk=0,0\n\
+         input Under crouch=true\n\
+         run 1\n\
+         input Under walk=1,0\n\
+         run 60\n\
+         input Under walk=0,0 crouch=false\n\
+         run 30",
+    );
+    let id = s.world.find_actor("Under").unwrap();
+    assert!(movement(&s.world, id).is_crouched());
+    assert!((location_of(&s, "Under").z - 42.15).abs() < 1e-9);
+}
+
+#[test]
+fn a_crouched_character_does_not_walk_off_a_ledge() {
+    // crouch.ues `Ledge`: it rides down the edge, then stops there.
+    let s = session(
+        "set kill_z=-1000\n\
+         spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+         spawn Pawn Ledge loc=900,0,92.15 capsule=30,90 collision=block walk=1,0\n\
+         run 10\n\
+         input Ledge walk=1,0 crouch=true\n\
+         run 110",
+    );
+    let at = location_of(&s, "Ledge");
+    assert!(
+        (at.x - 1029.7022).abs() < 1e-3 && (at.z - 16.3661).abs() < 1e-3,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn a_character_pressing_into_a_wall_hits_it_every_frame() {
+    // events.ues `Bumper`: the frame it reaches the wall it also hits the floor
+    // stepping back down, then the wall alone each frame.
+    let mut s = session(
+        "spawn Actor Floor loc=0,0,-10 box=1000,1000,10 collision=block\n\
+         spawn Actor Wall loc=400,0,200 box=10,1000,200 collision=block\n\
+         spawn Pawn Bumper loc=300,0,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300",
+    );
+    s.exec_line("run 30").unwrap();
+    let hits = |what: &str| {
+        s.world
+            .events
+            .iter()
+            .filter(|e| e.message == what)
+            .map(|e| e.frame)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hits("Hit Bumper Floor"), vec![18]);
+    assert_eq!(hits("Hit Bumper Wall"), (18..=30).collect::<Vec<_>>());
 }

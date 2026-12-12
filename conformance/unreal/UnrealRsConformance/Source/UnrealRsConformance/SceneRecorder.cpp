@@ -137,6 +137,14 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 			continue;
 		}
 		Character->AddMovementInput(Walker.WalkInput, 1.0f, true);
+		if (Walker.bCrouch)
+		{
+			Character->Crouch();
+		}
+		else
+		{
+			Character->UnCrouch();
+		}
 		if (Walker.bJump)
 		{
 			Character->Jump();
@@ -264,8 +272,17 @@ bool ASceneRecorder::Set(const TArray<FString>& Tokens)
 bool ASceneRecorder::SetMovementProperty(UCharacterMovementComponent* Movement, const FString& Key,
 	const FString& Value)
 {
-	FProperty* Property = FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key);
 	double V = 0.0;
+	if (Key == TEXT("CrouchedHalfHeight"))
+	{
+		if (!ParseNumber(Value, V))
+		{
+			return false;
+		}
+		Movement->SetCrouchedHalfHeight(float(V));
+		return true;
+	}
+	FProperty* Property = FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key);
 	if (FBoolProperty* Bool = CastField<FBoolProperty>(Property))
 	{
 		if (Value != TEXT("true") && Value != TEXT("false"))
@@ -439,6 +456,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
 		// The script's characters have no controller; move them anyway.
 		Movement->bRunPhysicsWithNoController = true;
+		Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
 		for (const TPair<FString, FString>& Prop : MovementProps)
 		{
 			if (!SetMovementProperty(Movement, Prop.Key, Prop.Value))
@@ -456,7 +474,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		// Input must be applied before the movement component consumes it.
 		Movement->AddTickPrerequisiteActor(this);
 		Character->AddTickPrerequisiteActor(this);
-		Walkers.Add(Name, FWalker{Character, Walk, false});
+		Walkers.Add(Name, FWalker{Character, Walk, false, false});
 		Actor = Character;
 	}
 	else if ((Class == TEXT("Actor") || Class == TEXT("StaticMeshActor")) && !bHasWalk &&
@@ -550,7 +568,41 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		Actor->SetLifeSpan(LifeSpan);
 	}
 	Actors.Emplace(Name, Actor);
+	Actor->OnActorBeginOverlap.AddDynamic(this, &ASceneRecorder::OnBeginOverlap);
+	Actor->OnActorEndOverlap.AddDynamic(this, &ASceneRecorder::OnEndOverlap);
+	Actor->OnActorHit.AddDynamic(this, &ASceneRecorder::OnHit);
 	return true;
+}
+
+void ASceneRecorder::AddEvent(const TCHAR* Kind, const AActor* A, const AActor* B)
+{
+	auto NameOf = [this](const AActor* Actor) -> FString
+	{
+		for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Actors)
+		{
+			if (Pair.Value.Get() == Actor)
+			{
+				return Pair.Key;
+			}
+		}
+		return Actor ? Actor->GetName() : TEXT("None");
+	};
+	PendingEvents.Add(FString::Printf(TEXT("%s %s %s"), Kind, *NameOf(A), *NameOf(B)));
+}
+
+void ASceneRecorder::OnBeginOverlap(AActor* Overlapped, AActor* Other)
+{
+	AddEvent(TEXT("BeginOverlap"), Overlapped, Other);
+}
+
+void ASceneRecorder::OnEndOverlap(AActor* Overlapped, AActor* Other)
+{
+	AddEvent(TEXT("EndOverlap"), Overlapped, Other);
+}
+
+void ASceneRecorder::OnHit(AActor* Self, AActor* Other, FVector NormalImpulse, const FHitResult& Hit)
+{
+	AddEvent(TEXT("Hit"), Self, Other);
 }
 
 bool ASceneRecorder::Attach(const TArray<FString>& Tokens)
@@ -710,6 +762,10 @@ bool ASceneRecorder::Input(const TArray<FString>& Tokens)
 		{
 			Walker->bJump = Value == TEXT("true");
 		}
+		else if (Key == TEXT("crouch") && (Value == TEXT("true") || Value == TEXT("false")))
+		{
+			Walker->bCrouch = Value == TEXT("true");
+		}
 		else
 		{
 			return false;
@@ -745,8 +801,14 @@ void ASceneRecorder::RecordFrame()
 		Poses.Add(FString::Printf(TEXT("\"%s\":{\"loc\":[%s,%s,%s],\"rot\":[%s,%s,%s]}"), *Key,
 			*Num(L.X), *Num(L.Y), *Num(L.Z), *Num(R.Pitch), *Num(R.Yaw), *Num(R.Roll)));
 	}
-	Recording.Add(FString::Printf(TEXT("{\"frame\":%lld,\"time\":%s,\"actors\":{%s}}"),
-		Frame, *Num(Time), *FString::Join(Poses, TEXT(","))));
+	TArray<FString> Events;
+	for (const FString& Event : PendingEvents)
+	{
+		Events.Add(FString::Printf(TEXT("\"%s\""), *Event));
+	}
+	PendingEvents.Reset();
+	Recording.Add(FString::Printf(TEXT("{\"frame\":%lld,\"time\":%s,\"actors\":{%s},\"events\":[%s]}"),
+		Frame, *Num(Time), *FString::Join(Poses, TEXT(",")), *FString::Join(Events, TEXT(","))));
 }
 
 void ASceneRecorder::Finish()

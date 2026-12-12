@@ -1,12 +1,15 @@
 //! Compares two frame recordings (`unrealrs run --frames`), such as one from
 //! this runtime and one produced from the same scene in Unreal Engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use unrealrs_core::{Json, Rotator};
 
 type Pose = ([f64; 3], [f64; 3]);
 type Frames = BTreeMap<u64, BTreeMap<String, Pose>>;
+/// Each frame's events, for frames that list them, written so the order of
+/// the two actors does not matter: `"Hit A B"` and `"Hit B A"` are one event.
+pub type Events = BTreeMap<u64, BTreeSet<String>>;
 
 fn triple(json: Option<&Json>) -> Option<[f64; 3]> {
     match json?.as_array()? {
@@ -42,6 +45,58 @@ pub fn parse(text: &str) -> Result<Frames, String> {
         frames.insert(frame as u64, poses);
     }
     Ok(frames)
+}
+
+/// The `"events"` of each frame of a recording that has them, each event
+/// with its two actors in name order, leaving out any that names an actor in
+/// `ignore`.
+pub fn parse_events(text: &str, ignore: &[&str]) -> Result<Events, String> {
+    let mut events = Events::new();
+    for (index, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let bad = |what: &str| format!("line {}: {what}", index + 1);
+        let json = Json::parse(line).map_err(|e| bad(&e))?;
+        let frame = json
+            .get("frame")
+            .and_then(Json::as_f64)
+            .ok_or_else(|| bad("no 'frame'"))?;
+        let Some(list) = json.get("events") else {
+            continue;
+        };
+        let list = list
+            .as_array()
+            .ok_or_else(|| bad("'events' is not a list"))?;
+        let mut set = BTreeSet::new();
+        for event in list {
+            let text = event
+                .as_str()
+                .ok_or_else(|| bad("an event that is not a string"))?;
+            let mut words: Vec<&str> = text.split(' ').collect();
+            if words.iter().skip(1).any(|w| ignore.contains(w)) {
+                continue;
+            }
+            words[1..].sort_unstable();
+            set.insert(words.join(" "));
+        }
+        events.insert(frame as u64, set);
+    }
+    Ok(events)
+}
+
+/// Frames listed by both recordings whose events differ: the frame, the
+/// events only `a` has and those only `b` has.
+pub fn compare_events(a: &Events, b: &Events) -> Vec<(u64, Vec<String>, Vec<String>)> {
+    a.iter()
+        .filter_map(|(frame, ea)| {
+            let eb = b.get(frame)?;
+            let only_a: Vec<String> = ea.difference(eb).cloned().collect();
+            let only_b: Vec<String> = eb.difference(ea).cloned().collect();
+            (!only_a.is_empty() || !only_b.is_empty()).then_some((*frame, only_a, only_b))
+        })
+        .collect()
 }
 
 /// The outcome of comparing two recordings.
@@ -210,6 +265,35 @@ mod tests {
             !compare(&Frames::new(), &Frames::new(), 1.0).passed(),
             "nothing compared"
         );
+    }
+
+    #[test]
+    fn events_compare_whatever_order_the_actors_are_named_in() {
+        let a = parse_events(
+            "{\"frame\":1,\"actors\":{},\"events\":[\"Hit A B\",\"Hit B A\"]}\n\
+             {\"frame\":2,\"actors\":{},\"events\":[\"BeginOverlap A C\"]}",
+            &[],
+        )
+        .unwrap();
+        let b = parse_events(
+            "{\"frame\":1,\"actors\":{},\"events\":[\"Hit B A\"]}\n\
+             {\"frame\":2,\"actors\":{},\"events\":[]}",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            compare_events(&a, &b),
+            vec![(2, vec!["BeginOverlap A C".to_string()], vec![])]
+        );
+        // A recording without events is not compared, nor are ignored actors.
+        let none = parse_events("{\"frame\":2,\"actors\":{}}", &[]).unwrap();
+        assert!(compare_events(&a, &none).is_empty());
+        let ignored = parse_events(
+            "{\"frame\":2,\"actors\":{},\"events\":[\"BeginOverlap A C\"]}",
+            &["C"],
+        )
+        .unwrap();
+        assert!(ignored[&2].is_empty());
     }
 
     #[test]

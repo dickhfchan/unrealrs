@@ -93,7 +93,8 @@ fn run(path: &str, frames_out: Option<&str>) -> ExitCode {
     }
 }
 
-fn compare_files(a: &str, b: &str, tolerance: &str, ignore: &str) -> ExitCode {
+fn compare_files(a_path: &str, b_path: &str, tolerance: &str, ignore: &str) -> ExitCode {
+    let (a, b) = (a_path, b_path);
     let ignore: Vec<&str> = ignore.split(',').filter(|n| !n.is_empty()).collect();
     let tolerance = match tolerance.parse::<f64>() {
         Ok(t) if t >= 0.0 => t,
@@ -121,10 +122,39 @@ fn compare_files(a: &str, b: &str, tolerance: &str, ignore: &str) -> ExitCode {
         }
     };
     let report = compare::compare(&a, &b, tolerance);
-    for line in report.lines(tolerance) {
+    let mut lines = report.lines(tolerance);
+    let verdict = lines.pop();
+    for line in &lines {
         println!("{line}");
     }
-    if report.passed() {
+    // Events, where both recordings list them.
+    let events = |path: &str| {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| compare::parse_events(&text, &ignore).ok())
+            .unwrap_or_default()
+    };
+    let (ea, eb) = (events(a_path), events(b_path));
+    let differing = compare::compare_events(&ea, &eb);
+    let both = ea.keys().filter(|f| eb.contains_key(f)).count();
+    if both > 0 {
+        println!(
+            "event frames compared: {both}, differing: {}",
+            differing.len()
+        );
+        for (frame, only_a, only_b) in differing.iter().take(5) {
+            println!(
+                "frame {frame}: events only in the first: {only_a:?}, only in the second: {only_b:?}"
+            );
+        }
+    }
+    let passed = report.passed() && differing.is_empty();
+    if passed != report.passed() {
+        println!("MISMATCH");
+    } else if let Some(verdict) = verdict {
+        println!("{verdict}");
+    }
+    if passed {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

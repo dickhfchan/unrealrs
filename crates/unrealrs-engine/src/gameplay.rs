@@ -416,8 +416,8 @@ struct Lateral {
 /// to `FLOOR_REACH` below, and starts falling when there is none. It hovers
 /// `MIN_FLOOR_DIST`..`MAX_FLOOR_DIST` above its floor, as Unreal's characters
 /// do. Falling applies gravity, lets input steer under air control, and lands on
-/// walkable surfaces. Walking climbs steps up to `max_step_height`. There is no
-/// crouching or swimming.
+/// walkable surfaces. Walking climbs steps up to `max_step_height`. Crouching
+/// shrinks the capsule and slows walking. There is no swimming.
 ///
 /// The floor constants and the acceleration model are measured from UE 5.8.4 with the probe scenes in
 /// `conformance/unreal/probes`.
@@ -464,7 +464,22 @@ pub struct CharacterMovementComponent {
     pub falling: bool,
     /// Set to jump on the next tick, if walking (`ACharacter::Jump`).
     pub jump_pressed: bool,
-    /// The actor blocking the character last tick, so a wall is reported once, not every frame.
+    /// Crouch, or stand up again when there is room (`ACharacter::Crouch`,
+    /// `UnCrouch`).
+    pub wants_to_crouch: bool,
+    /// The capsule half-height while crouched (`CrouchedHalfHeight`).
+    pub crouched_half_height: f64,
+    /// The top walking speed while crouched, whatever `max_walk_speed` is
+    /// (`MaxWalkSpeedCrouched`).
+    pub max_walk_speed_crouched: f64,
+    /// Whether a crouched character may walk off a ledge
+    /// (`bCanWalkOffLedgesWhenCrouching`).
+    pub can_walk_off_ledges_when_crouching: bool,
+    /// Last frame's floor check left the character standing on its floor, not in it.
+    floor_accepted: bool,
+    /// The capsule half-height to stand up to, while crouched (`bIsCrouched`).
+    standing_half_height: Option<f64>,
+    /// The actor that blocked the character's last move, if any.
     last_blocker: Option<ActorId>,
     /// Whether the first tick has looked for a floor to start out walking on.
     started: bool,
@@ -499,6 +514,12 @@ impl Default for CharacterMovementComponent {
             rotation_rate: Vector::new(0.0, 360.0, 0.0),
             falling: true,
             jump_pressed: false,
+            wants_to_crouch: false,
+            crouched_half_height: 40.0,
+            max_walk_speed_crouched: 300.0,
+            can_walk_off_ledges_when_crouching: false,
+            floor_accepted: false,
+            standing_half_height: None,
             last_blocker: None,
             started: false,
             step_found_floor: false,
@@ -625,6 +646,73 @@ impl CharacterMovementComponent {
     const OVER_SPEED_KEPT_SQUARED: f64 = 1.01;
 
     /// The settings that drive horizontal velocity while walking.
+    /// Whether the character is crouched (`bIsCrouched`).
+    pub fn is_crouched(&self) -> bool {
+        self.standing_half_height.is_some()
+    }
+
+    /// How much lower than its crouched bottom a character standing up on the
+    /// ground ends up (UE 5.8.4, `crouch.ues`: crouched at 42.15 or 62.15 cm,
+    /// a 90 cm capsule stands up at 90.151 cm).
+    const STAND_UP_SINK: f64 = 1.999;
+
+    /// Crouches or stands up as `wants_to_crouch` asks, before the frame's
+    /// move. On the ground the capsule keeps its bottom where it is; in the
+    /// air its centre (UE 5.8.4, `crouch.ues`). It stands up only where the
+    /// full capsule fits.
+    fn update_crouch(&mut self, owner: ActorId, world: &mut World) {
+        let Some(Shape::Capsule {
+            radius,
+            half_height,
+        }) = world.component::<ShapeComponent>(owner).map(|s| s.shape)
+        else {
+            return;
+        };
+        let set_half_height = |world: &mut World, h: f64| {
+            if let Some(shape) = world.component_mut::<ShapeComponent>(owner) {
+                shape.shape = Shape::Capsule {
+                    radius,
+                    half_height: h,
+                };
+            }
+        };
+        match (self.wants_to_crouch, self.standing_half_height) {
+            (true, None) => {
+                let crouched = self.crouched_half_height.clamp(radius, half_height);
+                set_half_height(world, crouched);
+                if !self.falling {
+                    let at = world.location(owner);
+                    world.set_location(
+                        owner,
+                        Vector::new(at.x, at.y, at.z - (half_height - crouched)),
+                    );
+                }
+                self.standing_half_height = Some(half_height);
+            }
+            (false, Some(standing)) => {
+                let at = world.location(owner);
+                let rise = if self.falling {
+                    0.0
+                } else {
+                    standing - half_height - Self::STAND_UP_SINK
+                };
+                let to = Vector::new(at.x, at.y, at.z + rise);
+                set_half_height(world, standing);
+                let blocked = world
+                    .penetrations(owner, to)
+                    .iter()
+                    .any(|&(_, _, depth)| depth > 1e-6);
+                if blocked {
+                    set_half_height(world, half_height);
+                } else {
+                    world.set_location(owner, to);
+                    self.standing_half_height = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn walking_settings(&self) -> Lateral {
         Lateral {
             friction: self.ground_friction,
@@ -689,7 +777,11 @@ impl CharacterMovementComponent {
             }
         } else {
             let dir = input / input.size();
-            let max_speed = self.max_walk_speed * amount;
+            let top = match self.standing_half_height {
+                Some(_) if !self.falling => self.max_walk_speed_crouched,
+                _ => self.max_walk_speed,
+            };
+            let max_speed = top * amount;
             let (steered, limit) = if speed > max_speed + Self::OVER_SPEED_SLACK {
                 let mut braked = self.braked_speed(how, speed, dt).max(0.0);
                 if v.dot(dir) > 0.0 {
@@ -744,9 +836,10 @@ impl CharacterMovementComponent {
             };
             if blocker.is_none() {
                 blocker = Some(hit.actor);
-                if self.last_blocker != blocker {
-                    world.notify_hit(owner, &hit);
-                }
+                // Every frame a move is blocked is a hit, also while the
+                // character keeps pressing into the same wall (UE 5.8.4,
+                // `events.ues` `Bumper`).
+                world.notify_hit(owner, &hit);
             }
             if !world.is_valid(owner) {
                 return None;
@@ -912,6 +1005,14 @@ impl CharacterMovementComponent {
         match stepped {
             Some(gap) => {
                 world.move_actor(owner, Vector::new(0.0, 0.0, Self::FLOOR_GAP - gap), true);
+                // Stepping down onto what it stepped up to hits it (UE 5.8.4,
+                // `events.ues` `Bumper`: the frame it reaches the wall it also
+                // hits the floor).
+                if let Some(hit) =
+                    world.sweep_actor(owner, Vector::new(0.0, 0.0, -Self::FLOOR_REACH))
+                {
+                    world.notify_hit(owner, &hit);
+                }
                 true
             }
             None => {
@@ -951,9 +1052,25 @@ impl CharacterMovementComponent {
             return;
         }
         // Stay on the floor: follow it down a slope or step, or start falling
-        // (from the next tick) where there is none within reach.
+        // (from the next tick) where there is none within reach. A character
+        // standing still on a floor last frame's check accepted keeps whatever
+        // gap it has (UE 5.8.4, `crouch.ues`: stood up 0.151 cm above the
+        // floor, it stays there); after landing, or starting in the floor, it
+        // checks again.
+        let still = velocity == Vector::ZERO && self.walk_input == Vector::ZERO;
+        let keep = still && self.floor_accepted;
         match Self::find_floor(owner, world) {
-            Some(gap) => Self::keep_floor_gap(owner, world, gap),
+            Some(gap) if !keep => {
+                Self::keep_floor_gap(owner, world, gap);
+                self.floor_accepted = gap >= 0.0;
+            }
+            Some(_) => {}
+            None if self.is_crouched() && !self.can_walk_off_ledges_when_crouching => {
+                // Crouched, it may not walk off a ledge: the move is undone and
+                // it stops (UE 5.8.4, `crouch.ues` `Ledge`).
+                world.set_location(owner, before);
+                self.velocity = Vector::ZERO;
+            }
             None => {
                 self.falling = true;
                 world.log(format!("StartFalling {}", world.actor_name(owner)));
@@ -962,6 +1079,7 @@ impl CharacterMovementComponent {
     }
 
     fn fall(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        self.floor_accepted = false;
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let v0 = self.velocity;
         let lateral = self.next_lateral_velocity(&self.falling_settings(), dt);
@@ -1052,6 +1170,7 @@ impl Component for CharacterMovementComponent {
                 }
             }
         }
+        self.update_crouch(owner, world);
         if self.jump_pressed && !self.falling {
             // Take off with the ground velocity it has.
             self.velocity.z = self.jump_z_velocity;
@@ -1072,6 +1191,10 @@ impl Component for CharacterMovementComponent {
     crate::properties! {
         "Velocity" => velocity,
         "WalkInput" => walk_input,
+        "bWantsToCrouch" => wants_to_crouch,
+        "CrouchedHalfHeight" => crouched_half_height,
+        "MaxWalkSpeedCrouched" => max_walk_speed_crouched,
+        "bCanWalkOffLedgesWhenCrouching" => can_walk_off_ledges_when_crouching,
         "MaxWalkSpeed" => max_walk_speed,
         "MaxStepHeight" => max_step_height,
         "MaxAcceleration" => max_acceleration,

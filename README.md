@@ -66,7 +66,8 @@ macro. The release binary is about 0.5 MB.
   restitution and friction averaged with the other surface's, spheres that roll, and bodies that hit
   each other sharing the push by mass and keeping momentum, all stepped together. Measured in
   UE 5.8.4 (`conformance/unreal/probes/rigid_*.ues`).
-- Begin/end overlap events between any shape pair.
+- Begin/end overlap events between any shape pair, and hit events for blocked moves, reported in
+  the frames UE 5.8.4 reports them (`conformance/unreal/probes/events.ues`).
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
   location, normal and distance. Sphere sweeps use closed forms; box and capsule sweeps use GJK distance
   with conservative advancement.
@@ -76,7 +77,8 @@ macro. The release binary is about 0.5 MB.
 - `ProjectileMovementComponent` sweeps its owner's blocking shape: it stops at the first blocking shape or
   bounces (bounciness, friction), raises a hit event on both actors, and comes to rest when slow enough.
 - `CharacterMovementComponent` (much reduced): walking at a set speed, sliding along walls, climbing and
-  descending walkable slopes, falling off ledges, landing, and jumping.
+  descending walkable slopes, falling off ledges, landing, jumping, and crouching (`input crouch=true`:
+  a shorter capsule, `MaxWalkSpeedCrouched`, no walking off ledges, standing up only where it fits).
 
 ### Game logic in Rust
 
@@ -138,14 +140,14 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, and where a blocked move stops. Behaviour learned from
+  acceleration and braking, air control, walking, falling, floors, ledges, standing on edges, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, overlap and hit events, crouching, and where a blocked move stops. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
 
 - An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
   inside each other are not pushed apart.
-- Character movement has no crouching or swimming, and does not ride moving floors.
+- Character movement has no swimming, and does not ride moving floors.
   Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings, but there is
   no separate braking friction (`bUseSeparateBrakingFriction`).
 - Bounces use one restitution and one friction factor, and a ball whose bounces die out slides to a stop;

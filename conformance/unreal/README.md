@@ -39,6 +39,14 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   names a `UCharacterMovementComponent` property (`MaxAcceleration=500`, `Velocity=600,0,0`,
   `bOrientRotationToMovement=true`, `RotationRate=0,90,0` as pitch,yaw,roll, ...)
   sets it; unrealrs reads the same names.
+- `input <Name> walk=x,y jump=true crouch=true|false` maps to `AddMovementInput`, `Jump` and
+  `Crouch`/`UnCrouch` (characters are spawned with `bCanCrouch`); `CrouchedHalfHeight=` calls
+  `SetCrouchedHalfHeight`.
+- Each frame also lists, as `"events"`, the `OnActorBeginOverlap`, `OnActorEndOverlap` and
+  `OnActorHit` events of the scene's actors since the previous frame (`"Hit A B"`, ...). `unrealrs run
+  --frames` writes the same, and `compare` checks them frame by frame wherever both recordings list
+  events, whichever actor of a pair Unreal names first. Events from spawning are not caught: the
+  recorder binds to an actor after spawning it.
 - `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
@@ -81,6 +89,13 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 These are observations of a black box: unrealrs is clean-room (see the top-level README), so its
 behaviour is designed from recordings like these and from public documentation, not engine source.
 
+### Events and crouching
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `events.ues` | characters walking through a trigger box and into a wall, one falling onto the floor, projectiles stopping on and bouncing off a wall, one passing through a trigger sphere and a wall it only overlaps, a rigid ball dropped on the floor | overlaps begin and end in the frame the shapes first and last touch; a character pressing into a wall hits it every frame, and the frame it reaches the wall also hits the floor stepping back down; landing hits the floor once; walking along the floor hits nothing; a rigid body reports no hits (`bNotifyRigidBodyCollision` is off by default) |
+| `crouch.ues` | crouching standing still, with `CrouchedHalfHeight=60`, walking, under a low ceiling crawling at `MaxWalkSpeedCrouched=60`, in the air, and walking crouched to a ledge | on the ground the capsule shrinks keeping its bottom (90 → 40 cm: 50 cm lower), in the air keeping its centre; walking is capped at `MaxWalkSpeedCrouched` (300) whatever `MaxWalkSpeed` is; standing up needs room for the full capsule and ends 1.999 cm lower than its crouched bottom (90.151 cm), where a character standing still stays; a crouched character does not walk off a ledge: the move is undone and it stops, perched on the edge |
+
 ### Rigid bodies
 
 | probe | what it varies | what UE 5.8.4 does |
@@ -97,7 +112,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 
 | scene | largest location error | first frame beyond tolerance |
 |---|---|---|
-| `examples/walk.ues` | 0.0002 cm | none |
+| `examples/walk.ues` | 0.0002 cm | none; events differ in 18 frames (open difference 6) |
 | `probes/acceleration.ues` | 0.0001 cm | none |
 | `probes/overspeed.ues` | 0.0001 cm | none |
 | `probes/overspeed_cap.ues` | 0.0001 cm | none |
@@ -133,6 +148,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rigid_drop.ues` | 10.8 cm | 2 (`SlideRough` tips over, `DropBox`/`Dead` chatter: open difference 5); sliding boxes 0.31 cm, sphere and free-flight lanes 0.09 cm or less |
 | `probes/rigid_pairs.ues` | 1.58 cm | 14 (spinning and off-centre hits, boxes: open difference 5); head-on sphere hits match |
 | `probes/rigid_spheres.ues` | 37.6 cm | 10 (`HitA`, open difference 5); `HitB` 0.72 cm, `WallBall` 0.11 cm, rolling, bouncing, spinning and slope lanes 0.18 cm or less |
+| `probes/events.ues` | 0.0001 cm | none; every event in its frame |
+| `probes/crouch.ues` | 0 | none; every event in its frame |
 | `examples/lob.ues` | 0.0001 cm | none |
 | `probes/projectile_settle.ues` | 0.0001 cm | none |
 | `probes/projectile_slide.ues` | 0.0001 cm | none |
@@ -228,3 +245,8 @@ Open differences:
      than one friction step gives, as if the contact normal turned while the solver worked
      (`rigid_pairs.ues` `Spin`, `Off*`).
    The bounce threshold is only bracketed, 16.4–26.3 cm/s; unrealrs uses 20.
+6. **Hits from stepping back down.** Sliding along a wall, a character steps up and back down each
+   frame, and the step down hits the floor. Unreal reports that floor hit in most such frames but not
+   all (`walk.ues`: 18 of 50 frames sliding along the wall have only the wall hit, in runs that do not
+   follow the frame's position in any way found), which looks like rounding deciding whether the step
+   down ends against the floor; unrealrs reports it every frame.

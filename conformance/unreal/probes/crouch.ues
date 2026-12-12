@@ -1,0 +1,26 @@
+# Crouching (input crouch=true): standing still, walking (MaxWalkSpeedCrouched
+# 300 by default against MaxWalkSpeed 600), standing up under a low ceiling (Under,
+# crawling at MaxWalkSpeedCrouched 60), crouching in the air, and walking crouched to a ledge.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=1000,4000,10 collision=block
+spawn Actor Ceiling loc=-300,-2000,140 box=100,100,10 collision=block
+spawn Pawn Still loc=-600,-3500,92.15 capsule=30,90 collision=block walk=0,0
+spawn Pawn Small loc=-600,-3200,92.15 capsule=30,90 collision=block walk=0,0 CrouchedHalfHeight=60
+spawn Pawn Walk loc=-600,-2800,92.15 capsule=30,90 collision=block walk=1,0
+spawn Pawn Under loc=-440,-2000,92.15 capsule=30,90 collision=block walk=0,0 MaxWalkSpeedCrouched=60
+spawn Pawn Air loc=-600,-1500,400 capsule=30,90 collision=block walk=0,0
+spawn Pawn Ledge loc=900,-1000,92.15 capsule=30,90 collision=block walk=1,0
+run 10
+input Still crouch=true
+input Small crouch=true
+input Walk walk=1,0 crouch=true
+input Under walk=1,0 crouch=true
+input Air crouch=true
+input Ledge walk=1,0 crouch=true
+run 40
+input Still crouch=false
+input Small crouch=false
+input Under walk=0,0 crouch=false
+run 30
+input Air crouch=false
+run 40

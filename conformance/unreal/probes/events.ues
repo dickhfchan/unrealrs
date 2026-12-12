@@ -1,0 +1,17 @@
+# Which BeginOverlap, EndOverlap and Hit events fire, and in which frame:
+# characters walking through a trigger box (overlap) and into a wall, falling
+# onto the floor, projectiles stopping on and bouncing off a wall, a projectile
+# passing through a trigger sphere, and a rigid ball dropped on the floor.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block
+spawn Actor Wall loc=400,0,200 box=10,4000,200 collision=block
+spawn Actor Trigger loc=0,-3000,50 box=50,50,50 collision=overlap
+spawn Pawn Walker loc=-200,-3000,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn Bumper loc=300,-2500,52.15 capsule=20,50 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn Dropper loc=0,-2000,150 capsule=20,50 collision=block walk=0,0
+spawn Actor Stopper loc=0,-1500,100 radius=10 collision=block vel=600,0,0 gravity=0
+spawn Actor Bouncer loc=0,-1000,100 radius=10 collision=block vel=600,0,0 gravity=0 bounce=0.5
+spawn Actor Ring loc=0,-500,100 radius=40 collision=overlap
+spawn Actor Passer loc=-200,-500,100 radius=5 collision=overlap vel=600,0,0 gravity=0
+spawn Actor Ball loc=-1000,0,60 radius=20 collision=block physics=true
+run 90
