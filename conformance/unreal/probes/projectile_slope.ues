@@ -1,0 +1,53 @@
+# Probe: bouncing projectiles whose bounces die out on box slopes of 10-60 degrees (rot pitch < 0:
+# each slope falls toward +x). Lanes per slope A<deg>_<lane>, 100 cm apart in y, radius 10:
+#  D  dropped from 40 cm above the face, bounce=0.3     R  left 0.05 cm above it at rest, bounce=0.5
+#  U  0.05 cm above it moving 200 cm/s up the slope     S  0.05 cm above it moving 150 cm/s across (+y)
+#  F0 / F5 / F10  dropped from 40 cm with Friction=0 / 0.5 / 1.0     B0  dropped from 10 cm, bounce=0
+# Do they stop or slide down, how fast, and when do they stop?
+set kill_z=-6000
+spawn Actor S10 loc=0,350,0 box=1500,450,10 rot=-10,0,0 collision=block
+spawn Actor A10_D loc=-1269.8312,0,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor A10_R loc=-1276.7684,100,245.488 radius=10 collision=block vel=0,0,0 bounce=0.5
+spawn Actor A10_U loc=-1276.7684,200,245.488 radius=10 collision=block vel=-196.9616,0,34.7296 bounce=0.5
+spawn Actor A10_S loc=-1276.7684,300,245.488 radius=10 collision=block vel=0,150,0 bounce=0.5
+spawn Actor A10_F0 loc=-1269.8312,400,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor A10_F5 loc=-1269.8312,500,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0.5
+spawn Actor A10_F10 loc=-1269.8312,600,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=1
+spawn Actor A10_B0 loc=-1275.0406,700,255.2869 radius=10 collision=block vel=0,0,0 bounce=0
+spawn Actor S20 loc=0,1550,0 box=1500,450,10 rot=-20,0,0 collision=block
+spawn Actor A20_D loc=-1201.0792,1200,501.0077 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor A20_R loc=-1214.7429,1300,463.467 radius=10 collision=block vel=0,0,0 bounce=0.5
+spawn Actor A20_U loc=-1214.7429,1400,463.467 radius=10 collision=block vel=-187.9385,0,68.404 bounce=0.5
+spawn Actor A20_S loc=-1214.7429,1500,463.467 radius=10 collision=block vel=0,150,0 bounce=0.5
+spawn Actor A20_F0 loc=-1201.0792,1600,501.0077 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor A20_F5 loc=-1201.0792,1700,501.0077 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0.5
+spawn Actor A20_F10 loc=-1201.0792,1800,501.0077 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=1
+spawn Actor A20_B0 loc=-1211.3398,1900,472.817 radius=10 collision=block vel=0,0,0 bounce=0
+spawn Actor S30 loc=0,2750,0 box=1500,450,10 rot=-30,0,0 collision=block
+spawn Actor A30_D loc=-1095.833,2400,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor A30_R loc=-1115.808,2500,667.3638 radius=10 collision=block vel=0,0,0 bounce=0.5
+spawn Actor A30_U loc=-1115.808,2600,667.3638 radius=10 collision=block vel=-173.2051,0,100 bounce=0.5
+spawn Actor A30_S loc=-1115.808,2700,667.3638 radius=10 collision=block vel=0,150,0 bounce=0.5
+spawn Actor A30_F0 loc=-1095.833,2800,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor A30_F5 loc=-1095.833,2900,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0.5
+spawn Actor A30_F10 loc=-1095.833,3000,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=1
+spawn Actor A30_B0 loc=-1110.833,3100,675.9808 radius=10 collision=block vel=0,0,0 bounce=0
+spawn Actor S45 loc=0,3950,0 box=1500,450,10 rot=-45,0,0 collision=block
+spawn Actor A45_D loc=-876.8124,3600,961.6652 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor A45_R loc=-905.0613,3700,933.4163 radius=10 collision=block vel=0,0,0 bounce=0.5
+spawn Actor A45_U loc=-905.0613,3800,933.4163 radius=10 collision=block vel=-141.4214,0,141.4214 bounce=0.5
+spawn Actor A45_S loc=-905.0613,3900,933.4163 radius=10 collision=block vel=0,150,0 bounce=0.5
+spawn Actor A45_F0 loc=-876.8124,4000,961.6652 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor A45_F5 loc=-876.8124,4100,961.6652 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0.5
+spawn Actor A45_F10 loc=-876.8124,4200,961.6652 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=1
+spawn Actor A45_B0 loc=-898.0256,4300,940.452 radius=10 collision=block vel=0,0,0 bounce=0
+spawn Actor S60 loc=0,5150,0 box=1500,450,10 rot=-60,0,0 collision=block
+spawn Actor A60_D loc=-598.0385,4800,1155.833 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor A60_R loc=-632.6362,4900,1135.858 radius=10 collision=block vel=0,0,0 bounce=0.5
+spawn Actor A60_U loc=-632.6362,5000,1135.858 radius=10 collision=block vel=-100,0,173.2051 bounce=0.5
+spawn Actor A60_S loc=-632.6362,5100,1135.858 radius=10 collision=block vel=0,150,0 bounce=0.5
+spawn Actor A60_F0 loc=-598.0385,5200,1155.833 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor A60_F5 loc=-598.0385,5300,1155.833 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0.5
+spawn Actor A60_F10 loc=-598.0385,5400,1155.833 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=1
+spawn Actor A60_B0 loc=-624.0192,5500,1140.833 radius=10 collision=block vel=0,0,0 bounce=0
+run 150

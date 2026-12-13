@@ -1,0 +1,39 @@
+# Probe: projectiles sliding off box slopes: the foot, the sides and changes of slope. Radius 10,
+# bounce=0.3, dropped from 40 cm above the face near the top unless said.
+#  Foot*: a 30 degree slope (600 cm long) running onto a level floor: default, Friction 0.5 and 0
+#  Foot10: a 10 degree slope onto a floor, moving 200 cm/s down it from 0.05 cm above
+#  Wall*: a 30 degree slope ending at a wall; Wall0 with Friction 0
+#  Side*: a 30 degree slope 100 cm wide, moving 60 / 150 cm/s across it (+y) from 0.05 cm above
+#  Break: a 30 degree slope running onto a 10 degree one (a convex change of slope)
+#  Up*: rolling along a level floor at 300 / 600 cm/s (0.05 cm above it) into a 20 degree ramp up
+#  Vee*: a valley of two 20 degree slopes; Vee0 with Friction 0, Vee5 with Friction 0.05
+set kill_z=-6000
+spawn Actor SFoot loc=-264.8076,150,141.3397 box=300,250,10 rot=-30,0,0 collision=block
+spawn Actor FFoot loc=1475,150,-10 box=1525,250,10 collision=block
+spawn Actor Foot loc=-408.0127,50,293.3013 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor Foot5 loc=-408.0127,150,293.3013 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0.5
+spawn Actor Foot0 loc=-408.0127,250,293.3013 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor SFoot10 loc=-297.1788,600,42.2464 box=300,100,10 rot=-10,0,0 collision=block
+spawn Actor FFoot10 loc=1475,600,-10 box=1525,100,10 collision=block
+spawn Actor Foot10 loc=-539.8991,600,105.4038 radius=10 collision=block vel=196.9616,0,-34.7296 bounce=0.3
+spawn Actor SWall loc=-264.8076,950,141.3397 box=300,200,10 rot=-30,0,0 collision=block
+spawn Actor FWall loc=75,950,-10 box=125,200,10 collision=block
+spawn Actor WallW loc=20,950,100 box=10,200,100 collision=block
+spawn Actor Wall loc=-408.0127,900,293.3013 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor Wall0 loc=-408.0127,1000,293.3013 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor SSide loc=-871.0254,1400,-1508.6603 box=1000,50,10 rot=-30,0,0 collision=block
+spawn Actor Side60 loc=-1640.4233,1400,-1041.2964 radius=10 collision=block vel=0,60,0 bounce=0.3
+spawn Actor Side150 loc=-1380.6156,1400,-1191.2964 radius=10 collision=block vel=0,150,0 bounce=0.3
+spawn Actor SBreakA loc=-264.8076,1800,141.3397 box=300,100,10 rot=-30,0,0 collision=block
+spawn Actor SBreakB loc=786.1097,1800,-148.7666 box=800,100,10 rot=-10,0,0 collision=block
+spawn Actor Break loc=-408.0127,1800,293.3013 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor FUp loc=-995,2250,-10 box=1005,250,10 collision=block
+spawn Actor SUp loc=379.2972,2250,127.4111 box=400,250,10 rot=20,0,0 collision=block
+spawn Actor Up300 loc=-400,2150,10.05 radius=10 collision=block vel=300,0,0 bounce=0.3
+spawn Actor Up600 loc=-400,2350,10.05 radius=10 collision=block vel=600,0,0 bounce=0.3
+spawn Actor SVeeA loc=-379.2972,2800,127.4111 box=400,200,10 rot=-20,0,0 collision=block
+spawn Actor SVeeB loc=379.2972,2800,127.4111 box=400,200,10 rot=20,0,0 collision=block
+spawn Actor Vee loc=-546.7146,2700,252.1967 radius=10 collision=block vel=0,0,0 bounce=0.3
+spawn Actor Vee0 loc=-546.7146,2800,252.1967 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0
+spawn Actor Vee5 loc=-546.7146,2900,252.1967 radius=10 collision=block vel=0,0,0 bounce=0.3 Friction=0.05
+run 240

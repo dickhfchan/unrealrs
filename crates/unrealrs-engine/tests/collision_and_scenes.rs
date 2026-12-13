@@ -595,3 +595,57 @@ fn a_sliding_projectile_hits_its_floor_every_frame_until_it_stops() {
     }
     assert_eq!(hit_frames, (1..=23).collect::<Vec<_>>());
 }
+
+/// The speed along the slope of a ball sliding down a 30° box slope, frame by
+/// frame, from its location in each frame.
+fn slope_speeds(script: &str, name: &str, frames: usize) -> Vec<f64> {
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(script);
+    assert_eq!(err, None);
+    let id = s.world.find_actor(name).unwrap();
+    let down = Vector::new(30f64.to_radians().cos(), 0.0, -(30f64.to_radians().sin()));
+    let mut last = s.world.location(id);
+    let mut speeds = Vec::new();
+    for _ in 0..frames {
+        s.world.tick(DT);
+        let now = s.world.location(id);
+        speeds.push((now - last).dot(down) / DT);
+        last = now;
+    }
+    speeds
+}
+
+#[test]
+fn a_ball_whose_bounces_die_out_on_a_slope_slides_down_it() {
+    // UE 5.8.4, `projectile_slope.ues` lane A30_D: once sliding, a ball on a 30°
+    // slope gains g sin 30° - Friction g cos 30° = 320.26 cm/s² down it.
+    let speeds = slope_speeds(
+        "spawn Actor S30 loc=0,0,0 box=1500,450,10 rot=-30,0,0 collision=block\n\
+         spawn Actor B loc=-1095.833,0,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3",
+        "B",
+        80,
+    );
+    let gain = 980.0 * (0.5 - 0.2 * 0.75f64.sqrt()) * DT;
+    for pair in speeds[60..].windows(2) {
+        assert!((pair[1] - pair[0] - gain).abs() < 0.01, "{pair:?}");
+    }
+}
+
+#[test]
+fn a_ball_sliding_off_the_end_of_a_slope_falls_freely() {
+    // UE 5.8.4, `mesh_bounce.ues` lane B1: past the slope's end it flies on,
+    // with no more friction, from the first frame its free move misses the slope.
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(
+        "spawn Actor S30 loc=0,0,0 box=100,100,10 rot=-30,0,0 collision=block\n\
+         spawn Actor B loc=-60,0,60 radius=10 collision=block vel=0,0,0 bounce=0.3",
+    );
+    assert_eq!(err, None);
+    let id = s.world.find_actor("B").unwrap();
+    for _ in 0..120 {
+        s.world.tick(DT);
+    }
+    let movement = s.world.component::<ProjectileMovementComponent>(id).unwrap();
+    assert!(!movement.stopped);
+    assert!(s.world.location(id).z < -200.0);
+}

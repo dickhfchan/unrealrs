@@ -370,9 +370,12 @@ impl Component for ShapeComponent {
 /// gravity. If the owner has a blocking shape, the move is swept: the owner
 /// stops at the first blocking shape and either bounces or comes to rest.
 ///
-/// A bounce that leaves too little speed off a walkable surface turns into a
-/// slide along it, slowed by `friction` times gravity until it stops. That
-/// behaviour is measured from UE 5.8.4 (`conformance/unreal/probes/projectile_*.ues`).
+/// A bounce that leaves the projectile moving almost along the surface turns
+/// into a slide on it, on a level floor or a slope of any angle: gravity along
+/// the surface speeds it up, `friction` times the gravity pressing into it slows
+/// it, and it stops below `bounce_stop_speed`, or flies on once the surface is
+/// no longer under it. That behaviour is measured from UE 5.8.4
+/// (`conformance/unreal/probes/projectile_*.ues`).
 pub struct ProjectileMovementComponent {
     /// cm/s, world space.
     pub velocity: Vector,
@@ -383,6 +386,15 @@ pub struct ProjectileMovementComponent {
     /// Fraction of the speed along the surface lost at each bounce (Unreal's default is 0.2).
     /// Without it a ball with sideways speed would skim along a floor for ever.
     pub friction: f64,
+    /// Scale friction by the angle of impact, more for head-on hits and less
+    /// for glancing ones (`bBounceAngleAffectsFriction`, documented).
+    pub bounce_angle_affects_friction: bool,
+    /// With `bounce_angle_affects_friction`, at least this fraction of
+    /// `friction` is applied (`MinFrictionFraction`, documented).
+    pub min_friction_fraction: f64,
+    /// Below this speed (cm/s) after a bounce the projectile stops simulating
+    /// (`BounceVelocityStopSimulatingThreshold`; UE 5.8.4 uses 5).
+    pub bounce_stop_speed: f64,
     /// Set once the projectile has come to rest; it then no longer moves.
     pub stopped: bool,
     /// The normal of the surface the projectile is sliding on, if it is sliding.
@@ -393,14 +405,15 @@ impl ProjectileMovementComponent {
     /// Below this speed (cm/s) a bounce ends the simulation instead, and so does
     /// a slide (UE 5.8.4: a sliding ball stops once braking leaves it below 5).
     pub const BOUNCE_STOP_SPEED: f64 = 5.0;
-    /// A bounce off a walkable surface that leaves less speed than this (cm/s)
-    /// along its normal becomes a slide, and so does a hit on one the projectile
-    /// was moving away from (blocked only because gravity carried the move into
-    /// it). UE 5.8.4 (`examples/lob.ues`, `conformance/unreal/probes/projectile_settle.ues`,
-    /// `projectile_slide.ues`): bounces leaving 0.68 cm/s or less slide, 1.06 bounces.
-    pub const SLIDE_SPEED: f64 = 1.0;
-    /// Surfaces at least this level (normal Z) can be slid on.
-    const SLIDE_FLOOR_Z: f64 = 0.71;
+    /// A bounce off a surface facing up that leaves less speed along its normal
+    /// than this share of its speed along the surface becomes a slide, and so
+    /// does a hit on one the projectile was moving away from (blocked only because
+    /// gravity carried the move into it). Fitted to UE 5.8.4: every share from
+    /// 0.010 to 0.012 reproduces `examples/lob.ues`,
+    /// `conformance/unreal/probes/projectile_settle.ues`, `projectile_slide.ues`
+    /// (1.06 cm/s off a floor at 64 cm/s along it bounces) and
+    /// `projectile_slope*.ues` (1.10 cm/s off a 30° slope at 111 cm/s slides).
+    pub const SLIDE_RATIO: f64 = 0.011;
 
     pub fn new(velocity: Vector) -> Self {
         Self {
@@ -409,6 +422,9 @@ impl ProjectileMovementComponent {
             should_bounce: false,
             bounciness: 0.6,
             friction: 0.2,
+            bounce_angle_affects_friction: false,
+            min_friction_fraction: 0.0,
+            bounce_stop_speed: Self::BOUNCE_STOP_SPEED,
             stopped: false,
             sliding_on: None,
         }
@@ -422,13 +438,23 @@ impl ProjectileMovementComponent {
     }
 
     /// Slides along the surface with normal `n` for `dt`: the projectile moves at
-    /// its speed along the surface, then the speed drops by `friction` times the
-    /// gravity pressing into the surface over `dt`, and the projectile stops if
-    /// that leaves less than `BOUNCE_STOP_SPEED`. UE 5.8.4 does the same, on the
-    /// frame a bounce turns into a slide for the rest of that frame
-    /// (`conformance/unreal/probes/projectile_settle.ues`, `projectile_slide.ues`).
-    /// Returns false once it has stopped, or has left the surface and should fly instead.
-    fn slide(&mut self, owner: ActorId, world: &mut World, n: Vector, dt: f64) -> bool {
+    /// its velocity along the surface; then gravity along the surface is added
+    /// to that velocity, and the sum loses `friction` times the gravity pressing
+    /// into the surface over `dt` along its own direction (so a ball sliding
+    /// across a slope turns down it); the projectile stops if that leaves less
+    /// than `bounce_stop_speed`. UE 5.8.4 does the same, also on the frame a
+    /// bounce turns into a slide for the rest of that frame
+    /// (`conformance/unreal/probes/projectile_settle.ues`, `projectile_slide.ues`,
+    /// `projectile_slope.ues`: 10°–60° slopes, `Friction` 0–1, across and up them).
+    /// Returns what blocked the move along the surface, if anything did, with
+    /// the time left; the velocity is then the one along the surface.
+    fn slide(
+        &mut self,
+        owner: ActorId,
+        world: &mut World,
+        n: Vector,
+        dt: f64,
+    ) -> Option<(Hit, f64)> {
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let pressing = (-gravity * n.z).max(0.0);
         let along = self.velocity - n * self.velocity.dot(n);
@@ -439,23 +465,99 @@ impl ProjectileMovementComponent {
             world.notify_hit(owner, &floor);
         }
         if let Some(hit) = world.move_actor(owner, along * dt, true) {
-            // Something in the way: leave the slide and handle it as a bounce next tick.
-            world.notify_hit(owner, &hit);
+            // Something in the way: the rest of the frame is a hit on it.
             self.sliding_on = None;
-            return false;
+            let left = dt * (1.0 - hit.time);
+            return Some((hit, left));
         }
-        let speed = along.size() - self.friction * pressing * dt;
-        if speed < Self::BOUNCE_STOP_SPEED {
+        let downhill = Vector::new(0.0, 0.0, gravity) - n * (gravity * n.z);
+        let pulled = along + downhill * dt;
+        let speed = pulled.size();
+        let next = if speed > 0.0 {
+            pulled * ((speed - self.friction * pressing * dt).max(0.0) / speed)
+        } else {
+            pulled
+        };
+        if next.size() < self.bounce_stop_speed {
             self.stop(owner, world);
-            return false;
+        } else {
+            self.velocity = next;
         }
-        self.velocity = along * (speed / along.size());
-        // Still on a surface? Look a little below; without one, fly (and fall) again.
-        let probe = world.sweep_actor(owner, n * -0.5);
-        if !probe.is_some_and(|hit| hit.normal.z >= Self::SLIDE_FLOOR_Z) {
-            self.sliding_on = None;
+        None
+    }
+
+    /// The velocity a hit with normal `normal` leaves a bouncing projectile
+    /// moving at `incoming`; one moving away from the surface keeps its velocity.
+    ///
+    /// The speed along the surface keeps `1 - friction` of itself: a hit costs
+    /// that even with no speed into the surface, so a ball resting 0.01 cm above
+    /// a floor and pushed along it loses 20% at once (UE 5.8.4,
+    /// `projectile_settle.ues` lane S100). With `by_impact` (a sliding
+    /// projectile meeting something), it loses `friction` times the speed
+    /// into the surface instead, never more than all of it (UE 5.8.4,
+    /// `projectile_slope_edges.ues`: a ball sliding down a 30° slope onto the
+    /// floor at its foot at 462 cm/s along x and 267 down leaves at 408.8 along x).
+    fn bounce(&self, incoming: Vector, normal: Vector, by_impact: bool) -> Vector {
+        let into = incoming.dot(normal);
+        if into > 0.0 {
+            return incoming;
         }
-        true
+        let along_normal = normal * into;
+        let along_surface = incoming - along_normal;
+        let speed = along_surface.size();
+        let kept = if by_impact {
+            if speed > 0.0 {
+                1.0 - self.friction * -into / speed
+            } else {
+                0.0
+            }
+        } else {
+            1.0 - self.friction
+        };
+        along_surface * kept.clamp(0.0, 1.0) - along_normal * self.bounciness
+    }
+
+    /// Handles a blocking hit on a bouncing projectile moving at `incoming`
+    /// with `remaining` seconds of the frame left: it stops, slides for the
+    /// rest of the frame, or bounces. `by_impact` is for a sliding projectile
+    /// (see `bounce`). Returns the time left to fly after a bounce, or `None`
+    /// once the frame is done.
+    fn on_hit(
+        &mut self,
+        owner: ActorId,
+        world: &mut World,
+        hit: &Hit,
+        incoming: Vector,
+        remaining: f64,
+        by_impact: bool,
+    ) -> Option<f64> {
+        let (mut hit, mut incoming, mut remaining, mut by_impact) =
+            (*hit, incoming, remaining, by_impact);
+        // A slide blocked by something is a hit on it, at the velocity along
+        // the surface; a few in a row, wedged in a corner, end the frame.
+        for _ in 0..4 {
+            let into = incoming.dot(hit.normal);
+            let outgoing = self.bounce(incoming, hit.normal, by_impact);
+            if outgoing.size() < self.bounce_stop_speed {
+                self.stop(owner, world);
+                return None;
+            }
+            self.velocity = outgoing;
+            let off = outgoing.dot(hit.normal);
+            let slides = hit.normal.z > 0.0
+                && (into > 0.0 || off < Self::SLIDE_RATIO * (outgoing - hit.normal * off).size());
+            if !slides {
+                return Some(remaining);
+            }
+            self.sliding_on = Some(hit.normal);
+            let (blocked, left) = self.slide(owner, world, hit.normal, remaining)?;
+            world.notify_hit(owner, &blocked);
+            if !world.is_valid(owner) {
+                return None;
+            }
+            (hit, incoming, remaining, by_impact) = (blocked, self.velocity, left, true);
+        }
+        None
     }
 }
 
@@ -468,12 +570,34 @@ impl Component for ProjectileMovementComponent {
         if self.stopped || !world.check_still_in_world(owner) {
             return;
         }
-        if let Some(n) = self.sliding_on {
-            self.slide(owner, world, n, dt);
-            return;
-        }
         let accel = Vector::new(0.0, 0.0, world.settings.gravity_z * self.gravity_scale);
         let mut remaining = dt;
+        if let Some(n) = self.sliding_on {
+            // A sliding projectile flies as any other unless its free move this
+            // frame would meet the surface it slides on (UE 5.8.4: a ball sliding off
+            // the end of a slope falls freely from that frame, `mesh_bounce.ues` `B1`).
+            let free = self.velocity * dt + accel * (0.5 * dt * dt);
+            match world.sweep_actor(owner, free) {
+                Some(hit) if hit.normal.dot(n) > 0.99 => {
+                    // It follows the surface as it turns, rolling over a rounded edge.
+                    let n = hit.normal;
+                    self.sliding_on = Some(n);
+                    let Some((blocked, left)) = self.slide(owner, world, n, dt) else {
+                        return;
+                    };
+                    world.notify_hit(owner, &blocked);
+                    if !world.is_valid(owner) {
+                        return;
+                    }
+                    let incoming = self.velocity;
+                    match self.on_hit(owner, world, &blocked, incoming, left, true) {
+                        Some(left) => remaining = left,
+                        None => return,
+                    }
+                }
+                _ => self.sliding_on = None,
+            }
+        }
         let mut reported = false;
         // A few sub-steps let one frame contain a bounce and the motion after it.
         for _ in 0..4 {
@@ -506,11 +630,8 @@ impl Component for ProjectileMovementComponent {
                         if !world.is_valid(owner) {
                             return;
                         }
-                        let along_normal = normal * into;
-                        let along_surface = self.velocity - along_normal;
-                        self.velocity = along_surface * (1.0 - self.friction).clamp(0.0, 1.0)
-                            - along_normal * self.bounciness;
-                        if self.velocity.size() < Self::BOUNCE_STOP_SPEED {
+                        self.velocity = self.bounce(self.velocity, normal, false);
+                        if self.velocity.size() < self.bounce_stop_speed {
                             self.stop(owner, world);
                             return;
                         }
@@ -540,29 +661,9 @@ impl Component for ProjectileMovementComponent {
                 self.stop(owner, world);
                 return;
             }
-            // A hit costs `friction` of the speed along the surface even with no
-            // speed into it: a ball resting 0.01 cm above a floor and pushed along it
-            // loses 20% at once (UE 5.8.4, `projectile_settle.ues` lane S100).
-            let into = incoming.dot(hit.normal);
-            let outgoing = if into <= 0.0 {
-                let along_normal = hit.normal * into;
-                let along_surface = incoming - along_normal;
-                along_surface * (1.0 - self.friction).clamp(0.0, 1.0)
-                    - along_normal * self.bounciness
-            } else {
-                incoming
-            };
-            if outgoing.size() < Self::BOUNCE_STOP_SPEED {
-                self.stop(owner, world);
-                return;
-            }
-            self.velocity = outgoing;
-            if hit.normal.z >= Self::SLIDE_FLOOR_Z
-                && (outgoing.dot(hit.normal) < Self::SLIDE_SPEED || into > 0.0)
-            {
-                self.sliding_on = Some(hit.normal);
-                self.slide(owner, world, hit.normal, remaining);
-                return;
+            match self.on_hit(owner, world, &hit, incoming, remaining, false) {
+                Some(left) => remaining = left,
+                None => return,
             }
         }
     }
@@ -573,6 +674,9 @@ impl Component for ProjectileMovementComponent {
         "bShouldBounce" => should_bounce,
         "Bounciness" => bounciness,
         "Friction" => friction,
+        "bBounceAngleAffectsFriction" => bounce_angle_affects_friction,
+        "MinFrictionFraction" => min_friction_fraction,
+        "BounceVelocityStopSimulatingThreshold" => bounce_stop_speed,
         "bStopped" => stopped,
     }
 }

@@ -51,9 +51,9 @@ probe/ledge_angle	0.0016	0
 probe/ledge_settings	2.1485	4
 probe/ledge_turned	0.0017	0
 probe/ledges	0.0001	0
-probe/mesh_back_bounce	1206.9920	57
+probe/mesh_back_bounce	76.5133	0
 probe/mesh_back_walk	1060.8305	224
-probe/mesh_bounce	1206.9921	57
+probe/mesh_bounce	358.2563	0
 probe/mesh_walk	0.3312	3
 probe/moving_base	0.2525	2
 probe/moving_base2	0.0064	0
@@ -90,6 +90,8 @@ probe/perch_height	0.0791	1
 probe/press_floor_hits	0.0001	23
 probe/projectile_settle	0.0001	0
 probe/projectile_slide	0.0001	0
+probe/projectile_slope_edges	162.4188	10
+probe/projectile_slope	0.1274	0
 probe/push_drop	31.3641	0
 probe/push_props	1466.0071	43
 probe/push_stand	1029.5099	5
