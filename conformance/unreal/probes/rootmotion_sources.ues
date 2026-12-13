@@ -1,0 +1,38 @@
+# Probe: root motion sources on characters (CharacterMovementComponent::
+# ApplyRootMotionSource): constant forces overriding and adding to the
+# velocity, upward and in the air, with gravity kept (IgnoreZAccumulate),
+# ending part way through a frame, with each finish velocity mode; move-to
+# forces, one into a wall; a jump force.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Actor Wall loc=0,1300,100 box=10,200,200 collision=block
+spawn Pawn S1 loc=-1500,-2500,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S2 loc=-1500,-2200,90.15 capsule=34,88 collision=block walk=0,1
+spawn Pawn S3 loc=-1500,-1900,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S4 loc=-1500,-1600,600 capsule=34,88 collision=block walk=0,0
+spawn Pawn S5 loc=-1500,-1300,600 capsule=34,88 collision=block walk=0,0
+spawn Pawn S6 loc=-1500,-1000,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S7 loc=-1500,-700,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S8 loc=-1500,-400,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S9 loc=-1500,-100,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S10 loc=-1500,200,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S11 loc=-1500,1300,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S12 loc=-1500,1600,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S13 loc=-1500,1900,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn S14 loc=-1500,2200,90.15 capsule=34,88 collision=block walk=0,0 Velocity=0,400,0
+run 2
+rootmotion S1 constantforce force=300,0,0 duration=1
+rootmotion S2 constantforce force=300,0,0 duration=1 additive=true
+rootmotion S3 constantforce force=200,0,300 duration=0.5
+rootmotion S4 constantforce force=300,0,0 duration=1
+rootmotion S5 constantforce force=300,0,0 duration=1 ignorez=true
+rootmotion S6 constantforce force=300,0,0 duration=0.51
+rootmotion S7 constantforce force=300,0,0 duration=0.5 finish=set finishvel=0,0,0
+rootmotion S8 constantforce force=300,0,0 duration=0.5 finish=clamp clamp=100
+rootmotion S9 movetoforce target=-1100,-100,90.15 duration=1
+rootmotion S10 movetoforce target=-1100,200,190 duration=1 restrict=true
+rootmotion S11 movetoforce target=200,1300,90.15 duration=1
+rootmotion S12 jumpforce rot=0,0,0 distance=400 height=150 duration=1
+rootmotion S13 constantforce force=200,0,300 duration=0.5 liftoff=true
+rootmotion S14 constantforce force=300,0,0 duration=0.5 additive=true
+run 120

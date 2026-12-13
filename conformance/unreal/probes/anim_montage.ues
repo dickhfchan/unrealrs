@@ -1,0 +1,70 @@
+# Probe: montage playback and its events, without root motion. Each pawn plays
+# montages of a 2 s sequence with notifies and a notify state: a whole montage,
+# at twice the rate and backwards, stopped and interrupted part way, looping
+# sections changed with nextsection, a jump to a section, a montage held at
+# its end (no auto blend out), a section with no next one, a play rate changed
+# mid-way, a section looping twice, a montage played again while it plays, and
+# notifies on the montage itself and on frame boundaries.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+animseq Idle length=2 rootmotion=false
+animnotify Idle Hit 0.51
+animnotify Idle Window 0.3 duration=0.4
+animnotify Idle Late 1.9
+animseq Short length=1 rootmotion=false
+animnotify Short Tick 0.2
+animnotify Short Edge 0.5
+animnotify Short Span 0.1 duration=0.8
+montage M_Basic Idle
+animnotify M_Basic MNote 1.0
+animnotify M_Basic MState 0.8 duration=0.3
+montage M_Other Short blendin=0.1 blendout=0.1
+montage M_Loop Idle blendin=0.1 blendout=0.2
+section M_Loop Start 0 next=Loop
+section M_Loop Loop 0.5 next=Loop
+section M_Loop End 1.5
+montage M_Hold Short blendin=0 blendout=0 autoblendout=false
+montage M_Parts Idle blendin=0.2 blendout=0.2
+section M_Parts First 0
+section M_Parts Second 1.0
+montage M_Quick Short blendin=0 blendout=0
+spawn Pawn A loc=-1000,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn B loc=-800,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn C loc=-600,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn D loc=-400,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn E loc=-200,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn F loc=0,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn G loc=200,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn H loc=400,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn J loc=600,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn K loc=800,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn L loc=1000,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn N loc=1200,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn P loc=1400,-1000,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+run 2
+playmontage A M_Basic
+playmontage B M_Basic rate=2
+playmontage C M_Basic rate=-1 start=2
+playmontage D M_Basic
+playmontage E M_Basic
+playmontage F M_Loop
+playmontage G M_Parts
+playmontage H M_Hold
+playmontage J M_Parts section=Second
+playmontage K M_Basic
+playmontage L M_Quick
+playmontage N M_Loop
+playmontage P M_Basic
+run 36
+playmontage P M_Basic
+stopmontage D
+playmontage E M_Other
+montagerate K 0.5
+jumpsection G Second
+run 40
+nextsection F Loop End
+run 30
+stopmontage H blendout=0.1
+playmontage L M_Quick rate=-2 start=1
+nextsection N Loop End
+run 120

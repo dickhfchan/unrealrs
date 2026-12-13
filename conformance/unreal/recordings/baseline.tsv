@@ -11,6 +11,8 @@ probe/ai_sight_slicing	0.0000	55
 probe/ai_sight	0.0002	0
 probe/ai_teams	0	0
 probe/air_control	0.0003	0
+probe/anim_montage	0	0
+probe/anim_rootmotion	0.2111	0
 probe/attach_components	0.0001	2
 probe/blocked_projectile	0.0001	0
 probe/blocked_pullback	0.0001	0
@@ -127,6 +129,7 @@ probe/rigid_ledge	13.5738	0
 probe/rigid_pairs	1.3483	0
 probe/rigid_spheres	0.6631	0
 probe/rigid_spin_land	4.8870	0
+probe/rootmotion_sources	0.0079	0
 probe/single_capsule	54.7597	0
 probe/single_convex	29.4685	0
 probe/step_fail	0.0004	1

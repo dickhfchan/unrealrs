@@ -1,0 +1,65 @@
+# Probe: root motion from montages moving characters (RootMotionFromMontagesOnly).
+# A forward track at 300 cm/s with and without blending, turned actors, a
+# track that turns, one that rises, one that speeds up, walking off a ledge
+# and falling, falling from the start, walking into a wall, twice the rate,
+# with walking input and a starting velocity, root motion ignored, and a
+# montage stopped part way.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Actor Wall loc=-500,2500,100 box=10,200,200 collision=block
+animseq Fwd length=1
+animkey Fwd 0 loc=0,0,0
+animkey Fwd 1 loc=300,0,0
+animseq Fwd2 length=2
+animkey Fwd2 0 loc=0,0,0
+animkey Fwd2 2 loc=600,0,0
+animseq Turn length=1
+animkey Turn 0 loc=0,0,0 rot=0,0,0
+animkey Turn 1 loc=200,0,0 rot=0,90,0
+animseq Up length=1
+animkey Up 0 loc=0,0,0
+animkey Up 1 loc=100,0,100
+animseq Speed length=1
+animkey Speed 0 loc=0,0,0
+animkey Speed 0.5 loc=50,0,0
+animkey Speed 1 loc=300,0,0
+montage M_Fwd Fwd blendin=0 blendout=0
+montage M_FwdBlend Fwd
+montage M_Fwd2 Fwd2 blendin=0 blendout=0
+montage M_Turn Turn blendin=0 blendout=0
+montage M_Up Up blendin=0 blendout=0
+montage M_Speed Speed blendin=0 blendout=0
+spawn Pawn R1 loc=-1500,-2500,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R2 loc=-1500,-2200,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R3 loc=-1500,-1900,90.15 rot=0,45,0 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R4 loc=-1500,-1400,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R5 loc=-1500,-1100,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R6 loc=2700,-800,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R7 loc=-1500,-500,400 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R8 loc=-800,2500,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R9 loc=-1500,0,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R10 loc=-1500,300,90.15 capsule=34,88 collision=block walk=0,1 anim=true
+spawn Pawn R11 loc=-1500,600,90.15 capsule=34,88 collision=block walk=0,0 anim=true Velocity=0,600,0
+spawn Pawn R12 loc=-1500,900,90.15 capsule=34,88 collision=block walk=0,0 anim=true RootMotionMode=IgnoreRootMotion
+spawn Pawn R13 loc=-1500,1200,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R14 loc=-1500,1500,90.15 capsule=34,88 collision=block walk=0,0 anim=true
+spawn Pawn R15 loc=-1500,1800,90.15 rot=0,-30,0 capsule=34,88 collision=block walk=0,0 anim=true
+run 2
+playmontage R1 M_Fwd
+playmontage R2 M_FwdBlend
+playmontage R3 M_Fwd
+playmontage R4 M_Turn
+playmontage R5 M_Up
+playmontage R6 M_Fwd2
+playmontage R7 M_Fwd
+playmontage R8 M_Fwd2
+playmontage R9 M_Fwd rate=2
+playmontage R10 M_Fwd
+playmontage R11 M_Fwd
+playmontage R12 M_Fwd
+playmontage R13 M_FwdBlend
+playmontage R14 M_Speed
+playmontage R15 M_Turn rate=-1 start=1
+run 30
+stopmontage R13
+run 120
