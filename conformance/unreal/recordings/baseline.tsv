@@ -51,7 +51,7 @@ probe/nav_bounds	0.0001	0
 probe/nav_box	0.0038	1
 probe/nav_concave	0.0730	5
 probe/nav_corridor	0.0001	0
-probe/nav_holes	10.4866	1
+probe/nav_holes	0.0003	0
 probe/nav_lwall	0.0002	0
 probe/nav_open	0.0002	0
 probe/nav_ramp	0.1291	0
@@ -102,10 +102,12 @@ probe/step_limit	0.2500	0
 probe/step_touch	0.0001	0
 probe/step_up	0.0304	0
 probe/swim_basics	0.0003	0
-probe/swim_jump	222.5382	52
-probe/swim_shore	19.3768	2
-probe/swim_steps	0.4844	0
+probe/swim_jump	174.3195	52
+probe/swim_shore	19.3009	0
+probe/swim_steps	0.0004	0
 probe/swim_volumes	0.0023	0
+probe/swim_wallrise	0.0001	0
+probe/swim_wallstep	141.4285	0
 probe/tilted_buried_sizes	0.0000	0
 probe/tilted_buried	0.0000	0
 probe/tilted_land	0.0001	0

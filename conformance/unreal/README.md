@@ -295,6 +295,8 @@ The water volume is a `PhysicsVolume` with `bWaterVolume=true`, spawned by the r
 | `swim_shore.ues` | swimming level into a wall, head on and at 30°; at the bottom into steps 30 and 50 cm high; at the surface into ledges 20–100 cm above it, also swimming up; up a 20° ramp out of the water; walking into and out of the water along the bottom; falling in while moving | a character with no controller never climbs out at a ledge (nor with `JumpOutOfWaterPitch=-90`); up the ramp it leaves the water, falls one frame and walks |
 | `swim_jump.ues` | swimming at the surface into ledges 20 cm below to 60 cm above it, along and up, with an AI controller (`JumpOutOfWaterPitch` -90 and default), a local player controller looking 45°, 20° or 0° up, or none; along into a ledge from 300 cm down | no swimmer jumps out: controllers, control pitch, `JumpOutOfWaterPitch`, `OutofWaterZ` and `MaxOutOfWaterStepHeight` change nothing (lanes with the same input match to the last digit, here and in further unrecorded variations: pitch 10, 12, -30, ledges -30 to 60, `OutofWaterZ` 600, `MaxOutOfWaterStepHeight` 80); swimming up, every one breaches the surface, falls and swims again, and from deep water one pops out onto the ledge; swimming along into the ledge from deep water it ends each frame at rest against it and creeps up by one frame of buoyancy (3.27 cm/s) |
 | `swim_steps.ues` | swimming at mid-depth into blocks 10–110 cm above the capsule's bottom, edging onto them at 15 cm/s; into ledges near the surface; down into a wall | blocks up to 45 cm (`MaxStepHeight`, no floor needed) are stepped onto, 46 and over are not; edging onto the 44 cm one at its capsule's rim it does not step |
+| `swim_wallrise.ues` | swimming along and up (input up 0.1 to 0.6, and half input) at neutral buoyancy into a wall from deep water | every one slides up the wall keeping its rise: a swimmer swimming up and rising does not step up |
+| `swim_wallstep.ues` | swimming along into a wall from deep water with input up −0.1 to 0.3 and `Buoyancy` 0.9 to 1.2 | without input up (or with it, sinking) it steps at the wall every frame and keeps no speed up or down; with input up and rising it slides up, but for two lanes (input 0.1 at `Buoyancy` 0.9 and 1.05) that step all the same (open difference 8) |
 
 Rules, from these recordings (`CharacterMovementComponent::swim` in unrealrs, for a capsule of half
 height h whose location is z, under water whose top straight above it is at s):
@@ -305,19 +307,25 @@ height h whose location is z, under water whose top straight above it is at s):
   and it swims from the next. If the location leaves the water it falls from the next frame,
   keeping its velocity, and lands even while still rising.
 - Each frame: if v.z > 0.33 `MaxSwimSpeed` and it is buoyed, v.z becomes max(0.33 `MaxSwimSpeed`,
-  v.z d²); otherwise, if d < 0.65 (and it is not rising at a wall it stepped at), input up is cut to
+  v.z d²); otherwise, if d < 0.65 (and it is not rising along a wall it slid up the frame before), input up is cut to
   0.1 / `MaxAcceleration`, so that it cannot swim out of the top. Then velocity changes as walking
   does, in three dimensions, with friction `FluidFriction` × d / 2, braking
   `BrakingDecelerationSwimming`, top speed `MaxSwimSpeed` × input, and the fluid's drag
   v (1 − friction dt) after the braking step (the over-speed limit included). Then
   v.z += g (1 − `Buoyancy` d) dt. The move is v dt (not the average a fall uses), and afterwards the
-  velocity is the move made over dt.
-- Blocked moves are hits. Blocked by anything too steep to stand on (or an edge) on the first try, it
+  velocity is the move made over dt, less whatever a step-up moved it up or down. Over the maximum
+  speed counts from v² > 1.01 `MaxSwimSpeed`² on, as walking (`swim_jump.ues` `Free`: swimming along at
+  300 cm/s while rising, its rise is turned toward the input by friction).
+- Blocked moves are hits. Blocked by anything too steep to stand on (or an edge) on the first try,
+  unless it is swimming up (input up beyond the cut above) and the move rises, it
   steps up `MaxStepHeight` (plus any rise in the move), makes the rest of the move across, and
   sinks back as far (plus any sink in the move). The step is undone if it makes no headway at all,
   if what it comes down on is more than `MaxStepHeight` above its bottom before the step, or if it
-  lands on an edge at its capsule's rim (outside radius − 0.15 cm). After a step its velocity across
-  is the move made and it keeps no speed down. Otherwise it slides along what blocked it. A
+  lands on an edge at its capsule's rim (outside radius − 0.15 cm). After a step its velocity is the
+  move made less the step's own rise or sink: at a wall it keeps only what it rose or sank before
+  reaching it, so it ends each blocked frame at rest and creeps by one frame of net buoyancy
+  (`swim_jump.ues` `Dn`). Otherwise it slides along what blocked it, keeping the move as its
+  velocity. A
   swimmer that has come within 1e-5 cm of the bottom is pushed up 0.25 cm clear of it first.
 - Jumping does nothing in water. `TerminalVelocity` clamps only falling (v.z ≥ −terminal), and comes
   from the volume at the location.
@@ -339,10 +347,10 @@ navmesh settings stock (cell 19 × 10 cm, tiles of 52 cells, step 35 cm, slope 4
 | `nav_blocked.ues` | a corridor blocked by a standing character | the mesh ignores characters; ten samples 0.5 s apart all within 10 cm of their centre end the move `Blocked` |
 | `nav_bounds.ues` | bounds ending inside the floor; a goal 30 cm past them | the mesh stops at the cells the bounds touch, not eroded there; the goal is found within the query extent and the path ends at the edge, where the move succeeds |
 | `nav_concave.ues` | a U, a C across a tile border, an L room with a door | regions are a watershed over each tile's distance field, the tile's edge counting as a wall; levels go down 2 at a time, regions growing (8 steps) before new ones start; ties go to the last span; a corner is left 1.64 cm before it, not 1.77 |
-| `nav_holes.ues` | five pillars, a pen, a cube and two cubes in a row | holes are joined to their region's outline; a tile with several holes is cut into other regions than unrealrs's (open difference 9) |
-| `nav_regions.ues` | `nav_holes` with `MinRegionArea=150 MergeRegionSize=0` | the region settings, in cm, are squared into cells |
+| `nav_holes.ues` | five pillars, a pen, a cube and two cubes in a row | holes are joined to their region's outline; regions smaller than `MergeRegionSize` squared merge, in order, into their smallest neighbour (the first made of equals) met along a single stretch of border, never one met twice (a merge would close a ring round something) |
+| `nav_regions.ues` | `nav_holes` with `MinRegionArea=150 MergeRegionSize=0` | the region settings, in cm, are squared into cells; one tie in a corner goes otherwise than in unrealrs (open difference 9) |
 | `nav_corridor.ues` | corridors 120 to 300 cm wide, one narrowing | a cell takes in its upper boundary, so a face on y = 190 does not block the cell above it |
-| `nav_rampfoot.ues` | ramps of 18.4° and 30° crossing a tile border, one turned 90° | the step is rounded up (4 cells); a polygon's heights come from cutting it along its shortest diagonals, an even pair through the higher corner |
+| `nav_rampfoot.ues` | ramps of 18.4° and 30° crossing a tile border, one turned 90° | the step is rounded up (4 cells); a polygon's heights come from cutting it along its shortest diagonals, an even pair through the higher corner; strips of the platforms' tops 2 cells wide at a tile's edge, where every cell is at the edge, get no polygons (islands as small away from the edge, in `nav_holes`, do) |
 | `nav_rebuild.ues` | a wall destroyed under one path, a gate moved into another | the change is built in the background: the wall's tiles are used 6 frames later, the path dropped (`[]`) and found again 2 frames after that, the pawn keeping on meanwhile; the gate's 7 tiles took 47 frames, one by one, with paths found again on each |
 
 The controller turns the pawn at the start of each frame toward a focal point 500 cm on along the
@@ -474,8 +482,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/events.ues` | 0.0001 cm | none; every event in its frame |
 | `probes/swim_basics.ues` | 0.0003 cm | none; every event in its frame |
 | `probes/swim_volumes.ues` | 0.0023 cm | none; every event in its frame |
-| `probes/swim_shore.ues` | 19.4 cm | 65 (`L20up`/`L40up`, swimming up into a ledge at the surface, open difference 8); every other lane 0.0005 cm or less; events differ in 2 frames (the same lanes) |
-| `probes/swim_steps.ues` | 0.48 cm | 64 (`Dn`, swimming down into a wall, open difference 8); every other lane 0.0001 cm or less; every event in its frame |
+| `probes/swim_shore.ues` | 19.3 cm | 153 (`L20up`/`L40up`, rising along a ledge at the surface, open difference 8); every other lane 0.0005 cm or less; every event in its frame |
+| `probes/swim_steps.ues` | 0.0004 cm | none; every event in its frame |
+| `probes/swim_wallrise.ues` | 0.0001 cm | none; every event in its frame |
+| `probes/swim_wallstep.ues` | 141 cm | 61 (`I1B105` and `I1B09`, which step at the wall while swimming up, open difference 8); every other lane 0.0004 cm or less; every event in its frame |
 | `probes/crouch.ues` | 0 | none; every event in its frame |
 | `probes/moving_base.ues` | 0.25 cm | 52 (`PStop`, a platform reaching a wall exactly at the end of a move, open difference 7) |
 | `probes/moving_spin.ues` | 0.0001 cm | none |
@@ -499,9 +509,9 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/nav_lwall.ues` | 0.0002 cm (was 975) | none |
 | `probes/nav_concave.ues` | 0.073 cm | 92 (`D` grazing a wall corner: hits differ in 5 frames, open difference 6); polygons and paths match |
 | `probes/nav_corridor.ues` | 0.0001 cm | none |
-| `probes/nav_rampfoot.ues` | 0.23 cm | 73 (`B` and `C` bumping on the ramp, character movement); paths match, heights too; 4 slivers of mesh on the ramps' tops that Unreal leaves out |
-| `probes/nav_holes.ues` | 10.5 cm | 1 (`A`, through tile (1, 0), whose regions differ, open difference 9); the other lanes 0.0001 cm; 52 of 63 polygons match |
-| `probes/nav_regions.ues` | 10.5 cm | 68 (`A`, likewise); 65 of 69 polygons match |
+| `probes/nav_rampfoot.ues` | 0.23 cm | 73 (`B` and `C` bumping on the ramp, character movement); paths match, heights too; every polygon matches |
+| `probes/nav_holes.ues` | 0.0003 cm | none; every polygon matches; every event in its frame |
+| `probes/nav_regions.ues` | 10.5 cm | 68 (`A`, through tile (1, 0), where one tie differs, open difference 9); 65 of 69 polygons match |
 | `probes/nav_rebuild.ues` | 894 cm | 70 (`B`: Unreal took 47 frames, tile by tile, to rebuild round the gate and then went over it, unrealrs 6 frames and under it); `A` 0.0001 cm, its path dropped and found in Unreal's frames; the rebuilt mesh matches |
 | `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
 | `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
@@ -525,7 +535,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
-| `probes/swim_jump.ues` | 223 cm | `Dn`, `Da` 223 (along into a wall from deep water, open difference 8), `Free` 1.4; `Adeep` 156 and `Aupm20` 150, which leave the water at different moments; `Aup03` 19.6; the lanes swimming up at the ledge 0.70 (open difference 8); `P45`, `P45L60` within 0.01; events differ in 52 frames (hits at the ledges) |
+| `probes/swim_jump.ues` | 174 cm | `Adeep` 174 (leaves the water at 420 cm/s in Unreal) and `Aupm20` 155 (steps out onto the ledge below the surface), open difference 8; `Aup03` 19.4 (steps while rising at the surface); every other lane 0.0004 cm or less; events differ in 52 frames (hits at the ledges) |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
 the Hero creeping up to the wall and sliding along it, and for the ball's bounces and slide. Jumping
@@ -725,25 +735,30 @@ Open differences:
    unrealrs follows Unreal's tick order only as far as these recordings show it: a character ticks
    after anything it has stood on and before other movers. Bases moved some other way than by
    projectile or rotating movement, and a base's pitch and roll, are not recorded yet.
-8. **Swimming into a wall.** Two lanes. Swimming up and along into a ledge at the surface
-   (`swim_shore.ues` `L20up`, `L40up`), Unreal's vertical speed the frames after the first step at
-   the ledge goes −7.42, −5.19, −7.40, then −4.7 cm/s each frame (rising from rest by one frame of
-   gravity less buoyancy); unrealrs restarts it from rest from the first frame, 0.04 cm apart, which
-   delays by a frame the moment it sinks to 0.65 immersed and swims up again, and it then bobs at the
-   ledge out of step (19 cm). Swimming down into a wall (`swim_steps.ues` `Dn`) is out by 0.42 cm in
-   the frame after it reaches it and steady after. Neither rule is clear from the recordings yet.
-   Swimming along into a ledge from 300 cm down (`swim_jump.ues` `Dn`, `Da`), Unreal's swimmer
-   ends every frame at the wall at rest (logged velocity 0) and creeps up by one frame of net
-   buoyancy (0.054 cm a frame); unrealrs's keeps the rise it slides with and reaches the surface
-   (over 100 cm apart by frame 150). Its rise in open water from that depth is also slightly off
-   (`Free`, about 1 cm by frame 120). Controllers make no difference to any of this.
+8. **Swimming into a wall.** Mostly explained: a step-up's own rise or sink is not kept as velocity
+   (so a swimmer stepping at a wall ends each frame at rest, `swim_jump.ues` `Dn`, `swim_steps.ues`
+   `Dn`, and `swim_shore.ues` `L20up`'s −7.42, −5.19, −7.40, −4.7 cm/s), a swimmer swimming up and
+   rising slides up a wall instead of stepping (`swim_wallrise.ues`), and the surface cut is lifted
+   only after sliding (`swim_jump.ues` `Aup20`). What is left: two lanes of `swim_wallstep.ues`
+   (input up 0.1 at `Buoyancy` 0.9 and 1.05) step although swimming up and rising, while the same
+   input at 1.0 and 1.2 slides, and `swim_jump.ues` `Aup03` (input up 0.3 at the surface) steps on
+   while rising at 6 cm/s (19 cm once it bobs out of step); no rule found yet tells these apart. At
+   the surface, rising along the wall Unreal's rise is up to 0.3 cm/s slower a frame (`L20up` 0.01
+   to 0.33 cm/s over four frames), and as the swimmer peaks above the water it is lifted 0.033 cm
+   once, so it falls back a frame out of step (19 cm). From deep water a swimmer that breaches the
+   surface at the ledge leaves at `OutofWaterZ` (420 cm/s, `Adeep`) and one that steps onto a ledge
+   below the surface carries on out of the water faster (`Aupm20`); unrealrs does neither
+   (150-175 cm). Controllers make no difference to any of this.
 9. **Navigation mesh regions.** The mesh is built as Recast-style meshes are generally described
    (rasterise, filter, erode, watershed regions, contours, convex polygons), from that description
    and from the recorder's dumps of Unreal's polygons, not from Recast. Polygons match Unreal's corner
-   for corner, heights included, on 12 of the 15 probes, and all of Unreal's on `nav_rampfoot`. In a tile with several holes
-   (`nav_holes`, `nav_regions`, tile (1, 0)) the watershed ties differently, so the regions, their
-   polygons and a path through them differ (10.5 cm); `nav_rampfoot` keeps four slivers 2 cells wide
-   on the ramps' tops that Unreal leaves out. Rebuilds are applied a fixed 6 frames after a change,
+   for corner, heights included, on 14 of the 15 probes. Small regions merge only into a neighbour
+   met along one stretch of border (`nav_holes`), and regions started from what no region reached
+   are left out where they reach the tile's edge (`nav_rampfoot`'s slivers on the ramps' tops).
+   With merging off (`nav_regions`, tile (1, 0)), the region in the corner above the fourth pillar
+   takes the strip beside the pillar in unrealrs, as its mirror image does on the left in both, while
+   Unreal gives it to the region below: the distance field is mirror-symmetric there, so the tie
+   is broken by something not yet found (4 polygons, 10.5 cm on lane `A`). Rebuilds are applied a fixed 6 frames after a change,
    which matches a small one (`nav_rebuild` `A`); Unreal builds a larger one tile by tile over a
    variable time, so paths in between differ (`B`). `nav_actor_goal` `S3`: in the frame after the
    order Unreal still faces where the drone started, a frame later than unrealrs, probably from the

@@ -247,7 +247,7 @@ not "a drop-in replacement for Unreal".
    lying on the floor, pushed near one end, rolls faster about its axis and yaws less than in
    Unreal (`single_capsule.ues` `Side`); a wedge tipping off a ledge turns 24% faster in its first
    frame (`single_convex.ues` `Wedge`).
-5. Swimming along into a wall from deep water: Unreal's swimmer ends each blocked frame at rest and
-   creeps up by one frame of buoyancy, unrealrs's keeps its rise (open difference 8).
-6. Navigation: the watershed's ties in tiles with several holes (open difference 9), and Unreal's
+5. Swimming at a wall: which moves step up rather than slide for a few swimmers swimming up, and
+   leaving the water at a ledge from deep water (open difference 8).
+6. Navigation: one watershed tie in a corner of `nav_regions` (open difference 9), and Unreal's
    time-sliced tile rebuilds.

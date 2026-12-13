@@ -26,9 +26,11 @@
 //!    from the world origin) and each tile into regions by a watershed: over the
 //!    distance of each span from the edge of the tile's walkable area (the tile's
 //!    own edge counting as one), regions start at the furthest spans and grow
-//!    outwards level by level, spans visited from the last back; regions smaller than `merge_region_size` squared
-//!    are merged into a neighbour, and islands smaller than `min_region_area`
-//!    squared dropped. Each region's outline is traced along cell edges and
+//!    outwards level by level, spans visited from the last back; what no
+//!    region reaches starts regions of its own, dropped where they reach the
+//!    tile's edge; regions smaller than `merge_region_size` squared are merged
+//!    into the smallest neighbour they meet along a single stretch of border,
+//!    and islands smaller than `min_region_area` squared dropped. Each region's outline is traced along cell edges and
 //!    simplified, keeping the points where it meets another region or tile and
 //!    letting walls deviate by at most `max_simplification_error` cells; holes
 //!    are joined to the outline, which is cut into triangles that are merged
@@ -2024,7 +2026,17 @@ fn assign_regions(
             })
             .collect();
         let candidate: Vec<bool> = idx.iter().map(|&g| inside[g]).collect();
-        let regions = watershed(&links, &candidate, params);
+        // Spans with a neighbour across the tile's edge.
+        let at_edge: Vec<bool> = idx
+            .iter()
+            .map(|&g| {
+                field.spans[g]
+                    .links
+                    .iter()
+                    .any(|l| l.is_some_and(|j| local[j] == usize::MAX))
+            })
+            .collect();
+        let regions = watershed(&links, &candidate, &at_edge, params);
         // Local region ids to global ones, in order of first appearance.
         let mut map: HashMap<usize, usize> = HashMap::new();
         for (k, &g) in idx.iter().enumerate() {
@@ -2128,7 +2140,12 @@ const GROW_DIRS: [usize; 4] = [2, 3, 0, 1];
 /// starts one of its own. Each level grows the regions first and then starts
 /// new ones, before dropping to the next (UE 5.8.4: `nav_holes.ues`,
 /// `nav_regions.ues`).
-fn watershed(links: &[[Option<usize>; 4]], candidate: &[bool], params: RegionParams) -> Vec<usize> {
+fn watershed(
+    links: &[[Option<usize>; 4]],
+    candidate: &[bool],
+    at_edge: &[bool],
+    params: RegionParams,
+) -> Vec<usize> {
     let n = links.len();
     let dist = distance_field(links);
     let mut region: Vec<usize> = candidate
@@ -2159,8 +2176,24 @@ fn watershed(links: &[[Option<usize>; 4]], candidate: &[bool], params: RegionPar
     }
     // Spans no region reached (cut off by the edge) start regions of their own.
     grow(links, &dist, &order, &mut region, &mut cost, 0, 0);
+    let first_left = next;
     start_regions(links, &dist, &order, &mut region, &mut cost, 0, &mut next);
     grow(links, &dist, &order, &mut region, &mut cost, 0, 0);
+    // Of those, any that reach the tile's edge are left out (UE 5.8.4,
+    // `nav_rampfoot.ues`: strips two cells wide on the platforms' tops at a
+    // tile's edge have no polygons, while `nav_holes.ues` keeps as small an
+    // island under and on top of a box).
+    let mut dropped = vec![false; next];
+    for i in 0..n {
+        if at_edge[i] && (first_left..next).contains(&region[i]) {
+            dropped[region[i]] = true;
+        }
+    }
+    for r in region.iter_mut() {
+        if (first_left..next).contains(r) && dropped[*r] {
+            *r = NO_REGION;
+        }
+    }
     merge_small_regions(links, &mut region, next, params);
     region
 }
@@ -2263,6 +2296,47 @@ fn start_regions(
     }
 }
 
+/// The regions met walking round each of region `r`'s borders (its outline
+/// and any holes), a run of edges along the same neighbour counting once.
+fn border_runs(links: &[[Option<usize>; 4]], label: &[usize], r: usize) -> Vec<usize> {
+    let across = |i: usize, d: usize| links[i][d].map_or(BORDER_REGION, |j| label[j]);
+    let mut seen = vec![[false; 4]; label.len()];
+    let mut out = Vec::new();
+    for i0 in 0..label.len() {
+        if label[i0] != r {
+            continue;
+        }
+        for d0 in 0..4 {
+            if seen[i0][d0] || across(i0, d0) == r {
+                continue;
+            }
+            let mut walk = Vec::new();
+            let (mut i, mut d) = (i0, d0);
+            for _ in 0..label.len() * 8 {
+                if across(i, d) != r {
+                    seen[i][d] = true;
+                    let o = across(i, d);
+                    if walk.last() != Some(&o) {
+                        walk.push(o);
+                    }
+                    d = (d + 1) % 4;
+                } else {
+                    i = links[i][d].unwrap_or(i);
+                    d = (d + 3) % 4;
+                }
+                if i == i0 && d == d0 {
+                    break;
+                }
+            }
+            while walk.len() > 1 && walk.first() == walk.last() {
+                walk.pop();
+            }
+            out.extend(walk);
+        }
+    }
+    out
+}
+
 /// Removes regions (with those they touch) smaller than `min_area` that do not
 /// reach the tile's edge, and merges regions smaller than `merge_area` into
 /// their smallest neighbour.
@@ -2318,7 +2392,11 @@ fn merge_small_regions(
             }
         }
     }
-    // Small regions merge into a neighbour, smallest neighbour first.
+    // Small regions merge, in order, into the smallest neighbour (the first
+    // made of equals) that each meets along one stretch of border only, so
+    // that no merge closes a region round another (UE 5.8.4, `nav_holes.ues`:
+    // the region between the pillars stays apart from the two it meets on
+    // both sides of the middle pillar, and the others merge in pairs).
     let mut target: Vec<usize> = (0..count).collect();
     let find = |target: &Vec<usize>, mut r: usize| {
         while target[r] != r {
@@ -2332,25 +2410,27 @@ fn merge_small_regions(
             if target[r] != r || removed[r] || size[r] == 0 || size[r] >= params.merge_area {
                 continue;
             }
+            let label: Vec<usize> = region
+                .iter()
+                .map(|&x| if real(x) { find(&target, x) } else { x })
+                .collect();
+            let runs = border_runs(links, &label, r);
+            let once = |runs: &[usize], x: usize| runs.iter().filter(|&&y| y == x).count() == 1;
             let mut best: Option<usize> = None;
-            for &o in &neighbours[r] {
-                let o = find(&target, o);
-                if o == r || removed[o] {
+            for &o in &runs {
+                if !real(o) || removed[o] || best == Some(o) || !once(&runs, o) {
                     continue;
                 }
-                if best.is_none_or(|b| size[o] < size[b]) {
+                if best.is_some_and(|b| size[o] > size[b] || (size[o] == size[b] && o > b)) {
+                    continue;
+                }
+                if once(&border_runs(links, &label, o), r) {
                     best = Some(o);
                 }
             }
             let Some(into) = best else { continue };
             target[r] = into;
             size[into] += size[r];
-            let moved = std::mem::take(&mut neighbours[r]);
-            for o in moved {
-                if !neighbours[into].contains(&o) {
-                    neighbours[into].push(o);
-                }
-            }
             merged = true;
         }
         if !merged {
@@ -2753,6 +2833,59 @@ mod tests {
             .expect("path");
         assert!(path.points.len() >= 3, "{:?}", path.points);
         assert_eq!(path.tiles, vec![(-1, -1)]);
+    }
+
+    #[test]
+    fn a_strip_left_at_a_tiles_edge_with_no_region_reaching_it_has_no_mesh() {
+        // UE 5.8.4, `nav_rampfoot.ues`: a platform's top crossing the tile
+        // border at y = 988 leaves a strip 2 cells wide in the tile below it,
+        // every cell at an edge; Unreal gives it no polygon.
+        let mut tris = floor(2000.0);
+        tris.extend(block(
+            Vector::new(0.0, 1200.0, 100.0),
+            Vector::new(227.0, 300.0, 100.0),
+            0.0,
+        ));
+        let mesh = build(&tris, 2000.0);
+        let on_top = |p: &NavPoly| p.verts.iter().all(|v| v.z > 150.0);
+        assert!(mesh.polys.iter().any(|p| on_top(p) && p.tile == (0, 1)));
+        assert!(
+            !mesh.polys.iter().any(|p| on_top(p) && p.tile == (0, 0)),
+            "{:?}",
+            mesh.describe()
+        );
+    }
+
+    #[test]
+    fn border_runs_count_each_stretch_along_a_neighbour_once() {
+        // A 3 x 3 grid of spans, labelled by rows from y = 0 up.
+        let at = |x: i32, y: i32| (y * 3 + x) as usize;
+        let mut links = vec![[None; 4]; 9];
+        for y in 0..3 {
+            for x in 0..3 {
+                for (d, (dx, dy)) in DIRS.iter().enumerate() {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if (0..3).contains(&nx) && (0..3).contains(&ny) {
+                        links[at(x, y)][d] = Some(at(nx, ny));
+                    }
+                }
+            }
+        }
+        let count = |label: &[usize], r: usize, o: usize| {
+            border_runs(&links, label, r)
+                .iter()
+                .filter(|&&x| x == o)
+                .count()
+        };
+        // An L of 0 round a block of 1: one stretch.
+        let l = [0, 0, 0, 0, 1, 1, 0, 1, 1];
+        assert_eq!(count(&l, 1, 0), 1);
+        // 1 ringed by 0: one stretch, all the way round.
+        let ring = [0, 0, 0, 0, 1, 0, 0, 0, 0];
+        assert_eq!(count(&ring, 1, 0), 1);
+        // A column of 1 between columns of 0: two stretches, so no merge.
+        let column = [0, 1, 0, 0, 1, 0, 0, 1, 0];
+        assert_eq!(count(&column, 1, 0), 2);
     }
 
     #[test]
