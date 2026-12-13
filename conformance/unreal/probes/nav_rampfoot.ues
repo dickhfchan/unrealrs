@@ -1,0 +1,27 @@
+# Probe: ramp feet. An 18.4 degree ramp along +x whose foot lies across the tile
+# border at x = -988, one along +y, and a 30 degree ramp, each onto a 200 cm
+# platform: AI characters walk up them, across their feet, and to goals on them.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor P1 loc=-200,-1200,100 box=200,300,100 collision=block
+spawn Actor R1 loc=-696.8377,-1200,90.5132 rot=18.434949,0,0 box=316.2278,150,10 collision=block
+spawn Actor P2 loc=1200,400,100 box=300,200,100 collision=block
+spawn Actor R2 loc=1200,-96.8377,90.5132 rot=18.434949,90,0 box=316.2278,150,10 collision=block
+spawn Actor P3 loc=0,1200,100 box=227,300,100 collision=block
+spawn Actor R3 loc=-395,1200,91.3397 rot=30,0,0 box=200,150,10 collision=block
+spawn Pawn A loc=-1500,-1200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=-950,-1700,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-1500,-700,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn D loc=1200,-1200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn E loc=800,-380,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn F loc=-1500,1200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn G loc=-1500,1600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A -200,-1200,200
+moveto B -950,-800,0
+moveto C -700,-1150,100
+moveto D 1200,400,200
+moveto E 1600,-380,0
+moveto F 0,1200,200
+moveto G -400,1100,100
+run 300

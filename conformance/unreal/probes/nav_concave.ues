@@ -1,0 +1,30 @@
+# Probe: concave rooms. A U open to the north inside one tile, a C across the
+# tile border at x = -988 open to the west, and an L-shaped room with a door,
+# whose re-entrant corner sits inside a tile; AI characters walk in, out and round.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor UW loc=300,500,100 box=20,220,100 collision=block
+spawn Actor UE loc=700,500,100 box=20,220,100 collision=block
+spawn Actor US loc=500,300,100 box=220,20,100 collision=block
+spawn Actor CN loc=-1000,-300,100 box=300,20,100 collision=block
+spawn Actor CS loc=-1000,-800,100 box=300,20,100 collision=block
+spawn Actor CE loc=-700,-550,100 box=20,270,100 collision=block
+spawn Actor LW loc=1100,-500,100 box=20,420,100 collision=block
+spawn Actor LN loc=1250,-100,100 box=170,20,100 collision=block
+spawn Actor LM loc=1400,-300,100 box=20,220,100 collision=block
+spawn Actor LT loc=1600,-500,100 box=220,20,100 collision=block
+spawn Actor LE loc=1800,-700,100 box=20,220,100 collision=block
+spawn Actor LS1 loc=1200,-900,100 box=120,20,100 collision=block
+spawn Actor LS2 loc=1625,-900,100 box=195,20,100 collision=block
+spawn Pawn A loc=500,1200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=500,100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-500,-550,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn D loc=1600,300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn E loc=1250,-300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 500,450,0
+moveto B 500,450,0
+moveto C -900,-550,0
+moveto D 1600,-700,0
+moveto E 1700,-300,0
+run 420

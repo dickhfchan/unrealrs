@@ -1,0 +1,29 @@
+# Probe: narrow corridors across the tile border at x = 0, between walls 150,
+# 200, 120 and 300 cm apart, and one narrowing from 300 to 150 cm: AI characters
+# walk through them (or round the one too narrow to have mesh).
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor C1a loc=0,-1595,100 box=900,20,100 collision=block
+spawn Actor C1b loc=0,-1405,100 box=900,20,100 collision=block
+spawn Actor C2a loc=0,-1120,100 box=900,20,100 collision=block
+spawn Actor C2b loc=0,-880,100 box=900,20,100 collision=block
+spawn Actor C3a loc=0,-580,100 box=900,20,100 collision=block
+spawn Actor C3b loc=0,-420,100 box=900,20,100 collision=block
+spawn Actor C4a loc=0,-170,100 box=900,20,100 collision=block
+spawn Actor C4b loc=0,170,100 box=900,20,100 collision=block
+spawn Actor C5a loc=0,830,100 box=900,20,100 collision=block
+spawn Actor C5b loc=-450,1170,100 box=450,20,100 collision=block
+spawn Actor C5c loc=450,1020,100 box=450,20,100 collision=block
+spawn Actor C5d loc=0,1105,100 box=20,85,100 collision=block
+spawn Pawn A loc=-1100,-1500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=-1100,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-1100,-500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn D loc=-1100,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn E loc=-1100,1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 1100,-1500,0
+moveto B 1100,-1000,0
+moveto C 1100,-500,0
+moveto D 1100,30,0
+moveto E 1100,925,0
+run 300

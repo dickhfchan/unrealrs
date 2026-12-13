@@ -1,0 +1,19 @@
+# Probe: the navmesh is rebuilt where static geometry changes. A wall between A
+# and its goal is destroyed half a second in; then a gate is moved into B's way.
+# `navdump` writes the rebuilt mesh.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor Wall loc=0,-750,100 box=20,650,100 collision=block
+spawn Actor Gate loc=0,5000,100 box=20,400,100 collision=block
+spawn Pawn A loc=-600,-600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=-1500,800,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 600,-600,0
+moveto B 1500,800,0
+run 30
+destroy Wall
+run 30
+move Gate 0,-4200,0
+run 150
+navdump
+run 90

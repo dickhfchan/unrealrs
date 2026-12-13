@@ -25,6 +25,7 @@
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
+#include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -171,6 +172,17 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 		PollConstraints();
 		RecordFrame();
 		LogMotion();
+		// Log when a navmesh rebuild (after a `destroy` or `move`) starts and ends.
+		if (UNavigationSystemV1* Nav = Cast<UNavigationSystemV1>(GetWorld()->GetNavigationSystem()))
+		{
+			const bool bBuilding = Nav->IsNavigationBuildInProgress();
+			if (bBuilding != bNavBuilding)
+			{
+				const FString What = bBuilding ? TEXT("started") : TEXT("finished");
+				UE_LOG(LogUnrealRs, Display, TEXT("frame %d: navmesh build %s"), int32(Frame), *What);
+				bNavBuilding = bBuilding;
+			}
+		}
 	}
 	if (FramesLeft == 0 && !RunCommandsUntilFrames())
 	{
@@ -293,6 +305,50 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 			return true;
 		}
 		return Command == TEXT("moveto") ? MoveTo(Tokens) : StopMove(Tokens);
+	}
+	if (Command == TEXT("destroy") || Command == TEXT("move"))
+	{
+		if (bNavPending)
+		{
+			DeferredLines.Add(Line);
+			return true;
+		}
+		AActor* Actor = Tokens.Num() >= 2 ? FindActor(Tokens[1]) : nullptr;
+		if (!Actor)
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("%s: no actor '%s'"), *Command, Tokens.Num() >= 2 ? *Tokens[1] : TEXT(""));
+			return false;
+		}
+		if (Command == TEXT("destroy"))
+		{
+			if (Tokens.Num() != 2)
+			{
+				return false;
+			}
+			UE_LOG(LogUnrealRs, Display, TEXT("frame %d: destroying %s"), int32(Frame), *Tokens[1]);
+			Actor->Destroy();
+			return true;
+		}
+		// move <Name> dx,dy,dz: a teleport, as unrealrs's `move` without sweep.
+		FVector Offset;
+		if (Tokens.Num() != 3 || !ParseNumbers(Tokens[2], 3, Offset))
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("move: only 'move <Name> dx,dy,dz' is supported"));
+			return false;
+		}
+		UE_LOG(LogUnrealRs, Display, TEXT("frame %d: moving %s by %s"), int32(Frame), *Tokens[1], *Offset.ToString());
+		Actor->SetActorLocation(Actor->GetActorLocation() + Offset, false, nullptr, ETeleportType::TeleportPhysics);
+		return true;
+	}
+	if (Command == TEXT("navdump"))
+	{
+		if (bNavPending)
+		{
+			DeferredLines.Add(Line);
+			return true;
+		}
+		DumpNavMesh(true);
+		return true;
 	}
 	if (Command == TEXT("export"))
 	{
@@ -1359,7 +1415,7 @@ bool ASceneRecorder::UpdateNavBuild()
 		NavWaitTicks, NavMesh->AgentRadius, NavMesh->AgentHeight,
 		NavMesh->GetAgentMaxStepHeight(ENavigationDataResolution::Default), NavMesh->AgentMaxSlope,
 		NavMesh->GetCellSize(ENavigationDataResolution::Default), NavMesh->GetCellHeight(ENavigationDataResolution::Default));
-	DumpNavMesh();
+	DumpNavMesh(false);
 	bNavPending = false;
 	for (const TWeakObjectPtr<UMovementComponent>& Movement : FrozenMovements)
 	{
@@ -1382,7 +1438,7 @@ bool ASceneRecorder::UpdateNavBuild()
 	return true;
 }
 
-void ASceneRecorder::DumpNavMesh()
+void ASceneRecorder::DumpNavMesh(bool bAppend)
 {
 	UNavigationSystemV1* Nav = Cast<UNavigationSystemV1>(GetWorld()->GetNavigationSystem());
 	const ARecastNavMesh* NavMesh = Nav ? Cast<ARecastNavMesh>(Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate)) : nullptr;
@@ -1415,7 +1471,15 @@ void ASceneRecorder::DumpNavMesh()
 			++Count;
 		}
 	}
-	FFileHelper::SaveStringToFile(FString::Join(Out, TEXT("\n")) + TEXT("\n"), *(OutPath + TEXT(".nav")));
+	// `navdump` adds the mesh as it is then, after a `# frame <n>` line.
+	FString Text = FString::Join(Out, TEXT("\n")) + TEXT("\n");
+	if (bAppend)
+	{
+		Text = FString::Printf(TEXT("# frame %d%s\n"), int32(Frame),
+			Nav->IsNavigationBuildInProgress() ? TEXT(" (building)") : TEXT("")) + Text;
+	}
+	FFileHelper::SaveStringToFile(Text, *(OutPath + TEXT(".nav")), FFileHelper::EEncodingOptions::AutoDetect,
+		&IFileManager::Get(), bAppend ? FILEWRITE_Append : FILEWRITE_None);
 	UE_LOG(LogUnrealRs, Display, TEXT("navmesh: %d polygons, written to %s.nav"), Count, *OutPath);
 }
 

@@ -1,0 +1,28 @@
+# Probe: nav_holes.ues with MinRegionArea=150 and MergeRegionSize=0: small
+# islands go, and regions are not merged.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176 MinRegionArea=150 MergeRegionSize=0
+spawn Actor P1 loc=1250,250,100 box=40,40,100 collision=block
+spawn Actor P2 loc=1700,250,100 box=40,40,100 collision=block
+spawn Actor P3 loc=1250,750,100 box=40,40,100 collision=block
+spawn Actor P4 loc=1700,750,100 box=40,40,100 collision=block
+spawn Actor P5 loc=1480,500,100 box=60,60,100 collision=block
+spawn Actor KN loc=-550,650,100 box=220,20,100 collision=block
+spawn Actor KS loc=-550,250,100 box=220,20,100 collision=block
+spawn Actor KW loc=-750,450,100 box=20,180,100 collision=block
+spawn Actor KE loc=-350,450,100 box=20,180,100 collision=block
+spawn Actor Cube loc=-500,-500,100 box=120,120,100 collision=block
+spawn Actor Q1 loc=300,-300,100 box=80,80,100 collision=block
+spawn Actor Q2 loc=650,-700,100 box=100,60,100 collision=block
+spawn Pawn A loc=1100,100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=1100,500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-900,-450,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn D loc=-900,450,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn E loc=100,-100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 1850,900,0
+moveto B 1850,520,0
+moveto C -100,-560,0
+moveto D -100,430,0
+moveto E 900,-900,0
+run 240

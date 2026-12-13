@@ -91,8 +91,9 @@ private:
 	bool StopMove(const TArray<FString>& Tokens);
 	/** While a `navmesh` is building: true once it is ready (the scene may go on). */
 	bool UpdateNavBuild();
-	/** Writes the built navmesh's polygons next to the recording, as <out>.nav. */
-	void DumpNavMesh();
+	/** Writes the built navmesh's polygons next to the recording, as <out>.nav;
+	 * with bAppend (`navdump`), adds them after a `# frame <n>` line. */
+	void DumpNavMesh(bool bAppend);
 	AActor* FindActor(const FString& Name) const;
 	/** `spawn PhysicsConstraint <Name> ...` (SceneRecorderJoints.cpp). */
 	bool SpawnConstraint(const FString& Name, const TArray<FString>& Tokens);
@@ -137,6 +138,8 @@ private:
 	/** Movement components stopped while the navmesh builds. */
 	TArray<TWeakObjectPtr<class UMovementComponent>> FrozenMovements;
 	bool bNavConfigured = false;
+	/** Whether a navmesh build was in progress at the last recorded frame. */
+	bool bNavBuilding = false;
 	int32 NavWaitTicks = 0;
 	/** moveto/stopmove lines given before the navmesh was built, run once it is. */
 	TArray<FString> DeferredLines;
