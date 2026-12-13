@@ -307,6 +307,8 @@ pub struct WorldSettings {
     pub default_pawn_class: String,
     /// `AGameMode::bDelayedStart`: the match waits for `StartMatch` (see `crate::framework`).
     pub delayed_start: bool,
+    /// The seed of the world's random stream (`set seed=<n>`; see [`World::random`]).
+    pub seed: u64,
 }
 
 impl Default for WorldSettings {
@@ -317,6 +319,7 @@ impl Default for WorldSettings {
             game_mode_class: None,
             default_pawn_class: "Pawn".to_string(),
             delayed_start: false,
+            seed: 0,
         }
     }
 }
@@ -360,6 +363,10 @@ pub struct World {
     /// pawns it spawns and a world factory can register Rust tasks for every
     /// way a scene is run (`run`, `mcp`, `play`).
     pub ai: crate::bt::AILibrary,
+    /// The world's random numbers, for what Unreal leaves to chance (such as
+    /// which player start `ChoosePlayerStart` picks): a deterministic stream
+    /// seeded with `settings.seed`, so runs repeat. Reseed with [`World::set_seed`].
+    pub random: crate::random::RandomStream,
     /// The tick group running now, while the frame ticks.
     ticking: Option<TickGroup>,
     /// Timers are being run (`tick_timers`).
@@ -398,6 +405,7 @@ impl World {
             nav_defs: crate::nav_areas::NavDefinitions::default(),
             gameplay_tag_registry: GameplayTagRegistry::default(),
             ai: crate::bt::AILibrary::default(),
+            random: crate::random::RandomStream::default(),
             ticking: None,
             running_timers: false,
             spawn_count: 0,
@@ -415,6 +423,11 @@ impl World {
     }
     pub fn has_begun_play(&self) -> bool {
         self.begun
+    }
+    /// Sets `settings.seed` and restarts the world's random stream from it.
+    pub fn set_seed(&mut self, seed: u64) {
+        self.settings.seed = seed;
+        self.random = crate::random::RandomStream::new(seed);
     }
     pub fn log(&mut self, message: impl Into<String>) {
         self.events.push(Event {
@@ -2424,6 +2437,9 @@ impl World {
         if self.settings.delayed_start {
             extra.push_str(",\"delayed_start\":true");
         }
+        if self.settings.seed != 0 {
+            extra.push_str(&format!(",\"seed\":{}", self.settings.seed));
+        }
         format!(
             "{{\n  \"frame\":{},\n  \"time\":{},\n  \"settings\":{{\"gravity_z\":{},\"kill_z\":{},\"game_mode\":{},\"default_pawn_class\":{}{}}},\n  \"actors\":[\n{}\n  ]\n}}",
             self.frame,
@@ -2469,6 +2485,12 @@ impl World {
                 }
                 settings.default_pawn_class = class.to_string();
             }
+            if let Some(seed) = s.get("seed").and_then(Json::as_f64) {
+                if seed < 0.0 || seed.fract() != 0.0 || seed > 9.007_199_254_740_992e15 {
+                    return Err("'seed' must be a whole number from 0".to_string());
+                }
+                settings.seed = seed as u64;
+            }
             if let Some(d) = s.get("delayed_start") {
                 settings.delayed_start = match d {
                     Json::Bool(b) => *b,
@@ -2497,6 +2519,9 @@ impl World {
             self.collect_garbage();
             self.gameplay_tag_registry = registry_before;
             return Err(e);
+        }
+        if settings.seed != self.settings.seed {
+            self.random = crate::random::RandomStream::new(settings.seed);
         }
         self.settings = settings;
         Ok(spawned.len())

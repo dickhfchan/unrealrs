@@ -437,6 +437,11 @@ bool ASceneRecorder::Set(const TArray<FString>& Tokens)
 			Settings->GlobalGravityZ = V;
 			Settings->bWorldGravitySet = false;
 		}
+		else if (Key == TEXT("seed"))
+		{
+			// unrealrs's own random stream; Unreal's choices stay its own.
+			UE_LOG(LogUnrealRs, Display, TEXT("set seed is unrealrs-only; ignored"));
+		}
 		else
 		{
 			return false;

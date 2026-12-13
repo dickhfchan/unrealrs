@@ -262,3 +262,57 @@ run 1",
         ["S", "T", "D", "S1", "U", "T1", "W", "U1"]
     );
 }
+
+/// The start the player's pawn was spawned at when it logged in.
+fn login_start(seed: u64, starts: usize, blocker: bool) -> String {
+    let mut script = format!("set seed={seed}\ngamemode GameMode pawn=Pawn\n");
+    for i in 0..starts {
+        script.push_str(&format!("spawn PlayerStart S{i} loc={},0,100\n", i * 500));
+    }
+    if blocker {
+        // A pawn standing on S0 occupies it.
+        script.push_str("spawn Pawn Blocker loc=0,0,100\n");
+    }
+    script.push_str("run 1");
+    let s = session(&script);
+    let pawn = s.world.find_actor("Pawn_0").unwrap();
+    let x = s.world.location(pawn).x;
+    format!("S{}", (x / 500.0).round())
+}
+
+#[test]
+fn choose_player_start_is_random_but_repeats_for_a_seed() {
+    let picks: Vec<String> = (0..40).map(|seed| login_start(seed, 4, false)).collect();
+    for i in 0..4 {
+        assert!(
+            picks.contains(&format!("S{i}")),
+            "S{i} never chosen: {picks:?}"
+        );
+    }
+    for seed in [0, 5, 17] {
+        assert_eq!(login_start(seed, 4, false), picks[seed as usize]);
+    }
+    // One start: no choice, whatever the seed.
+    assert!((0..10).all(|seed| login_start(seed, 1, false) == "S0"));
+}
+
+#[test]
+fn choose_player_start_avoids_occupied_starts() {
+    for seed in 0..30 {
+        assert_eq!(login_start(seed, 2, true), "S1");
+    }
+    // Every start occupied: one of them anyway.
+    assert_eq!(login_start(3, 1, true), "S0");
+}
+
+#[test]
+fn the_seed_is_saved_with_the_scene() {
+    let mut s = session("set seed=12\nspawn Actor A");
+    let json = s.world.to_json();
+    assert!(json.contains("\"seed\":12"), "{json}");
+    let mut w = World::new();
+    w.load_json(&json).unwrap();
+    assert_eq!(w.settings.seed, 12);
+    assert_eq!(w.random, RandomStream::new(12));
+    assert!(s.run_script("set seed=-1").1.is_some());
+}

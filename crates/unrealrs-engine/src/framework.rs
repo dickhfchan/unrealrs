@@ -660,10 +660,13 @@ impl Behavior for PlayerStart {
 const PLAYER_START_HALF_HEIGHT: f64 = 92.0;
 const PLAYER_START_RADIUS: f64 = 40.0;
 
-/// Unreal's `ChoosePlayerStart` picks a random unoccupied start (an occupied
-/// one if all are). This picks the first unoccupied one in spawn order, so runs
-/// repeat; a start is occupied while a pawn stands in its capsule.
-pub fn choose_player_start(world: &World, _controller: ActorId) -> Option<ActorId> {
+/// `ChoosePlayerStart`: as documented, a random unoccupied player start, or a
+/// random occupied one when every start is occupied. The choice is drawn from
+/// the world's random stream ([`World::random`]), so a run repeats for a given
+/// `set seed=`; with one start (or one free start) there is no draw. A start is
+/// occupied while a pawn stands in its capsule (its 40 cm radius and 92 cm
+/// half height, `APlayerStart`'s defaults, against the pawn's location).
+pub fn choose_player_start(world: &mut World, _controller: ActorId) -> Option<ActorId> {
     let starts = world.actors_of_class("PlayerStart");
     let pawns = world.actors_of_class("Pawn");
     let occupied = |s: ActorId| {
@@ -674,11 +677,22 @@ pub fn choose_player_start(world: &World, _controller: ActorId) -> Option<ActorI
                 && d.z.abs() < PLAYER_START_HALF_HEIGHT * 2.0
         })
     };
-    starts
-        .iter()
-        .copied()
-        .find(|&s| !occupied(s))
-        .or_else(|| starts.first().copied())
+    let free: Vec<ActorId> = starts.iter().copied().filter(|&s| !occupied(s)).collect();
+    let pool = if free.is_empty() { starts } else { free };
+    pick(world, &pool)
+}
+
+/// A uniformly random element of `from`, drawing from the world's stream only
+/// when there is a choice to make.
+fn pick(world: &mut World, from: &[ActorId]) -> Option<ActorId> {
+    match from.len() {
+        0 => None,
+        1 => Some(from[0]),
+        n => {
+            let i = world.random.below(u32::try_from(n).unwrap_or(u32::MAX));
+            from.get(i as usize).copied()
+        }
+    }
 }
 
 /// The player start whose `PlayerStartTag` is `tag` (case-insensitive).

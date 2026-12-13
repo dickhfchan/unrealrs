@@ -297,7 +297,10 @@ macro. The release binary is about 0.5 MB.
   state's `PlayerArray`), reachable from the controller and from the pawn
   (`framework::player_state_of`, `controller_of`). The player's start is found as it logs in and
   kept (`StartSpot`): `FindPlayerStart` returns the start whose `PlayerStartTag` is the name asked
-  for, else that start, else `ChoosePlayerStart`. Pawns spawn at the start's location and yaw.
+  for, else that start, else `ChoosePlayerStart`: as documented, a random unoccupied start (a
+  random occupied one if all are), drawn from the world's seedable random stream (`World::random`,
+  a std-only PCG32 in `random.rs`; `set seed=<n>`, default 0, saved with the scene), so runs repeat.
+  Pawns spawn at the start's location and yaw.
 - `GameModeBase` restarts the player at once. `GameMode` has match flow: `EnteringMap`, then
   `WaitingToStart` when play begins, `InProgress` once `ReadyToStartMatch` (no `bDelayedStart` and a
   player) or on `startmatch`, which restarts every player without a pawn; `endmatch`
@@ -486,8 +489,11 @@ not "a drop-in replacement for Unreal".
   in the frame last, fitted to one UE 5.8.4 probe (open difference 13 in
   `conformance/unreal/README.md`).
 - Game framework: one local player; no map travel, so `restartgame` leaves and re-enters the same
-  world; no spectators; `ChoosePlayerStart` takes the first unoccupied start
-  where Unreal picks one at random, and a player's name is `Player`, where Unreal uses the computer's.
+  world; no spectators; `ChoosePlayerStart` draws its random start from unrealrs's own seeded
+  stream, so it cannot pick the start a given Unreal run picks (the probes spawn a tagged start
+  after login for this reason); a start counts as occupied when a pawn's location is within twice
+  its capsule's radius and half height; and a player's name is `Player`, where Unreal uses the
+  computer's.
 - The navmesh has no detail mesh, segment or smart links (a link is walked straight to its far
   end), and no per-agent navmeshes; a tile with several holes can be cut into other regions than
   Unreal's. Rebuilt tiles are used a fixed six frames after the change,

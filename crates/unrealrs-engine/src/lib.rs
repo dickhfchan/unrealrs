@@ -29,6 +29,7 @@ pub mod nav_areas;
 pub mod net;
 pub mod perception;
 mod physics;
+pub mod random;
 pub mod realtime;
 pub mod script;
 pub mod tags;
@@ -70,6 +71,7 @@ pub use net::{
     ReplicatedActor, RpcDecl, RpcKind,
 };
 pub use physics::RigidBodyComponent;
+pub use random::RandomStream;
 pub use realtime::FixedStepClock;
 pub use tags::{
     GameplayTag, GameplayTagContainer, GameplayTagQuery, GameplayTagQueryExpr, GameplayTagRegistry,

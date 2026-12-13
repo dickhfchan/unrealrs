@@ -17,7 +17,8 @@ use crate::world::World;
 pub const HELP: &str = concat!(
     "\
 One command per line; # starts a comment.
-    set gravity_z=<cm/s2> kill_z=<cm>
+    set gravity_z=<cm/s2> kill_z=<cm> seed=<n>
+                         seed: restarts the world's random stream (default 0)
     gamemode <Class> [pawn=<Class>] [delayedstart=true]
                          GameModeBase, or GameMode with match flow; delayedstart
                          waits for startmatch
@@ -887,6 +888,12 @@ impl Session {
             match k {
                 "gravity_z" => self.world.settings.gravity_z = number(k, v)?,
                 "kill_z" => self.world.settings.kill_z = number(k, v)?,
+                "seed" => {
+                    let seed = v
+                        .parse::<u64>()
+                        .map_err(|_| format!("'seed' must be a whole number from 0, not '{v}'"))?;
+                    self.world.set_seed(seed);
+                }
                 _ => return Err(format!("unknown setting '{k}'")),
             }
         }
