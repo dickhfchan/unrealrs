@@ -80,7 +80,11 @@ macro. The release binary is about 0.5 MB.
   centroid, and its inertia the shapes' summed with the parallel-axis rule and kept as principal
   moments about principal axes, as UE 5.8.4 works them out from a body setup; it turns about its
   centre of mass and has a contact for each pair of touching shapes
-  (`conformance/unreal/probes/compound_*.ues`).
+  (`conformance/unreal/probes/compound_*.ues`). A body of one convex hull or capsule at its origin
+  takes the same rules, so it tips, rolls and tumbles: a hull touches with its face clipped to the
+  other's (facets within 0.05 cm of one plane are one face) or within 3 cm of touching, a capsule
+  with its lower end or, lying down, both ends (`conformance/unreal/probes/single_*.ues`). A body
+  stays awake for at least 5 steps after it spawns or wakes, so a capsule tilted 5° on end topples.
 - Physics constraints between bodies or a body and the world (`spawn PhysicsConstraint <Name>
   actor1= [actor2=] ...`, `PhysicsConstraintComponent`): each linear axis and the twist and two
   swings free, limited or locked (fixed joints, hinges, ball-and-sockets with swing and twist
@@ -239,9 +243,10 @@ not "a drop-in replacement for Unreal".
    in `conformance/unreal/README.md`), and a light plank under a heavy character is not held by
    the floor.
 4. Compound bodies landing on an edge or rim while turning, and rolling on a rim (the engine's
-   cone), differ by up to tens of cm once they tumble, as boxes do (open difference 5); a capsule
-   handle tips slower in its first frame than in Unreal (`compound_hammer.ues` `Cap`). A single
-   convex or capsule shape at its actor's origin still does not turn.
+   cone), differ by up to tens of cm once they tumble, as boxes do (open difference 5). A capsule
+   lying on the floor, pushed near one end, rolls faster about its axis and yaws less than in
+   Unreal (`single_capsule.ues` `Side`); a wedge tipping off a ledge turns 24% faster in its first
+   frame (`single_convex.ues` `Wedge`).
 5. Swimming along into a wall from deep water: Unreal's swimmer ends each blocked frame at rest and
    creeps up by one frame of buoyancy, unrealrs's keeps its rise (open difference 8).
 6. Navigation: the watershed's ties in tiles with several holes (open difference 9), and Unreal's

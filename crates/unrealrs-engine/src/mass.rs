@@ -401,4 +401,66 @@ mod tests {
         )]);
         check(got, 22.627419, Vector::new(5.0, 0.0, 0.0), [6033.978; 3]);
     }
+
+    fn hull(points: &[[f64; 3]]) -> Shape {
+        let points: Vec<Vector> = points
+            .iter()
+            .map(|p| Vector::new(p[0], p[1], p[2]))
+            .collect();
+        Shape::Convex(std::sync::Arc::new(
+            crate::collision::Hull::new(&points).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn matches_unreal_for_lone_hulls_and_capsules() {
+        // single_convex.ues and single_capsule.ues (UE 5.8.4 GetMass,
+        // GetMassSpaceLocal, GetBodyInertiaTensor).
+        let one = |s: Shape| body(&[(s, Transform::IDENTITY)]);
+        let wedge = hull(&[
+            [-20.0, -30.0, 0.0],
+            [20.0, -30.0, 0.0],
+            [-20.0, -30.0, 30.0],
+            [-20.0, 30.0, 0.0],
+            [20.0, 30.0, 0.0],
+            [-20.0, 30.0, 30.0],
+        ]);
+        let com = Vector::new(-6.667, 0.0, 10.0);
+        check(one(wedge), 14.696939, com, [2041.241, 4862.546, 5996.859]);
+        let pyramid = hull(&[
+            [-25.0, -25.0, 0.0],
+            [25.0, -25.0, 0.0],
+            [25.0, 25.0, 0.0],
+            [-25.0, 25.0, 0.0],
+            [0.0, 0.0, 50.0],
+        ]);
+        let com = Vector::new(0.0, 0.0, 12.5);
+        check(one(pyramid), 16.399916, com, [3587.481, 3587.481, 4099.979]);
+        let rock = hull(&[
+            [22.0, 3.0, -5.0],
+            [-18.0, 10.0, -8.0],
+            [5.0, -20.0, -12.0],
+            [0.0, 4.0, 21.0],
+            [-10.0, -12.0, 15.0],
+            [14.0, 16.0, 10.0],
+            [-6.0, 20.0, -2.0],
+            [10.0, -8.0, -18.0],
+            [-20.0, -6.0, 6.0],
+            [16.0, -14.0, 8.0],
+            [3.0, 12.0, -17.0],
+            [-12.0, -2.0, -19.0],
+        ]);
+        let com = Vector::new(0.918, -0.149, -0.969);
+        check(one(rock), 11.097054, com, [1439.789, 1508.163, 1560.528]);
+        let capsule = Shape::Capsule {
+            radius: 10.0,
+            half_height: 50.0,
+        };
+        check(
+            one(capsule),
+            12.600566,
+            Vector::ZERO,
+            [612.027, 9522.428, 9522.428],
+        );
+    }
 }

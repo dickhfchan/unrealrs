@@ -62,6 +62,8 @@ struct Sleep {
     smoothed: Option<(f64, f64)>,
     /// Steps in a row it has been under both thresholds.
     still: u32,
+    /// Steps it has been awake.
+    awake: u32,
 }
 
 impl Sleep {
@@ -77,6 +79,12 @@ impl Sleep {
     /// lane that settles: 59 of 72 freeze within 2 frames of Unreal).
     const SMOOTHING: f64 = 0.3;
     const STEPS: u32 = 3;
+    /// The fewest steps it stays awake once woken or spawned. Fitted: a
+    /// capsule standing on end tilted 5 deg starts tipping under 2.86 deg/s
+    /// and 2.5 cm/s for its first 3 frames, and topples in UE 5.8.4
+    /// (`single_capsule.ues` `Tip5`, `compound_hammer.ues` `Cap`); 5 keeps
+    /// every other lane's sleep where it was.
+    const AWAKE: u32 = 5;
 
     fn wake(&mut self) {
         *self = Sleep::default();
@@ -92,6 +100,7 @@ impl Sleep {
             }
         };
         self.smoothed = Some((l, a));
+        self.awake = self.awake.saturating_add(1);
         if l < Self::LINEAR && a < Self::ANGULAR {
             self.still += 1;
         } else {
@@ -100,7 +109,7 @@ impl Sleep {
     }
 
     fn settled(&self) -> bool {
-        self.still >= Self::STEPS
+        self.still >= Self::STEPS && self.awake >= Self::AWAKE
     }
 }
 
@@ -206,11 +215,10 @@ pub(crate) struct CompoundMass {
 /// all its blocking shapes, as Unreal works out a body's from its body
 /// setup: the shapes' volumes, centroids and inertias summed with the
 /// parallel-axis rule at a density of 1 g/cm³, and the summed tensor taken
-/// to its principal axes. None for a body of one shape at its actor's
-/// origin, whose own rules are older (`mass_of`, `step_bodies`): a convex
-/// one there does not turn (VR-Basic's pyramid, resting on a table on a base
-/// tilted 0.13 degrees, stays still in UE 5.8.4 but rocks on its corners
-/// here once it turns).
+/// to its principal axes. None for a body of one box or sphere at its
+/// actor's origin, whose own rules are older (`mass_of`, `step_bodies`); a
+/// lone convex hull or capsule there takes these, so it turns as UE 5.8.4's
+/// do (`single_convex.ues`, `single_capsule.ues`).
 ///
 /// UE 5.8.4 (`compound_mass.ues`, read through `GetMass`,
 /// `GetMassSpaceLocal` and `GetBodyInertiaTensor`): the mass is the whole
@@ -234,7 +242,12 @@ pub(crate) fn compound_mass(world: &World, id: ActorId) -> Option<CompoundMass> 
             Some((s.shape.clone(), placed?, identity))
         })
         .collect();
-    if shapes.is_empty() || matches!(shapes.as_slice(), [(_, _, true)]) {
+    if shapes.is_empty()
+        || matches!(
+            shapes.as_slice(),
+            [(Shape::Box { .. } | Shape::Sphere { .. }, _, true)]
+        )
+    {
         return None;
     }
     let inv = actor.rotation.inverse();
@@ -270,8 +283,8 @@ pub(crate) fn compound_mass(world: &World, id: ActorId) -> Option<CompoundMass> 
 /// `AddImpulseAtLocation`: gives the simulated body of actor `id` an impulse
 /// (kg cm/s, world space) at `point`, changing its velocity by impulse / mass
 /// and its spin by its inverse inertia (a box's from its axes, a sphere's
-/// 2/5 m r²; other shapes do not turn) times the impulse's moment about its
-/// centre. A sleeping body wakes. Returns false if the actor simulates no body.
+/// 2/5 m r², other shapes' from `compound_mass`) times the impulse's moment
+/// about its centre of mass. A sleeping body wakes. Returns false if the actor simulates no body.
 pub fn add_impulse_at(world: &mut World, id: ActorId, impulse: Vector, point: Vector) -> bool {
     let Some((dv, dw)) = impulse_response(world, id, impulse, point) else {
         return false;
@@ -385,8 +398,9 @@ pub(crate) struct Body {
     turned: Vector,
     /// Its angular velocity after free flight.
     free_spin: Vector,
-    /// A box's principal moments of inertia (kg cm²) about its own axes:
-    /// boxes turn on contact through the contact points.
+    /// Its principal moments of inertia (kg cm²) about `frame`'s axes (a
+    /// box's own axes): bodies with them turn on contact through the
+    /// contact points. None for a free sphere, which rolls by its own rules.
     inertia: Option<Vector>,
     /// The rotation it ends the step with, while contacts turn a box.
     pub(crate) rotation: Quat,
@@ -417,8 +431,8 @@ impl Body {
         1.0 / self.rb.mass
     }
 
-    /// The inverse inertia applied to `v`, in world space: a box's from its
-    /// axes, a sphere's 2/5 m r², nothing for other shapes.
+    /// The inverse inertia applied to `v`, in world space: from its
+    /// principal moments, or a free sphere's 2/5 m r².
     pub(crate) fn inv_inertia(&self, v: Vector) -> Vector {
         if let Some(i) = self.inertia {
             let axes = self.rotation * self.frame;

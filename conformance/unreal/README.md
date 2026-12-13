@@ -193,9 +193,11 @@ After `export`, the recorder also records every actor it exported, under its exp
 whole level can be compared. `export/level_check.sh <map> <frames> <dir>` does that for a map
 (`UNREALRS_MAP` in `record.sh` replays a scene in a given map): it plays the map in Unreal, runs its
 export in unrealrs for as long, and compares. On `/Engine/Maps/Templates/VR-Basic` (a room of 13
-convex walls, 13 simulated cubes and a ball, 180 frames) the events all match and positions stay
-within 0.088 cm (re-recorded after the friction budget and sleep; it was 0.88 cm). What is left is
-the cubes settling onto the floor and each other in the first frames (open difference 5).
+convex walls, 13 simulated cubes, a convex pyramid and a ball, 180 frames) the events all match
+and positions stay within 0.11 cm (re-recorded after the friction budget and sleep; it was 0.88 cm;
+0.086 cm while a lone hull could not turn). What is left is the cubes settling onto the floor and
+each other in the first frames, and the pyramid creeping 0.1 cm on the cube under it as it settles
+(open difference 5).
 
 `export/check.sh export/cones.ues <dir>` checks compound bodies end to end: the engine's cone
 (`/Engine/BasicShapes/Cone`, whose simple collision is four overlapping convex hulls; of the stock
@@ -379,6 +381,8 @@ body setup of that many elements).
 | `compound_offset.ues` | a cube 30 cm off its actor's origin: dropped, turned, spinning in free flight, tilted on its edge; a ball 40 cm above its origin, rolled | the body turns about the cube's centre, the origin circling round it; `GetMassSpaceLocal` is the cube's centre |
 | `compound_hammer.ues` | a 60 cm handle with a heavy head on top stood tilted 5° on its handle's edge (about either axis), on a capsule handle, dropped turned, and lying on the floor hit by a ball | the hammers on a box handle fall asleep in frame 13 standing tilted, their centre of mass still moving 2.46 cm/s: bodies sleep below 2.5 cm/s (the default material's `SleepLinearVelocityThreshold` is 1) |
 | `compound_stack.ues` | tables of a top on four legs stacked two high, a cube on a table, two Ls crossed, a table dropped onto a table | stacks of compound bodies rest, each leg a contact of its own |
+| `single_capsule.ues` | lone capsules (10 cm radius, 50 cm half height, `spawn ... capsule= physics=true`): stood on end tilted 5° and 20°, lying and rolled sideways, dropped tilted 10° from lying, standing and hit high by a ball, and shot by point damage 35 cm from the centre lying and 30 cm above it standing | the mass and inertia are the capsule's by the compound rules (12.60 kg, 9522.4 and 612.0 kg cm²); it rolls on its hemisphere, lies on both ends, rolls at the friction limit; tilted 5°, it starts below the sleep thresholds for 3 frames and still topples |
+| `single_convex.ues` | lone hulls added at the origin: a wedge and a pyramid set overhanging a platform's edge, a pyramid tilted 30° onto a base edge, a 12-corner rock dropped spinning | the hulls' mass, centre of mass and principal inertia match the compound rules from tetrahedra (the wedge's axes turned 60° about y); they tip off the edge, fall back flat and tumble |
 
 ### Characters and simulated bodies
 
@@ -513,8 +517,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/compound_l.ues` | 317 cm | `Free` 0.0001 cm in free flight, 317 cm after it lands spinning at 120 deg/s; `Flat` 0.13, `Post` 1.7; `Tilt` 26, `Spin` 35 (landing on an edge or corner while turning: open difference 5) |
 | `probes/compound_dumbbell.ues` | 3.84 cm | every lane 2.1 cm or less (`Slide`; `Drop` 0.0004), a ball of `Tilt` 3.8 |
 | `probes/compound_offset.ues` | 62.1 cm | `Box`, `Ball`, `Turned` 1.1 cm or less, `Edge` 2.0; `Free` 0.0001 in free flight, 62 after landing spinning (open difference 5) |
-| `probes/compound_hammer.ues` | 159 cm | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 139: it tips a little slower in its first frame here and falls asleep standing, where Unreal's tips over |
+| `probes/compound_hammer.ues` | 159 cm | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 7.6 (was 139: it fell asleep standing; it turns 0.019° in its first frame where Unreal's turns 0.043° about its centre of mass, then matches frame by frame) |
 | `probes/compound_stack.ues` | 21.9 cm | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
+| `probes/single_capsule.ues` | 132 cm | `Roll` 0.22, `Drop` 0.98, `Push` 4.6, `Tip20` 5.1, `Tip5` 8.5, `Hit` 9.3 (`HitBall` 21 after); `Side` 132: shot near one end it rolls about its axis faster and yaws less here (was: `Tip5` 66, `Roll` 286, `Side` 192, `Push` 47, `Hit` 66, none of them turning) |
+| `probes/single_convex.ues` | 31.6 cm | `Lean` 1.4, `Pyramid` 6.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 17.8 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 31.6 once it tumbles on landing (open difference 5) |
 | `probes/push_drop.ues` | 46.4 cm | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |

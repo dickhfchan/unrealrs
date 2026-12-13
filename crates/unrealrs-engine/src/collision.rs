@@ -1047,13 +1047,37 @@ pub(crate) struct Manifold {
 /// a contact point: a box tilted on an edge touches with that edge only.
 const MANIFOLD_GAP: f64 = 0.5;
 
+/// cm: how far out of a hull's face plane its corners may lie and still be
+/// corners of that face.
+const FLAT_FACE: f64 = 0.05;
+
 impl Solid {
-    /// The contact points of `self` overlapping `other`. A box on a face (of a
-    /// box or a hull) touches at the corners of its own face clipped to the
-    /// other's; a sphere, a capsule or an edge crossing an edge at one point.
+    /// The contact points of `self` overlapping `other`, or within `reach` of
+    /// it. A box or hull on a face (of a box or a hull) touches at the
+    /// corners of its own face clipped to the other's; a capsule on a face at
+    /// its deeper end, and at both ends while it lies nearly flat; a sphere,
+    /// a capsule on a capsule or an edge crossing an edge at one point.
     pub(crate) fn manifold(&self, other: &Solid, reach: f64) -> Option<Manifold> {
-        let (n, depth) = self.grown(reach).penetration(other)?;
-        let (n, depth) = self.prefer_face(other, n, depth - reach);
+        let (n, depth) = match self {
+            // A hull cannot be grown: within reach of touching, the gap
+            // between them and its direction.
+            Solid::Convex { .. } => match self.penetration(other) {
+                Some(found) => found,
+                None => {
+                    let (gap, dir) = core_distance(self, other);
+                    let gap = gap - other.margin();
+                    if dir == Vector::ZERO || gap >= reach {
+                        return None;
+                    }
+                    (dir, -gap)
+                }
+            },
+            _ => {
+                let (n, depth) = self.grown(reach).penetration(other)?;
+                (n, depth - reach)
+            }
+        };
+        let (n, depth) = self.prefer_face(other, n, depth);
         let single = |point: Vector| {
             Some(Manifold {
                 normal: n,
@@ -1086,6 +1110,13 @@ impl Solid {
                 return single(end + n * (radius - depth));
             }
         }
+        if let (Solid::Round { a, b, radius }, Some((face_n, face))) = (self, other.face_toward(n))
+        {
+            return Some(Manifold {
+                normal: n,
+                points: capsule_on_face(*a, *b, *radius, n, depth, face_n, &face),
+            });
+        }
         let (Some(mine), Some(theirs)) = (self.face_toward(-n), other.face_toward(n)) else {
             // A capsule: its deepest point.
             return single(self.core_support(-n) - n * self.margin());
@@ -1105,14 +1136,16 @@ impl Solid {
             // Their face is the reference: my face clipped to it.
             // Depth measured square to their face: a huge floor's far corner
             // is no reference along a normal tilted by a hair.
+            let plane = plane_of(&theirs_poly, theirs_normal);
             for p in clip_to_face(&mine_poly, &theirs_poly, n) {
-                points.push((p, (theirs_poly[0] - p).dot(theirs_normal) / theirs_dot));
+                points.push((p, (plane - p.dot(theirs_normal)) / theirs_dot));
             }
         } else if mine_dot >= FACE {
             // My face is the reference: their face clipped to mine, each
             // point then on my face.
+            let plane = plane_of(&mine_poly, mine_normal);
             for q in clip_to_face(&theirs_poly, &mine_poly, n) {
-                let d = (q - mine_poly[0]).dot(mine_normal) / -mine_dot;
+                let d = (q.dot(mine_normal) - plane) / -mine_dot;
                 points.push((q - n * d, d));
             }
         } else {
@@ -1216,20 +1249,21 @@ impl Solid {
                     .iter()
                     .map(|p| p.dot(normal))
                     .fold(f64::MIN, f64::max);
-                let mut corners: Vec<Vector> = points
+                // Facets this nearly level with it are one face: a mesh's
+                // flat base is often split in facets a hair out of plane.
+                let corners: Vec<Vector> = points
                     .iter()
                     .copied()
-                    .filter(|p| p.dot(normal) > top - 1e-6 * (1.0 + top.abs()))
+                    .filter(|p| p.dot(normal) > top - FLAT_FACE)
                     .collect();
                 let mid = corners.iter().fold(Vector::ZERO, |a, p| a + *p) / corners.len() as f64;
                 let u = normalized_or(corners[0] - mid, Vector::FORWARD);
                 let v = normal.cross(u);
-                corners.sort_by(|a, b| {
-                    let (da, db) = (*a - mid, *b - mid);
-                    da.dot(v)
-                        .atan2(da.dot(u))
-                        .total_cmp(&db.dot(v).atan2(db.dot(u)))
-                });
+                let corners = if corners.len() < 3 {
+                    corners
+                } else {
+                    outline(&corners, mid, u, v, 1e-9)
+                };
                 Some((normal, corners))
             }
         }
@@ -1276,6 +1310,74 @@ fn solve_order(mut points: Vec<(Vector, f64)>) -> Vec<(Vector, f64)> {
     let mut ordered = vec![(a, da), (b, db), c];
     ordered.extend(points);
     ordered
+}
+
+/// Where a capsule (segment `a`-`b` grown by `radius`) touching a face
+/// along `n` (out of the face) `depth` deep touches it: its deeper end, and
+/// its other end too while that is nearly as deep, so a capsule lying on its
+/// side rests on both ends and rolls about its axis rather than wobbling on
+/// one. The part of the axis over the face is taken (clipped to its sides).
+fn capsule_on_face(
+    a: Vector,
+    b: Vector,
+    radius: f64,
+    n: Vector,
+    depth: f64,
+    face_n: Vector,
+    face: &[Vector],
+) -> Vec<(Vector, f64)> {
+    let deep = if a.dot(n) <= b.dot(n) { a } else { b };
+    let single = vec![(deep - n * radius, depth)];
+    if face_n.dot(n) < 1.0 - 1e-6 || face.len() < 3 || (b - a).size() < 1e-9 {
+        return single;
+    }
+    // The axis clipped to the prism over the face.
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    let m = face.len();
+    let winding = {
+        let c = (face[1] - face[0]).cross(face[2 % m] - face[1]);
+        if c.dot(n) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        }
+    };
+    for i in 0..m {
+        let (p, q) = (face[i], face[(i + 1) % m]);
+        let inward = n.cross(q - p) * winding;
+        let (da, db) = ((a - p).dot(inward), (b - p).dot(inward));
+        if da < 0.0 && db < 0.0 {
+            return single;
+        }
+        if da < 0.0 {
+            t0 = t0.max(da / (da - db));
+        } else if db < 0.0 {
+            t1 = t1.min(da / (da - db));
+        }
+    }
+    if t0 >= t1 {
+        return single;
+    }
+    let deepest = deep.dot(n);
+    let points: Vec<(Vector, f64)> = [t0, t1]
+        .into_iter()
+        .map(|t| a + (b - a) * t)
+        .map(|c| (c - n * radius, depth - (c.dot(n) - deepest)))
+        .filter(|p| p.1 > depth - MANIFOLD_GAP)
+        .collect();
+    if points.len() == 2 && (points[0].0 - points[1].0).size() < 1e-6 {
+        return single;
+    }
+    if points.is_empty() {
+        return single;
+    }
+    solve_order(points)
+}
+
+/// Where a face lies along its normal: its outermost corner, so a hull's
+/// face of facets a hair out of plane is taken as the facet it faces with.
+fn plane_of(face: &[Vector], normal: Vector) -> f64 {
+    face.iter().map(|p| p.dot(normal)).fold(f64::MIN, f64::max)
 }
 
 /// The area of a flat polygon.
@@ -1842,5 +1944,88 @@ mod hull_tests {
             .unwrap();
         assert!((t - 0.7).abs() < 1e-5, "{t}");
         assert!((n - Vector::ONE / 3f64.sqrt()).size() < 1e-5, "{n:?}");
+    }
+
+    fn floor() -> Solid {
+        Solid::new(
+            &Shape::Box {
+                half_extent: Vector::new(500.0, 500.0, 10.0),
+            },
+            &Transform::new(
+                unrealrs_core::Rotator::ZERO,
+                Vector::new(0.0, 0.0, -10.0),
+                Vector::ONE,
+            ),
+        )
+    }
+
+    fn capsule(x: f64, y: f64, z: f64, rot: unrealrs_core::Rotator) -> Solid {
+        let shape = Shape::Capsule {
+            radius: 10.0,
+            half_height: 50.0,
+        };
+        Solid::new(
+            &shape,
+            &Transform::new(rot, Vector::new(x, y, z), Vector::ONE),
+        )
+    }
+
+    #[test]
+    fn a_capsule_lying_on_a_face_touches_at_both_ends() {
+        use unrealrs_core::Rotator;
+        let lying = capsule(0.0, 0.0, 9.9, Rotator::new(90.0, 0.0, 0.0));
+        let m = lying.manifold(&floor(), 3.0).unwrap();
+        assert_eq!(m.points.len(), 2, "{m:?}");
+        for (p, depth) in &m.points {
+            assert!(
+                (p.x.abs() - 40.0).abs() < 1e-6 && (p.z + 0.1).abs() < 1e-6,
+                "{m:?}"
+            );
+            assert!((depth - 0.1).abs() < 1e-9, "{m:?}");
+        }
+        // Hanging over the floor's edge, only the end over it touches.
+        let over = capsule(520.0, 0.0, 9.9, Rotator::new(90.0, 0.0, 0.0));
+        let m = over.manifold(&floor(), 3.0).unwrap();
+        assert_eq!(m.points.len(), 2, "{m:?}");
+        assert!(m.points.iter().all(|(p, _)| p.x <= 500.0 + 1e-6), "{m:?}");
+        // Standing on end, it touches at its lower end only.
+        let standing = capsule(0.0, 0.0, 49.9, Rotator::new(0.0, 0.0, 5.0));
+        let m = standing.manifold(&floor(), 3.0).unwrap();
+        assert_eq!(m.points.len(), 1, "{m:?}");
+    }
+
+    #[test]
+    fn a_hull_within_reach_of_a_face_measures_its_gap() {
+        use unrealrs_core::Rotator;
+        let points: Vec<Vector> = (0..8)
+            .map(|i| {
+                let c = |b: usize| if i & b == 0 { -20.0 } else { 20.0 };
+                Vector::new(c(1), c(2), c(4) + 21.0)
+            })
+            .collect();
+        let hull = Solid::new(
+            &Shape::Convex(Arc::new(Hull::new(&points).unwrap())),
+            &Transform::IDENTITY,
+        );
+        // 1 cm above the floor: four corners 1 cm short of touching.
+        let m = hull.manifold(&floor(), 3.0).unwrap();
+        assert_eq!(m.points.len(), 4, "{m:?}");
+        assert!(m.points.iter().all(|p| (p.1 + 1.0).abs() < 1e-9), "{m:?}");
+        // Sunk 0.5 cm, tilted by a hair: still flat on the floor, 0.5 deep.
+        let tilted = Solid::new(
+            &Shape::Convex(Arc::new(Hull::new(&points).unwrap())),
+            &Transform::new(
+                Rotator::new(0.0, 0.0, 0.001),
+                Vector::new(0.0, 0.0, -1.5),
+                Vector::ONE,
+            ),
+        );
+        let m = tilted.manifold(&floor(), 3.0).unwrap();
+        assert_eq!(m.points.len(), 4, "{m:?}");
+        assert!(m.points.iter().all(|p| (p.1 - 0.5).abs() < 1e-3), "{m:?}");
+        assert!(hull
+            .translated(Vector::new(0.0, 0.0, 3.5))
+            .manifold(&floor(), 3.0)
+            .is_none());
     }
 }
