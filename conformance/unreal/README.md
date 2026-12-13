@@ -87,9 +87,8 @@ whole level can be compared. `export/level_check.sh <map> <frames> <dir>` does t
 (`UNREALRS_MAP` in `record.sh` replays a scene in a given map): it plays the map in Unreal, runs its
 export in unrealrs for as long, and compares. On `/Engine/Maps/Templates/VR-Basic` (a room of 13
 convex walls, 13 simulated cubes and a ball, 180 frames) the events all match and positions stay
-within 0.88 cm. The difference is in the boxes settling onto the floor and each other in the first
-frames (open difference 5), and in the pyramid, which simulates physics on a shape exported as
-static.
+within 0.088 cm (re-recorded after the friction budget and sleep; it was 0.88 cm). What is left is
+the cubes settling onto the floor and each other in the first frames (open difference 5).
 
 ## Probe scenes
 
