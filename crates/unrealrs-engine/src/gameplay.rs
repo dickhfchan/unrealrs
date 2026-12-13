@@ -974,6 +974,16 @@ pub struct CharacterMovementComponent {
     /// Velocity changes from impulses since the last tick, applied at the
     /// start of the next (`AddImpulse`, see `crate::damage`).
     pub(crate) pending_impulse: Vector,
+    /// Root motion sources applied and not yet finished (`ApplyRootMotionSource`).
+    pub root_motion_sources: Vec<crate::anim::RootMotionSource>,
+    /// This tick's root motion from the anim instance's montages.
+    anim_root_motion: Option<crate::anim::RootMotion>,
+    /// This tick's root motion velocity, in place of the character's own,
+    /// and whether its vertical part replaces gravity's.
+    root_velocity: Option<Vector>,
+    root_sets_z: bool,
+    /// This tick's velocity added by additive root motion sources.
+    added_velocity: Vector,
 }
 
 impl Default for CharacterMovementComponent {
@@ -1042,6 +1052,11 @@ impl Default for CharacterMovementComponent {
             use_controller_rotation_roll: false,
             pending_input: Vector::ZERO,
             pending_impulse: Vector::ZERO,
+            root_motion_sources: Vec::new(),
+            anim_root_motion: None,
+            root_velocity: None,
+            root_sets_z: false,
+            added_velocity: Vector::ZERO,
         }
     }
 }
@@ -1684,7 +1699,10 @@ impl CharacterMovementComponent {
             }
             remaining = left - normal * left.dot(normal);
             let into = self.velocity.dot(normal);
-            if into < 0.0 {
+            // Root motion's velocity is kept whatever blocks it (UE 5.8.4,
+            // `rootmotion_sources.ues` `S11`: held at a wall, a move-to force
+            // leaves its full velocity, and the next frame hits the wall again).
+            if into < 0.0 && self.root_velocity.is_none() {
                 self.velocity = self.velocity - normal * into;
             }
         }
@@ -1781,7 +1799,15 @@ impl CharacterMovementComponent {
         }
         let moved = world.location(owner);
         let progress = Vector::new(moved.x - lifted.x, moved.y - lifted.y, 0.0);
-        if progress.size() < World::MIN_BLOCKED_ADVANCE && !against_edge {
+        // Moved by a montage's root motion, it keeps such a step-up too, and
+        // hits the floor stepping back down every frame (UE 5.8.4,
+        // `anim_rootmotion.ues` `R8`, pressed into a flat wall at 300 cm/s);
+        // moved by a root motion source it does not (`rootmotion_sources.ues`
+        // `S11`, at 1700 cm/s). Fitted to those two cases.
+        if progress.size() < World::MIN_BLOCKED_ADVANCE
+            && !against_edge
+            && self.anim_root_motion.is_none()
+        {
             world.set_location(owner, start);
             return false;
         }
@@ -1848,7 +1874,15 @@ impl CharacterMovementComponent {
     }
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        self.velocity = match self.requested_velocity.take() {
+        let requested = self.requested_velocity.take();
+        self.velocity = match requested {
+            // Root motion replaces the velocity; walking, only its
+            // horizontal part (UE 5.8.4, `anim_rootmotion.ues` `R5`: a root
+            // rising as it moves forward moves the character forward only).
+            _ if self.root_velocity.is_some() => {
+                let v = self.root_velocity.unwrap_or(Vector::ZERO);
+                Vector::new(v.x, v.y, 0.0)
+            }
             Some(requested) => crate::ai::requested_move_velocity(
                 self.velocity,
                 requested,
@@ -1858,7 +1892,11 @@ impl CharacterMovementComponent {
             ),
             None => self.next_lateral_velocity(&self.walking_settings(), dt),
         };
-        let velocity = self.velocity;
+        // Additive root motion sources add to the move, not to the velocity
+        // kept for the next frame (UE 5.8.4, `rootmotion_sources.ues` `S2`:
+        // walking speeds up to `MaxWalkSpeed` along its input meanwhile).
+        let added = Vector::new(self.added_velocity.x, self.added_velocity.y, 0.0);
+        let velocity = self.velocity + added;
         Self::push_out_to_move(owner, world, velocity * dt);
         let before = world.location(owner);
         self.step_found_floor = false;
@@ -1875,7 +1913,7 @@ impl CharacterMovementComponent {
         // 15 degree ramp, `export/meshes.ues`: walking off its high end at 10 cm a
         // frame, perched on its top edge, the character rises 2.68 cm the frame it
         // finds no floor, then falls from there).
-        let mut delta = self.velocity * dt;
+        let mut delta = velocity * dt;
         if let Some(n) = self.floor_plane.filter(|n| n.z > 0.0) {
             delta.z = -(n.x * delta.x + n.y * delta.y) / n.z;
         }
@@ -1884,8 +1922,14 @@ impl CharacterMovementComponent {
         // (UE 5.8.4, `conformance/unreal/probes/blocked_walk.ues`: after covering
         // 4.39 cm of a 10 cm move, the next move is (4.39 * 60 + 2048 / 60) / 60 cm,
         // and after a frame without moving it is 2048 / 60 / 60 cm), unless
-        // `keeps_velocity`.
-        if self.last_blocker.is_some() && dt > 0.0 && world.is_valid(owner) {
+        // `keeps_velocity`, or root motion moved it: its velocity stays the
+        // root motion's (UE 5.8.4, `anim_rootmotion.ues` `R8`: pressed into a
+        // wall by root motion, the frame after it ends it still moves on).
+        if self.last_blocker.is_some()
+            && self.root_velocity.is_none()
+            && dt > 0.0
+            && world.is_valid(owner)
+        {
             let moved = world.location(owner) - before;
             self.velocity = if self.keeps_velocity {
                 velocity
@@ -2113,7 +2157,10 @@ impl CharacterMovementComponent {
         self.base = None;
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let v0 = self.velocity;
-        let lateral = self.next_lateral_velocity(&self.falling_settings(), dt);
+        let lateral = match self.root_velocity {
+            Some(v) => v,
+            None => self.next_lateral_velocity(&self.falling_settings(), dt),
+        };
         // No faster down than the volume's terminal velocity (UE 5.8.4,
         // `swim_volumes.ues` `AirFall`: in a volume with `TerminalVelocity`
         // 200 a falling character's vertical speed stops at 200 cm/s, its
@@ -2122,16 +2169,28 @@ impl CharacterMovementComponent {
         let terminal = PhysicsVolume::at(world, world.location(owner))
             .1
             .terminal_velocity;
-        self.velocity = Vector::new(lateral.x, lateral.y, (v0.z + gravity * dt).max(-terminal));
+        let z = match self.root_velocity {
+            Some(v) if self.root_sets_z => v.z,
+            _ => (v0.z + gravity * dt).max(-terminal),
+        };
+        self.velocity = Vector::new(lateral.x, lateral.y, z);
         // A falling character moves by the average of its old and new velocity
-        // (UE 5.8.4: half of each frame's change in speed shows in that frame's move).
-        Self::push_out_to_move(owner, world, (v0 + self.velocity) * (0.5 * dt));
-        if let Some(used) = self.slide(
-            owner,
-            world,
-            (v0 + self.velocity) * (0.5 * dt),
-            self.velocity * dt,
-        ) {
+        // (UE 5.8.4: half of each frame's change in speed shows in that frame's move);
+        // root motion moves it by its own velocity, but for gravity's part
+        // (UE 5.8.4, `anim_rootmotion.ues` `R6`, `R7`; `rootmotion_sources.ues`
+        // `S3`, `S5`).
+        let mut delta = (v0 + self.velocity) * (0.5 * dt);
+        if self.root_velocity.is_some() {
+            delta.x = self.velocity.x * dt;
+            delta.y = self.velocity.y * dt;
+            if self.root_sets_z {
+                delta.z = self.velocity.z * dt;
+            }
+        }
+        delta = delta + self.added_velocity * dt;
+        let after_hit = (self.velocity + self.added_velocity) * dt;
+        Self::push_out_to_move(owner, world, delta);
+        if let Some(used) = self.slide(owner, world, delta, after_hit) {
             self.falling = false;
             self.velocity.z = 0.0;
             world.log(format!("Landed {}", world.actor_name(owner)));
@@ -2700,6 +2759,7 @@ impl CharacterMovementComponent {
             world.log(format!("Jump {}", world.actor_name(owner)));
         }
         self.jump_pressed = false;
+        self.take_root_motion(owner, world, dt);
         if self.orient_rotation_to_movement {
             self.orient_to_movement(owner, world, dt);
         }
@@ -2721,6 +2781,68 @@ impl CharacterMovementComponent {
         } else {
             (Vector::ZERO, Vector::ZERO)
         };
+        self.finish_root_motion(owner, world);
+    }
+
+    /// Upward root motion faster than this (cm/s) lifts a walking character
+    /// off; a move-to force on a flat floor, correcting the floor gap by a
+    /// hair, does not (UE 5.8.4, `rootmotion_sources.ues` `S9`; fitted).
+    const ROOT_MOTION_LIFT_OFF: f64 = 0.1;
+
+    /// This tick's root motion: from the sources running (which replace a
+    /// montage's), else from the montages. A source pushing a walking
+    /// character up lifts it off (UE 5.8.4, `rootmotion_sources.ues` `S3`,
+    /// `S10`, `S12`).
+    fn take_root_motion(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        let anim = self.anim_root_motion.take();
+        let location = world.location(owner);
+        let sources = crate::anim::prepare_sources(
+            &mut self.root_motion_sources,
+            &mut self.velocity,
+            location,
+            dt,
+        );
+        self.root_velocity = None;
+        self.root_sets_z = false;
+        self.added_velocity = sources.added;
+        if let Some(v) = sources.velocity {
+            self.root_velocity = Some(v);
+            self.root_sets_z = sources.sets_z;
+        } else if let Some((moved, turn)) = anim {
+            // The root's move, in the mesh's frame, turned into the world's
+            // and made a velocity over the frame; the turn is taken after
+            // the move.
+            if dt > 0.0 {
+                let rotation = world.world_transform(owner).rotation;
+                self.root_velocity = Some(rotation.rotate_vector(moved) / dt);
+                self.anim_root_motion = Some((Vector::ZERO, turn));
+            }
+        }
+        if self.root_sets_z
+            && !self.falling
+            && !self.swimming
+            && self
+                .root_velocity
+                .is_some_and(|v| v.z > Self::ROOT_MOTION_LIFT_OFF)
+        {
+            self.leave_base(owner, world);
+            self.falling = true;
+            world.log(format!("StartFalling {}", world.actor_name(owner)));
+        }
+    }
+
+    /// Turns the character by its montage's root motion, after the move.
+    fn finish_root_motion(&mut self, owner: ActorId, world: &mut World) {
+        if let Some((_, turn)) = self.anim_root_motion.take() {
+            if world.is_valid(owner) {
+                let mut transform = world.world_transform(owner);
+                transform.rotation = (transform.rotation * turn).normalized();
+                world.set_world_transform(owner, transform);
+            }
+        }
+        self.root_velocity = None;
+        self.root_sets_z = false;
+        self.added_velocity = Vector::ZERO;
     }
 }
 
@@ -2739,6 +2861,10 @@ impl Component for CharacterMovementComponent {
     }
 
     fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        // The anim instance's montages advance first, their root motion
+        // moving the character this tick (UE 5.8.4, `anim_rootmotion.ues`: a
+        // montage played in a frame moves the character in that frame).
+        self.anim_root_motion = crate::anim::update(world, owner, dt);
         let pending = std::mem::replace(&mut self.pending_input, Vector::ZERO);
         if pending == Vector::ZERO {
             self.tick_moving(owner, world, dt);

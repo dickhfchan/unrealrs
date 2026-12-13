@@ -4,14 +4,16 @@
 //! the GameMode / PlayerStart / Pawn / Controller flow, and navigation: a
 //! navmesh built from static collision, and AI controllers that walk characters
 //! along paths over it; player input (Enhanced Input style), cameras and
-//! the player's view, a fixed-step clock for running in real time, and the
-//! replication model: a server world and client worlds in one process, and the
-//! Gameplay Ability System's attributes, effects and abilities.
+//! the player's view, a fixed-step clock for running in real time, the
+//! replication model: a server world and client worlds in one process, the
+//! Gameplay Ability System's attributes, effects and abilities, and headless
+//! animation: montages, their notifies and root motion.
 //!
 //! Clean-room: written from Unreal's public documentation, not its source.
 
 pub mod abilities;
 pub mod ai;
+pub mod anim;
 pub mod blackboard;
 pub mod bt;
 pub mod camera;
@@ -43,6 +45,10 @@ pub use abilities::{
 pub use ai::{
     AIControllerComponent, FocusPriority, FocusTarget, MoveGoal, MoveRequest, MoveRequestResult,
     MoveResult,
+};
+pub use anim::{
+    AnimInstanceComponent, AnimLibrary, AnimMontage, AnimNotifyDef, AnimSequence, FinishVelocity,
+    MontageSection, RootKey, RootMotionKind, RootMotionMode, RootMotionSource,
 };
 pub use camera::{CameraComponent, SpringArmComponent, ViewInfo};
 pub use collision::{CollisionResponse, Shape};

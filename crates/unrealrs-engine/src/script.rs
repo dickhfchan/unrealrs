@@ -153,6 +153,30 @@ One command per line; # starts a comment.
     stoptree <Name>      StopTree
     bbset <Name> <Key> <value>   set a key (an actor by name, x,y,z, none to clear)
     bbclear <Name> <Key>         ClearValue
+    animseq <Seq> length=<s> [fps=30] [rootmotion=true|false]
+                         an animation sequence as timed data: its root bone track
+                         (animkey) and notifies (animnotify)
+    animkey <Seq> <time> [loc=x,y,z] [rot=pitch,yaw,roll]   a root bone key; keys
+                         are interpolated linearly and stored at fps
+    animnotify <Seq|Montage> <Name> <time> [duration=<s>]   a notify, or with a
+                         duration a notify state; a sequence's before its first montage
+    montage <Montage> <Seq> [blendin=0.25] [blendout=0.25] [rate=<RateScale>]
+          [autoblendout=true|false] [blendouttrigger=<s>]   a montage playing the sequence
+    section <Montage> <Name> <time> [next=<Section>|None]   a section; the one before
+                         goes on to it unless it has a next section already
+    spawn ... walk= anim=true [RootMotionMode=RootMotionFromMontagesOnly|IgnoreRootMotion|
+          NoRootMotionExtraction|RootMotionFromEverything]   a character with an anim instance
+    playmontage <Pawn> <Montage> [rate=] [start=<s>] [section=]   Montage_Play; frames list
+                         \"MontageStarted|MontageBlendedIn|MontageBlendingOut|MontageEnded <Pawn>
+                         <Montage> [Completed|Interrupted]\" and \"AnimNotify|AnimNotifyBegin|
+                         AnimNotifyEnd <Pawn> <Notify>\"
+    stopmontage <Pawn> [blendout=<s>] [montage=]   Montage_Stop
+    jumpsection <Pawn> <Section> [montage=] | nextsection <Pawn> <Section> <Next> [montage=]
+    montagerate <Pawn> <rate> [montage=]   Montage_SetPlayRate
+    rootmotion <Pawn> constantforce force=x,y,z | movetoforce target=x,y,z [restrict=true]
+          | jumpforce [rot=p,y,r] distance= height=   with duration=<s> [additive=true]
+          [ignorez=true] [finish=maintain|set|clamp] [finishvel=x,y,z] [clamp=<cm/s>]
+                         ApplyRootMotionSource on a character
     perception <Name> sight [SightRadius=] [LoseSightRadius=] [PeripheralVisionAngleDegrees=]
           [AutoSuccessRangeFromLastSeenLocation=] [MaxAge=]
     perception <Name> hearing [HearingRange=] [MaxAge=]
@@ -237,6 +261,8 @@ pub struct Session {
     events_logged: usize,
     /// The clients and net driver, once `net clients=` made this world a server.
     pub net: Option<crate::net::NetSession>,
+    /// Animation sequences and montages defined so far.
+    pub anim: crate::anim::AnimLibrary,
     /// A `tree` being read: its name, blackboard and lines so far.
     tree_block: Option<(
         String,
@@ -408,6 +434,7 @@ impl Session {
             frame_log: None,
             events_logged: 0,
             net: None,
+            anim: crate::anim::AnimLibrary::default(),
             tree_block: None,
             gas: crate::gas_script::GasLibrary::default(),
             ability_block: None,
@@ -630,6 +657,17 @@ impl Session {
                     .ok_or_else(|| format!("'{name}' has no blackboard (runtree gives one)"))?
                     .clear_value(key)?;
             }
+            (
+                "animseq" | "animkey" | "animnotify" | "montage" | "section" | "playmontage"
+                | "stopmontage" | "jumpsection" | "nextsection" | "montagerate" | "rootmotion",
+                positional,
+            ) => crate::anim::command(
+                &mut self.anim,
+                &mut self.world,
+                command,
+                positional,
+                &args.pairs,
+            )?,
             ("perception", [name, sense]) => self.perception(name, sense, &args)?,
             ("noise", [name]) => self.noise(name, &args)?,
             ("team", [name, team]) => {
@@ -1015,6 +1053,8 @@ impl Session {
         let mut ai = false;
         let mut team = None;
         let mut player = false;
+        let mut anim = false;
+        let mut root_motion_mode = None;
         let mut damageable = true;
         let mut object = None;
         let mut spin: Option<Vector> = None;
@@ -1087,6 +1127,13 @@ impl Session {
                     ))
                 }
                 "player" => player = flag(k, v)?,
+                "anim" => anim = flag(k, v)?,
+                "RootMotionMode" => {
+                    root_motion_mode = Some(
+                        crate::anim::RootMotionMode::parse(v)
+                            .ok_or_else(|| format!("RootMotionMode: unknown mode '{v}'"))?,
+                    )
+                }
                 "bCanBeDamaged" => damageable = flag(k, v)?,
                 "object" => {
                     object = Some(
@@ -1130,6 +1177,12 @@ impl Session {
         }
         if ai && character.is_none() {
             return Err("ai: needs a character (walk=)".into());
+        }
+        if (anim || root_motion_mode.is_some()) && character.is_none() {
+            return Err("anim: needs a character (walk=)".into());
+        }
+        if root_motion_mode.is_some() && !anim {
+            return Err("RootMotionMode: needs anim=true".into());
         }
         if player && (ai || character.is_none()) {
             return Err("player: needs a character (walk=) without ai=".into());
@@ -1189,6 +1242,13 @@ impl Session {
             movement.walk_input = walk_input;
             movement.controlled = ai || player;
             world.add_component(id, movement);
+            if anim {
+                let mut instance = crate::anim::AnimInstanceComponent::default();
+                if let Some(mode) = root_motion_mode {
+                    instance.root_motion_mode = mode;
+                }
+                world.add_component(id, instance);
+            }
             if player {
                 // A player controller possesses it, ahead of its movement each frame.
                 let pc = world.spawn("PlayerController", Transform::IDENTITY, None)?;

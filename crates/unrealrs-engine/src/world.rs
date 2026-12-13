@@ -2338,6 +2338,13 @@ impl World {
                             | "AbilityEnded"
                             | "AbilityFailed"
                             | "GameplayEvent"
+                            | "MontageStarted"
+                            | "MontageBlendedIn"
+                            | "MontageBlendingOut"
+                            | "MontageEnded"
+                            | "AnimNotify"
+                            | "AnimNotifyBegin"
+                            | "AnimNotifyEnd"
                     )
                 })
                 .map(|e| json_str(&e.message))
