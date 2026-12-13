@@ -372,4 +372,6 @@ not "a drop-in replacement for Unreal".
    landing on terrain), and projectiles sliding down slopes after their bounces die out
    (open difference 12).
 8. Navigation: one watershed tie in a corner of `nav_regions` (open difference 9), and Unreal's
-   time-sliced tile rebuilds.
+   time-sliced tile rebuilds. With a ridge the mesh crosses, Unreal walks straight over rather
+   than take a link a little longer that unrealrs's A* prefers, and starts a path at a tile corner
+   from another polygon (unstored recordings); segment and smart links are not modelled.
