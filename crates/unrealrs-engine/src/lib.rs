@@ -5,10 +5,12 @@
 //! navmesh built from static collision, and AI controllers that walk characters
 //! along paths over it; player input (Enhanced Input style), cameras and
 //! the player's view, a fixed-step clock for running in real time, and the
-//! replication model: a server world and client worlds in one process.
+//! replication model: a server world and client worlds in one process, and the
+//! Gameplay Ability System's attributes, effects and abilities.
 //!
 //! Clean-room: written from Unreal's public documentation, not its source.
 
+pub mod abilities;
 pub mod ai;
 pub mod blackboard;
 pub mod bt;
@@ -18,6 +20,8 @@ mod constraints;
 pub mod damage;
 pub mod framework;
 mod gameplay;
+pub mod gas;
+pub mod gas_script;
 pub mod input;
 mod mass;
 pub mod nav;
@@ -31,6 +35,10 @@ pub mod tags;
 mod trimesh;
 mod world;
 
+pub use abilities::{
+    AbilityContext, AbilityDef, AbilitySpecHandle, ActivationFailure, GameplayAbility,
+    GameplayEventData, InstancingPolicy,
+};
 pub use ai::{
     AIControllerComponent, FocusPriority, FocusTarget, MoveGoal, MoveRequest, MoveRequestResult,
     MoveResult,
@@ -46,6 +54,10 @@ pub use framework::{
 pub use gameplay::{
     CharacterMovementComponent, ObjectType, PhysicsVolume, ProjectileMovementComponent,
     RotatingMovementComponent, ShapeComponent,
+};
+pub use gas::{
+    AbilitySystemComponent, ActiveEffectHandle, ApplyResult, AttributeSetDef, AttributeSetRules,
+    DurationPolicy, GameplayEffectDef, ModOp,
 };
 pub use input::{
     InputAction, InputAssets, InputMappingContext, InputModifier, InputTrigger, InputValueType,

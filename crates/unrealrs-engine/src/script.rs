@@ -167,6 +167,9 @@ One command per line; # starts a comment.
                          over expressions, or empty; each answer is an event
     tags match <Tag> <Tag>               MatchesTag, MatchesTagExact, MatchesTagDepth
     tags valid <Tag> | tags list <Actor> [parents=true] | tags dump
+",
+    crate::gas_help!(),
+    "\
     move <Name> <dx,dy,dz> [rot=dpitch,dyaw,droll] [sweep=true]
                          offset (and turn) an actor; with sweep it stops at the
                          first blocking shape in the way
@@ -205,6 +208,9 @@ const MESH_STATIC: &str =
 /// The most frames one `run` command may advance.
 pub const MAX_FRAMES_PER_RUN: u32 = 1_000_000;
 
+/// An `ability` block being read: its name, options and step lines.
+type AbilityBlock = (String, Vec<(String, String)>, Vec<String>);
+
 /// A world plus the state needed to run script commands against it.
 pub struct Session {
     pub world: World,
@@ -227,6 +233,11 @@ pub struct Session {
         Option<std::rc::Rc<crate::blackboard::BlackboardData>>,
         Vec<String>,
     )>,
+    /// Attribute sets, gameplay effects and abilities defined so far, and the
+    /// Rust abilities and attribute set rules scripts may name.
+    pub gas: crate::gas_script::GasLibrary,
+    /// An `ability` being read: its name, options and step lines so far.
+    ability_block: Option<AbilityBlock>,
 }
 
 struct Args<'a> {
@@ -388,6 +399,8 @@ impl Session {
             events_logged: 0,
             net: None,
             tree_block: None,
+            gas: crate::gas_script::GasLibrary::default(),
+            ability_block: None,
         }
     }
 
@@ -449,6 +462,9 @@ impl Session {
     pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
         if self.tree_block.is_some() {
             return self.tree_line(line);
+        }
+        if self.ability_block.is_some() {
+            return self.ability_line(line);
         }
         let line = line.split('#').next().unwrap_or("").trim();
         if let Some(rest) = line.strip_prefix("on ") {
@@ -647,6 +663,26 @@ impl Session {
                 positional,
                 &args.pairs,
             )?),
+            ("attributeset", [name]) => {
+                crate::gas_script::define_attribute_set(&mut self.gas, name, &args.pairs)?
+            }
+            ("effect", [name]) => {
+                crate::gas_script::define_effect(&self.world, &mut self.gas, name, &args.pairs)?
+            }
+            ("ability", [name]) => {
+                let pairs = args
+                    .pairs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect();
+                self.ability_block = Some((name.to_string(), pairs, Vec::new()));
+            }
+            ("gas", positional) => out.extend(crate::gas_script::command(
+                &mut self.world,
+                &self.gas,
+                positional,
+                &args.pairs,
+            )?),
             ("run", [frames]) => self.run(frames, &args)?,
             ("trace", [from, to]) => out.push(self.trace(from, to, &args)?),
             ("dump", []) => {
@@ -706,6 +742,7 @@ impl Session {
                 self.net = None;
                 self.world = (self.make_world)();
                 self.events_reported = 0;
+                self.gas.clear();
             }
             _ => return Err(format!("bad command: '{line}'")),
         }
@@ -1416,6 +1453,21 @@ impl Session {
         Ok(Vec::new())
     }
 
+    /// A line inside `ability ... end`.
+    fn ability_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        if line.split('#').next().unwrap_or("").trim() != "end" {
+            if let Some((_, _, lines)) = &mut self.ability_block {
+                lines.push(line.to_string());
+            }
+            return Ok(Vec::new());
+        }
+        let Some((name, pairs, lines)) = self.ability_block.take() else {
+            return Ok(Vec::new());
+        };
+        crate::gas_script::define_ability(&self.world, &mut self.gas, &name, &pairs, &lines)?;
+        Ok(Vec::new())
+    }
+
     /// `blackboard <Name> [parent=<BB>] Key:type ...`.
     fn blackboard(&mut self, name: &str, keys: &[&str], args: &Args) -> Result<(), String> {
         let mut parent = None;
@@ -1620,6 +1672,7 @@ impl Session {
                 Some(net) => net.step(&mut self.world, dt),
                 None => self.world.tick(dt),
             }
+            crate::gas::report_changes(&mut self.world);
             if self.frame_log.is_some() {
                 let mut line = self.world.frame_json_since(self.events_logged);
                 let paths = crate::ai::take_path_changes(&mut self.world);
