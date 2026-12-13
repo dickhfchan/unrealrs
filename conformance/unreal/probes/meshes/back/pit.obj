@@ -1,0 +1,27 @@
+# floor with a 200 x 200 cm pit 60 cm deep
+# cm, Unreal axes (x forward, y right, z up); faces wound so (c-a)x(b-a), Unreal's face normal, points down or in (back faces)
+v -600 -300 0
+v 300 -300 0
+v 300 300 0
+v -600 300 0
+v 500 -300 0
+v 2600 -300 0
+v 2600 300 0
+v 500 300 0
+v 500 -100 0
+v 300 -100 0
+v 300 100 0
+v 500 100 0
+v 300 -100 -60
+v 500 -100 -60
+v 500 100 -60
+v 300 100 -60
+f 1 2 3 4
+f 5 6 7 8
+f 2 5 9 10
+f 11 12 8 3
+f 13 14 15 16
+f 13 16 11 10
+f 14 9 12 15
+f 13 10 9 14
+f 16 15 12 11

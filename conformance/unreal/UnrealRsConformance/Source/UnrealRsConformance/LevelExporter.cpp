@@ -87,12 +87,25 @@ namespace
 		FString Arg;
 		FTransform Local;
 		bool bApproximated = false;
+		/** A comment to put after it, if any. */
+		FString Note;
 	};
 
 	/** The shapes a primitive component collides with, or none if it has no simple shape. */
 	TArray<FShape> ShapesOf(const UPrimitiveComponent* Component)
 	{
 		TArray<FShape> Shapes;
+		// A static or procedural mesh whose collision is its triangles.
+		auto AddTriangles = [&Shapes, Component]()
+		{
+			FShape Mesh;
+			Mesh.Arg = UnrealRsLevelExporter::MeshTriangles(Component, Shapes.Num() > 0, Mesh.Note);
+			if (!Mesh.Arg.IsEmpty())
+			{
+				Shapes.Reset();
+				Shapes.Add(Mesh);
+			}
+		};
 		if (const UBoxComponent* Box = Cast<UBoxComponent>(Component))
 		{
 			Shapes.Add({FString::Printf(TEXT("box=%s"), *Vec(Box->GetUnscaledBoxExtent())), FTransform::Identity});
@@ -113,6 +126,11 @@ namespace
 			const UBodySetup* Body = StaticMesh ? StaticMesh->GetBodySetup() : nullptr;
 			if (!Body)
 			{
+				return Shapes;
+			}
+			if (Body->GetCollisionTraceFlag() == CTF_UseComplexAsSimple)
+			{
+				AddTriangles();
 				return Shapes;
 			}
 			const FKAggregateGeom& Geom = Body->AggGeom;
@@ -153,6 +171,11 @@ namespace
 				Shape.bApproximated = true;
 				Shapes.Add(Shape);
 			}
+			AddTriangles();
+		}
+		else
+		{
+			AddTriangles();
 		}
 		return Shapes;
 	}
@@ -368,6 +391,10 @@ FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& 
 			{
 				Line += TEXT("  # convex collision as its bounding box");
 			}
+			if (!First.Shape.Note.IsEmpty())
+			{
+				Line += TEXT("  # ") + First.Shape.Note;
+			}
 			Lines.Add(Line);
 			continue;
 		}
@@ -402,6 +429,10 @@ FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& 
 			if (P.Shape.bApproximated)
 			{
 				Line += TEXT("  # convex collision as its bounding box");
+			}
+			if (!P.Shape.Note.IsEmpty())
+			{
+				Line += TEXT("  # ") + P.Shape.Note;
 			}
 			Lines.Add(Line);
 		}

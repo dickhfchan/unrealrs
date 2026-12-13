@@ -1,0 +1,19 @@
+# floor, a 20 degree ramp up to a 100 cm platform ending in a ledge, floor beyond
+# cm, Unreal axes (x forward, y right, z up); faces wound so (c-a)x(b-a), Unreal's face normal, points down or in (back faces)
+v -600 -300 0
+v 0 -300 0
+v 0 300 0
+v -600 300 0
+v 274.7477 -300 100
+v 274.7477 300 100
+v 800 -300 100
+v 800 300 100
+v 800 -300 0
+v 800 300 0
+v 2600 -300 0
+v 2600 300 0
+f 1 2 3 4
+f 2 5 6 3
+f 5 7 8 6
+f 9 10 8 7
+f 9 11 12 10

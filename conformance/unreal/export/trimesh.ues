@@ -1,0 +1,16 @@
+# Recorder check of the level exporter's triangle meshes: procedural meshes
+# with complex collision (from the probes' OBJ files) are exported as `tris=`
+# with every collision triangle, then played. conformance/unreal/export/check.sh
+# runs the exported scene plus the lines after `export` in unrealrs and compares.
+set kill_z=-1000
+spawn Actor Ramp loc=0,0,0 rot=0,10,0 mesh=../probes/meshes/ramp20.obj collision=block
+spawn Actor Stairs loc=0,1000,0 scale=1,1,1.2 mesh=../probes/meshes/stairs.obj collision=block
+spawn Actor Terrain loc=0,2000,20 mesh=../probes/meshes/terrain.obj collision=block
+spawn Pawn Up loc=-400,0,100.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn Climber loc=-400,1000,100.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn Hiker loc=-400,2000,140 capsule=34,88 collision=block walk=0,0
+export
+input Up walk=1,0.15
+input Climber walk=1,0
+input Hiker walk=1,0
+run 180

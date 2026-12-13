@@ -1,0 +1,7 @@
+# a 30 degree slope falling toward +x, 1000 cm long, 800 wide, centred on the origin
+# cm, Unreal axes (x forward, y right, z up); faces wound so (c-a)x(b-a), Unreal's face normal, points down or in (back faces)
+v -433.0127 -400 250
+v 433.0127 -400 -250
+v 433.0127 400 -250
+v -433.0127 400 250
+f 1 2 3 4

@@ -1,0 +1,28 @@
+# Probe: projectiles and rigid bodies meeting static triangle meshes.
+# B*: bouncing projectiles on a 30 degree slope (meshes/slope30.obj), on bumpy
+# terrain (meshes/terrain.obj), and on a flat panel (meshes/panel.obj), one shot
+# up at the panel from below (do triangles block from behind?).
+# K*: rigid spheres and boxes dropped and thrown onto the slope, the terrain and a
+# floor of two triangles (tris=), one box landing across the floor's seam.
+set kill_z=-1000
+spawn Actor Slope loc=0,0,0 mesh=meshes/slope30.obj collision=block
+spawn Actor B1 loc=-200,0,265.470 radius=10 collision=block vel=0,0,0 bounce=0.6
+spawn Actor B2 loc=100,200,192.265 radius=10 collision=block vel=-200,0,0 bounce=0.8
+spawn Actor B3 loc=-300,-200,233.205 radius=10 collision=block vel=150,100,0 bounce=0.3
+spawn Actor K1 loc=-300,-100,191.026 radius=15 collision=block physics=true
+spawn Actor K2 loc=-250,100,187.432 box=20,20,20 collision=block physics=true friction=0.2
+spawn Actor K3 loc=-350,250,262.073 box=15,25,10 rot=10,20,30 collision=block physics=true
+spawn Actor Terrain loc=0,2000,0 mesh=meshes/terrain.obj collision=block
+spawn Actor B4 loc=-300,2000,150 radius=10 collision=block vel=300,0,0 bounce=0.5
+spawn Actor B5 loc=200,2100,200 radius=10 collision=block vel=0,0,0 bounce=0.7
+spawn Actor K4 loc=0,2150,120 box=20,20,20 rot=0,20,0 collision=block physics=true
+spawn Actor K5 loc=300,1900,100 radius=20 collision=block physics=true vel=100,50,0
+spawn Actor Panel loc=0,4000,300 mesh=meshes/panel.obj collision=block
+spawn Actor B6 loc=0,4000,100 radius=10 collision=block vel=0,0,600 gravity=0 bounce=0.5
+spawn Actor B7 loc=50,4050,500 radius=10 collision=block vel=0,0,0 bounce=0.5
+spawn Actor Floor loc=0,6000,0 tris=500,500,0;500,-500,0;-500,-500,0;-500,500,0;500,500,0;-500,-500,0 collision=block
+spawn Actor K6 loc=0,6000,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor K7 loc=-200,6200,20.01 box=20,20,20 collision=block physics=true vel=300,-150,0
+spawn Actor K8 loc=200,5800,80 radius=20 collision=block physics=true vel=-200,0,0
+spawn Actor B8 loc=-300,5700,60 radius=10 collision=block vel=200,300,0 bounce=0.5
+run 180

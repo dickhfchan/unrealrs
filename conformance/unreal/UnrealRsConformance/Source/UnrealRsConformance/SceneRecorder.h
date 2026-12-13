@@ -107,6 +107,10 @@ private:
 	 * with bAppend (`navdump`), adds them after a `# frame <n>` line. */
 	void DumpNavMesh(bool bAppend);
 	AActor* FindActor(const FString& Name) const;
+	/** Whether a `spawn` line makes a static triangle mesh (`mesh=<file.obj>` or `tris=`). */
+	static bool IsTriangleMeshSpawn(const TArray<FString>& Tokens);
+	/** `spawn Actor <Name> mesh=<file.obj>|tris=...`: a procedural mesh with collision (SceneRecorderMesh.cpp). */
+	bool SpawnTriangleMesh(const TArray<FString>& Tokens);
 	/** `spawn PhysicsConstraint <Name> ...` (SceneRecorderJoints.cpp). */
 	bool SpawnConstraint(const FString& Name, const TArray<FString>& Tokens);
 	/** Adds a ConstraintBroken event for each joint broken since the last frame. */

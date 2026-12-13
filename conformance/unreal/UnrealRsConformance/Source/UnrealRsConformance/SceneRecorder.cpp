@@ -492,6 +492,10 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	{
 		return SpawnConstraint(Name, Tokens);
 	}
+	if (IsTriangleMeshSpawn(Tokens))
+	{
+		return SpawnTriangleMesh(Tokens);
+	}
 
 	FVector Location = FVector::ZeroVector;
 	FVector Rotation = FVector::ZeroVector;

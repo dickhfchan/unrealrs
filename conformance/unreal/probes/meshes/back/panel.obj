@@ -1,0 +1,7 @@
+# a flat 400 x 400 cm panel
+# cm, Unreal axes (x forward, y right, z up); faces wound so (c-a)x(b-a), Unreal's face normal, points down or in (back faces)
+v -200 -200 0
+v 200 -200 0
+v 200 200 0
+v -200 200 0
+f 1 2 3 4

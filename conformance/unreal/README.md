@@ -66,6 +66,15 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   names a `UCharacterMovementComponent` property (`MaxAcceleration=500`, `Velocity=600,0,0`,
   `bOrientRotationToMovement=true`, `RotationRate=0,90,0` as pitch,yaw,roll, ...)
   sets it; unrealrs reads the same names.
+- `spawn Actor <Name> mesh=<file.obj> | tris=x,y,z;x,y,z;x,y,z;... [loc=] [rot=] [scale=]
+  [collision=] [object=]` (`SceneRecorderMesh.cpp`) is a static triangle mesh: an actor whose
+  root is a stock `UProceduralMeshComponent` (the engine's ProceduralMeshComponent plugin,
+  enabled in the `.uproject` and `Build.cs`) given the triangles with `CreateMeshSection(...,
+  bCreateCollision=true)`, `bUseComplexAsSimpleCollision` on (its default) and synchronous
+  cooking, so every query meets the triangles themselves, as unrealrs's `Shape::Mesh` does.
+  The OBJ file is read relative to the scene script, as unrealrs reads it (`v` and `f` lines,
+  faces cut into fans from their first corner, no change of axes or units). A
+  `mesh=` that does not end in `.obj` is still a stock static mesh asset (below).
 - `spawn PhysicsVolume <Name> box=x,y,z [loc=] [rot=] [bWaterVolume=true] [FluidFriction=]
   [TerminalVelocity=] [Priority=]` spawns a stock `APhysicsVolume` with those properties. A brush
   cannot be built while the game runs, so its `UBrushComponent` is given collision directly: the
@@ -174,8 +183,22 @@ see `docs/uasset.md`). The map must be loadable by the conformance project: an e
   with their other movement settings. `export/check.sh export/water.ues <dir>` checks it: a water
   volume turned 30° with its own `FluidFriction`, a dry one of higher `Priority` inside it and three
   swimmers match to 0.0001 cm for 150 frames, every event in its frame.
-- The collision of each shape is its response to the Pawn channel. What cannot be exported (meshes
-  with complex collision only, BSP brushes, landscapes, simulated actors with blocking shapes on
+- Meshes whose collision is their triangles (`LevelExporterMesh.cpp`): a static mesh whose body
+  setup uses complex as simple (`CTF_UseComplexAsSimple`), a static mesh with no simple collision
+  at all, and a `UProceduralMeshComponent` using complex as simple, are exported as `tris=` with
+  every collision triangle in the component's space, from the mesh's own
+  `GetPhysicsTriMeshData` (the triangles Unreal cooks its collision from), so the level keeps its
+  real geometry. A static mesh with no simple collision and the default trace flag is marked
+  `# complex collision only`: by the documented default trace flag, Unreal's simple queries
+  (movement sweeps) use simple collision only, so there it would not block movement. The
+  collision data lists each triangle with its last two corners the other way round from the
+  procedural mesh section it was made from, so the exporter swaps them back (observed:
+  `export/check.sh export/trimesh.ues`, a turned ramp, stairs scaled 1.2 high and terrain from
+  the probes' OBJ files, with three characters, matches to 0.17 cm over 180 frames, every event in
+  its frame; the 0.17 cm is the terrain walker's first floor check on the slope, as in
+  `mesh_walk.ues`). `export/check.sh export/trimesh.ues <dir>` checks it end to end (below).
+- The collision of each shape is its response to the Pawn channel. What cannot be exported (BSP
+  brushes, landscapes, simulated actors with blocking shapes on
   components other than their root) is listed in comments at the end.
 
 The recorder's `export` command writes the scene being replayed the same way, to the path given as
@@ -419,6 +442,18 @@ true, `bRadialDamageVelChange` false, `DamageFalloff` 1) unless a lane sets a pr
 | `damage_radial.ues` | radius 500 at distances 100–520; inner/outer radii with minimum damage, falloff 2 and 0.5; full damage; overlap-only, static, ignore-collision and `WorldDynamic` shapes; blockers on the visibility and pawn channels; causers, ignored actors, actors that cannot be damaged in the way; impulses on bodies; characters just beyond the outer radius with and without a minimum | only shapes of a non-static object type that block or overlap the prevention channel and overlap the sphere (not just touching) are found; each is traced from the origin to its centre on the prevention channel: if its own shape is hit first the distance is to that point, if nothing is hit to its centre, and if anything else blocks it takes nothing (causers and ignored actors do not block, actors that cannot be damaged do; characters block the pawn channel, not visibility); damage = min + (base − min) × ((outer − d) / (outer − inner))^falloff, 1 inside the inner radius and 0 beyond the outer, so a shape reaching into the sphere whose point is beyond still takes the minimum; the type's `DamageFalloff` is ignored; full damage gives the base damage to every hit within the radius; bodies get `AddRadialImpulse(origin, outer radius, DamageImpulse, linear)` toward their centre, a velocity change with `bRadialDamageVelChange` |
 | `damage_impulse.ues` | character impulses along, up, as velocity changes, radial (linear, constant, out of reach), on a falling character, two in a frame, with `Mass` 50; walking characters given 1–200 cm/s up at gravity scales 1, 0.5 and 0; bodies pushed in the air | a character's impulse is divided by `Mass` unless it is a velocity change, added up over the frame and applied at the start of its next tick, before braking; a radial impulse points from the origin to the character's location and is nothing beyond the radius; a walking character still rising once a frame of gravity is taken off starts falling (16.4 cm/s up does, 16.3 does not; 8.3 and 8.1 at half gravity; 0.1 with none), otherwise its vertical speed is dropped |
 
+### Triangle meshes
+
+Static triangle meshes (`mesh=<file.obj>`, `tris=`), recorded as `UProceduralMeshComponent`s using
+their triangles as simple collision (`SceneRecorderMesh.cpp`). The OBJ files are in
+`probes/meshes/` (faces up) and `probes/meshes/back/` (the same, every face turned over).
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `mesh_walk.ues` | stock-sized characters walking straight, diagonally and slowly over a two-triangle floor (across its seam), up a 20° ramp onto a platform and off its 100 cm ledge, into a 50° ramp, up six 20 cm steps and down six 15 cm ones, over bumpy terrain on a 50 cm grid, through, beside and along the rim of a 60 cm pit | as on boxes: the floor gap, slopes, step-ups, perching on edges and ledges follow the same rules, each triangle a face of its own; a capsule against an edge between two triangles meets the edge (the hit's normal is between their faces) |
+| `mesh_bounce.ues` | bouncing projectiles on a 30° slope, terrain and a flat panel (one shot up at it from below); rigid spheres and boxes dropped, thrown and slid on the slope, the terrain and a two-triangle floor, one landing across the seam | projectiles bounce off triangles as off box faces, from either side; bodies rest and roll on them |
+| `mesh_back_walk.ues`, `mesh_back_bounce.ues` | the same scenes with every triangle facing down or in | a triangle a, b, c faces along (c − a) × (b − a): that is the `ImpactNormal` Unreal reports (and points down here). Casts meet a triangle from either side, but a character judges whether it can walk on a hit by its `ImpactNormal`: a ramp facing down blocks it as a wall, and a step-up onto stairs facing down fails, while a floor facing down is walked on (the floor check's line trace finds it, its normal toward the tracer). Rigid bodies fall through triangles facing away from them |
+
 ## Results against UE 5.8.4
 
 Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
@@ -537,6 +572,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
+| `probes/mesh_walk.ues` | 0.33 cm | the terrain lanes `T1`–`T3`, 0.12 cm from their first floor check on the slope (started 8 cm above it) and up to 0.33 by the end; every other lane within 0.07 cm (`S2`, slow on the stairs), most within 0.001; events differ in 3 frames (when two hikers brush) |
+| `probes/mesh_bounce.ues` | 1207 cm | `B3` and `B1`, projectiles whose bounces die out on the 30° slope: unrealrs slows them to a stop on the slope, Unreal lets them slide down it (open difference 12, not particular to meshes); `K1` 242 cm, a ball rolling down the slope 8% slower in Unreal than on a box slope (`rigid_spheres.ues` `SlopeBall` matches); `K4` 42, a box landing on terrain; `K6` 2.4, a box landing flat across the seam; every other lane within 0.1 cm |
+| `probes/mesh_back_walk.ues` | 1061 cm | the terrain lanes, whose walkers stall and slide on faces turned over; `R1`/`R3` 4.7 and 9.9 cm pressed against the ramp; every other lane within 0.05 cm |
+| `probes/mesh_back_bounce.ues` | 1207 cm | as `mesh_bounce.ues` for the projectiles; the bodies fall through as in Unreal (`K3` 45 cm, `K7` 77 cm on the way, turned by the contacts they still meet) |
 | `probes/swim_jump.ues` | 174 cm | `Adeep` 174 (leaves the water at 420 cm/s in Unreal) and `Aupm20` 155 (steps out onto the ledge below the surface), open difference 8; `Aup03` 19.4 (steps while rising at the surface); every other lane 0.0004 cm or less; events differ in 52 frames (hits at the ledges) |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
@@ -805,3 +844,13 @@ Open differences:
      Unreal (`Rep`); `RepulsionForce`, the touch forces and `bScalePushForceToVelocity` showed
      no effect and are read but unused;
    - hit events for simulated bodies' own contacts are not recorded.
+12. **Triangle meshes.** Characters on meshes facing up match to 0.33 cm (`mesh_walk.ues`).
+   Left open:
+   - a ball rolling down a mesh slope rolls 8% slower in Unreal than down a box slope, and boxes
+     landing on terrain or across a seam turn differently (`mesh_bounce.ues` `K1`, `K4`, `K6`);
+     a body's contacts with a mesh are the deepest triangle's merged with those of triangles
+     touched along nearly the same normal, which is not measured;
+   - a bouncing projectile whose bounces die out on a slope slides down it in Unreal and stops
+     in unrealrs (`B1`, `B3`); this is the projectile slide, not the mesh;
+   - which triangle's face is reported at an edge two triangles share is fitted from one stair
+     edge; walking on terrain facing down, which way characters stall and slide differs.

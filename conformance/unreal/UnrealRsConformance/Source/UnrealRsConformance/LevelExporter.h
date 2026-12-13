@@ -22,7 +22,9 @@ class UWorld;
  *   `add` per shape. Simulated bodies get `physics=true` with their velocities
  *   and damping when they are one shape.
  * Collision is the response to the Pawn channel: block, overlap or ignore.
- * Anything left out (BSP brushes, landscapes, complex-only meshes, ...) is
+ * Meshes whose collision is their triangles (complex as simple, or no simple
+ * collision at all) are exported as `tris=` (LevelExporterMesh.cpp).
+ * Anything left out (BSP brushes, landscapes, ...) is
  * listed as a comment at the end.
  */
 namespace UnrealRsLevelExporter
@@ -34,4 +36,13 @@ namespace UnrealRsLevelExporter
 	 */
 	FString Export(UWorld* World, const TSet<const AActor*>& Skip, const TMap<const AActor*, FString>& Names,
 		TMap<const AActor*, FString>* OutNames = nullptr);
+
+	/**
+	 * `tris=x,y,z;...` (every collision triangle, in the component's own space)
+	 * for a static or procedural mesh whose collision is its triangles: one that
+	 * uses complex collision as simple, or one with no simple collision
+	 * (`bHasSimple` false; `OutNote` then says that Unreal's simple queries
+	 * would not meet it). Empty otherwise. In LevelExporterMesh.cpp.
+	 */
+	FString MeshTriangles(const class UPrimitiveComponent* Component, bool bHasSimple, FString& OutNote);
 }

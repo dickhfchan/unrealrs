@@ -94,6 +94,21 @@ macro. The release binary is about 0.5 MB.
   collision between the two bodies; angular velocity and orientation drives. Solved in the contact
   iterations, with Unreal's inertia conditioning and projection, as measured in UE 5.8.4
   (`conformance/unreal/probes/joint_*.ues`).
+- Static triangle meshes, the "complex collision used as simple" of static geometry
+  (`Shape::Mesh`, `TriMesh`; `mesh=<file.obj>` or `tris=x,y,z;...` in the scene script):
+  triangles kept in a bounding volume hierarchy, read from Wavefront OBJ (`v`/`f` lines,
+  polygons cut into fans, cm, Unreal's axes, placed by the actor's transform; read beside
+  the script, and only where file access is allowed, as for `save`/`load`). Traces,
+  sphere, box and capsule sweeps, overlaps and penetration test the triangles near the
+  query, each as a flat hull; a hit reports the triangle (`Hit::face`: Unreal's
+  `FaceIndex` and its face normal), so characters walk, step and perch on mesh floors,
+  ramps, stairs and terrain, and see the edges between triangles. Bodies touching a mesh
+  merge the contacts of the triangles they rest across. A triangle `a, b, c` faces along
+  `(c - a) x (b - a)`, as UE 5.8.4 reports it: casts meet it from either side, but
+  characters walk and rigid bodies rest only on its front. A mesh blocks or overlaps but
+  never moves under physics or sweeps, as in Unreal. Characters walking over mesh floors,
+  ramps, stairs, terrain and pits match UE 5.8.4 to 0.33 cm; the level exporter writes
+  meshes whose collision is their triangles as `tris=` (`conformance/unreal/probes/mesh_*.ues`).
 - Begin/end overlap events between any shape pair, and hit events for blocked moves, reported in
   the frames UE 5.8.4 reports them (`conformance/unreal/probes/events.ues`).
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,
@@ -206,7 +221,7 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, air control, walking, falling, floors, ledges (`bCanWalkOffLedges`, `PerchRadiusThreshold`, `PerchAdditionalHeight`), standing on edges, moving and turning bases, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, overlap and hit events, crouching, where a blocked move stops, and navigation: navmesh polygons, paths and AI movement. Behaviour learned from
+  acceleration and braking, air control, walking, falling, floors, ledges (`bCanWalkOffLedges`, `PerchRadiusThreshold`, `PerchAdditionalHeight`), standing on edges, moving and turning bases, step-up and KillZ, walking and bouncing on static triangle meshes, turning to face the input, bouncing and sliding projectiles, rigid bodies, overlap and hit events, crouching, where a blocked move stops, and navigation: navmesh polygons, paths and AI movement. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
@@ -221,6 +236,11 @@ not "a drop-in replacement for Unreal".
   emulated only as far as recordings show it (a character ticks after what it has stood on).
   Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings, but there is
   no separate braking friction (`bUseSeparateBrakingFriction`).
+- Triangle meshes are static only (no simulated or swept meshes), have no per-triangle
+  materials, and a body touching one uses the deepest triangle's contacts merged with those
+  of triangles along the same normal; a ball rolls down a mesh slope 8% faster than in UE
+  5.8.4 (open difference 12 in `conformance/unreal/README.md`). OBJ files give positions and
+  faces only (no groups, materials, or axis or unit conversion).
 - Bounces use one restitution and one friction factor, and a ball whose bounces die out slides to a stop;
   there is no rolling or angular motion.
 - Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`; tick prerequisites are not
@@ -253,5 +273,8 @@ not "a drop-in replacement for Unreal".
    frame (`single_convex.ues` `Wedge`).
 5. Swimming at a wall: which moves step up rather than slide for a few swimmers swimming up, and
    leaving the water at a ledge from deep water (open difference 8).
-6. Navigation: one watershed tie in a corner of `nav_regions` (open difference 9), and Unreal's
+6. Triangle meshes: bodies' contacts with meshes (a ball rolling down a mesh slope, boxes
+   landing on terrain), and projectiles sliding down slopes after their bounces die out
+   (open difference 12).
+7. Navigation: one watershed tie in a corner of `nav_regions` (open difference 9), and Unreal's
    time-sliced tile rebuilds.
