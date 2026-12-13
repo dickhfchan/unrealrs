@@ -2157,6 +2157,10 @@ impl World {
                             | "FindPlayerStart"
                             | "BeginPlay"
                             | "Tick"
+                            | "BTActive"
+                            | "BTLog"
+                            | "ServiceTick"
+                            | "TargetPerceptionUpdated"
                     )
                 })
                 .map(|e| json_str(&e.message))

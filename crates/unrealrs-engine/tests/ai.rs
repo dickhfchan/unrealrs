@@ -92,3 +92,218 @@ fn gameplay_focus_outranks_the_move_and_a_cleared_focus_leaves_the_pawn_as_it_is
         Some(FocusTarget::Point(p)) if p.equals(Vector::new(2000.0, 0.0, 10.0), 1.0)
     ));
 }
+
+fn events(out: &[String], kinds: &[&str]) -> Vec<String> {
+    out.iter()
+        .filter_map(|l| l.split("] ").nth(1))
+        .filter(|e| kinds.iter().any(|k| e.starts_with(k)))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Lines of `out` with the frame they were logged in.
+fn framed(out: &[String], kind: &str) -> Vec<(u64, String)> {
+    out.iter()
+        .filter_map(|l| {
+            let (head, msg) = l.split_once("] ")?;
+            let frame = head
+                .trim_start_matches("[frame")
+                .split_whitespace()
+                .next()?;
+            if !msg.starts_with(kind) {
+                return None;
+            }
+            Some((frame.parse().ok()?, msg.to_string()))
+        })
+        .collect()
+}
+
+const BOT: &str = "spawn Pawn Bot loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+                   blackboard BB Alert:bool Goal:vector Target:object Count:int Speed:float Note:string\n";
+
+#[test]
+fn a_selector_runs_children_until_one_succeeds_and_the_root_starts_again() {
+    let (_, out) = scene(&format!(
+        "{BOT}tree T blackboard=BB\n\
+         selector\n\
+         \x20 sequence\n\
+         \x20   log name=A\n\
+         \x20   finish failed\n\
+         \x20   log name=Never\n\
+         \x20 sequence\n\
+         \x20   log name=B\n\
+         \x20   wait 0.1\n\
+         end\n\
+         runtree Bot T\n\
+         run 20\n"
+    ));
+    let logs = events(&out, &["BTLog"]);
+    assert_eq!(
+        &logs[..4],
+        ["BTLog Bot A", "BTLog Bot B", "BTLog Bot A", "BTLog Bot B"]
+    );
+    assert!(!logs.iter().any(|l| l.contains("Never")));
+    assert!(events(&out, &["BTActive Bot Wait"]).len() >= 2, "{out:?}");
+}
+
+#[test]
+fn observer_aborts_take_over_and_give_back_the_branch() {
+    let (_, out) = scene(&format!(
+        "{BOT}tree T blackboard=BB\n\
+         selector\n\
+         \x20 @blackboard Alert isset abort=both\n\
+         \x20 wait 10 name=Alarm\n\
+         \x20 @blackboard Count >= 3 abort=self inverse=true\n\
+         \x20 wait 10 name=Calm\n\
+         \x20 wait 10 name=Last\n\
+         end\n\
+         runtree Bot T\n\
+         run 5\n\
+         bbset Bot Alert true\n\
+         run 5\n\
+         bbset Bot Alert false\n\
+         run 5\n\
+         bbset Bot Count 3\n\
+         run 5\n"
+    ));
+    assert_eq!(
+        events(&out, &["BTActive"]),
+        [
+            "BTActive Bot Calm",
+            "BTActive Bot Alarm",
+            "BTActive Bot Calm",
+            "BTActive Bot Last"
+        ]
+    );
+}
+
+#[test]
+fn cooldown_loop_time_limit_and_force_success_shape_the_flow() {
+    let (_, out) = scene(&format!(
+        "{BOT}tree T blackboard=BB\n\
+         sequence\n\
+         \x20 @loop 3\n\
+         \x20 log name=L\n\
+         \x20 @forcesuccess\n\
+         \x20 finish failed\n\
+         \x20 @cooldown 1\n\
+         \x20 log name=Cool\n\
+         \x20 @timelimit 0.25\n\
+         \x20 wait 5 name=Limited\n\
+         end\n\
+         runtree Bot T\n\
+         run 120\n"
+    ));
+    let logs = framed(&out, "BTLog");
+    // Loop runs L three times in one go; Cool runs, then is cooling down
+    // when the sequence comes round again a quarter second later.
+    assert_eq!(
+        logs.iter()
+            .take(4)
+            .map(|(_, l)| l.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "BTLog Bot L",
+            "BTLog Bot L",
+            "BTLog Bot L",
+            "BTLog Bot Cool"
+        ]
+    );
+    let cools: Vec<u64> = logs
+        .iter()
+        .filter(|(_, l)| l.ends_with("Cool"))
+        .map(|&(f, _)| f)
+        .collect();
+    assert!(cools.len() >= 2);
+    assert!(cools[1] - cools[0] >= 60, "{cools:?}");
+    let limited = framed(&out, "BTActive Bot Limited");
+    assert!(limited.len() >= 2, "{out:?}");
+}
+
+#[test]
+fn a_parallel_runs_its_background_while_the_main_task_moves() {
+    let (s, out) = scene(&format!(
+        "spawn Pawn Target loc=600,400,90.15 capsule=34,88 collision=block walk=0,0\n\
+         {BOT}tree T blackboard=BB\n\
+         sequence\n\
+         \x20 parallel\n\
+         \x20   moveto Goal acceptance=10\n\
+         \x20   sequence\n\
+         \x20     log name=Tick\n\
+         \x20     wait 0.2\n\
+         \x20 rotate Target\n\
+         \x20 wait 100 name=Done\n\
+         end\n\
+         runtree Bot T\n\
+         bbset Bot Goal 400,0,0\n\
+         bbset Bot Target Target\n\
+         run 150\n"
+    ));
+    assert!(
+        events(&out, &["MoveCompleted Bot Success"]).len() == 1,
+        "{out:?}"
+    );
+    assert!(events(&out, &["BTLog Bot Tick"]).len() >= 3, "{out:?}");
+    assert!(events(&out, &["BTActive Bot Done"]).len() == 1, "{out:?}");
+    // It faces the target (within 10 degrees) and the rotate focus is gone.
+    let target = s.world.location(s.world.find_actor("Target").expect("t"));
+    let at = s.world.location(s.world.find_actor("Bot").expect("bot"));
+    let want = (target.y - at.y).atan2(target.x - at.x).to_degrees();
+    assert!((yaw(&s, "Bot") - want).abs() <= 10.0, "{}", yaw(&s, "Bot"));
+    let id = s.world.find_actor("Bot").expect("bot");
+    let ai = s.world.component::<AIControllerComponent>(id).expect("ai");
+    assert_eq!(ai.focus(FocusPriority::Gameplay), None);
+}
+
+struct Latent;
+
+impl bt::BTTask for Latent {
+    fn execute(&mut self, cx: &mut bt::BTContext) -> bt::NodeResult {
+        cx.log("Latent started");
+        bt::NodeResult::InProgress
+    }
+}
+
+#[test]
+fn rust_tasks_finish_later_and_service_deviation_is_seeded() {
+    let run = |seed: u64| {
+        let mut s = Session::new(World::new);
+        s.ai.register_task("Latent", || Box::new(Latent));
+        let (out, err) = s.run_script(&format!(
+            "{FLOOR}{BOT}tree T blackboard=BB\n\
+             sequence\n\
+             \x20 +log interval=0.2 deviation=0.1\n\
+             \x20 task Latent\n\
+             \x20 log name=After\n\
+             end\n\
+             runtree Bot T seed={seed}\n\
+             run 60\n"
+        ));
+        assert_eq!(err, None, "{out:?}");
+        (s, framed(&out, "ServiceTick"))
+    };
+    let (mut s, ticks) = run(7);
+    assert_eq!(ticks, run(7).1);
+    assert_ne!(ticks, run(8).1);
+    assert!(ticks.len() >= 3, "{ticks:?}");
+    let id = s.world.find_actor("Bot").expect("bot");
+    let active = s
+        .world
+        .component::<bt::BehaviorTreeComponent>(id)
+        .and_then(|b| b.active_task().map(str::to_string));
+    assert_eq!(active.as_deref(), Some("Latent1"));
+    bt::finish_latent_task(&mut s.world, id, true);
+    let (out, _) = s.run_script("run 1\n");
+    assert!(events(&out, &["BTLog Bot After"]).len() == 1, "{out:?}");
+}
+
+#[test]
+fn tree_text_errors_name_the_line() {
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script("tree T\nwait 1\nend\n");
+    assert!(err.is_some_and(|e| e.contains("root must be a composite")));
+    let (_, err) = s.run_script("tree T\nsequence\n  @bogus\n  wait 1\nend\n");
+    assert!(err.is_some_and(|e| e.contains("line 2") && e.contains("@bogus")));
+    let (_, err) = s.run_script("tree T\nsequence\n  run Missing\nend\n");
+    assert!(err.is_some_and(|e| e.contains("Missing")));
+}

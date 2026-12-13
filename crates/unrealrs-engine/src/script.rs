@@ -14,7 +14,8 @@ use crate::trimesh::TriMesh;
 use crate::world::World;
 
 /// Reference text for the script language.
-pub const HELP: &str = "\
+pub const HELP: &str = concat!(
+    "\
 One command per line; # starts a comment.
     set gravity_z=<cm/s2> kill_z=<cm>
     gamemode <Class> [pawn=<Class>] [delayedstart=true]
@@ -139,6 +140,23 @@ One command per line; # starts a comment.
                          controller's control rotation looks there and the pawn turns
                          to its yaw (unless bUseControllerRotationYaw=false)
     clearfocus <Name> [priority=...]    ClearFocus
+    blackboard <BB> [parent=<BB>] <Key>:<type> ...   a blackboard asset; types bool, int,
+                         float, vector, rotator, object, name, string, enum(A|B|C)
+    tree <Tree> [blackboard=<BB>] ... end    a behaviour tree, one node a line:
+",
+    crate::tree_help!(),
+    "    runtree <Name> <Tree> [seed=<n>]   RunBehaviorTree on an ai=true pawn, with a blackboard
+                         for the tree's; frames list \"BTActive <Pawn> <Task>\" when the
+                         running task changes; seed draws the random deviations
+    stoptree <Name>      StopTree
+    bbset <Name> <Key> <value>   set a key (an actor by name, x,y,z, none to clear)
+    bbclear <Name> <Key>         ClearValue
+    perception <Name> sight [SightRadius=] [LoseSightRadius=] [PeripheralVisionAngleDegrees=]
+          [AutoSuccessRangeFromLastSeenLocation=] [MaxAge=]
+    perception <Name> hearing [HearingRange=] [MaxAge=]
+                         give an ai=true pawn's controller a perception sense; frames
+                         list \"TargetPerceptionUpdated <Name> <Target> <Sense> Sensed|Lost\"
+    noise <Instigator> [loc=x,y,z] [loudness=] [range=<cm>] [tag=]   ReportNoiseEvent
     navdump              print the navmesh's polygons, by tile
     tags register <Tag> ...              make gameplay tags (and their parents) valid
     tags add|remove|addleaf <Actor> <Tag> ...   change an actor's gameplay tags
@@ -157,7 +175,8 @@ One command per line; # starts a comment.
     dump                             print world state as JSON
     save <file> | load <file>        scene JSON; load only before the first run
     reset                            start again with an empty world
-";
+"
+);
 
 /// Why a triangle mesh cannot move or simulate.
 const MESH_STATIC: &str =
@@ -180,6 +199,15 @@ pub struct Session {
     pub frame_log: Option<Vec<String>>,
     /// How many of the world's events earlier frames of `frame_log` listed.
     events_logged: usize,
+    /// Blackboards and behaviour trees defined so far, and the Rust tasks and
+    /// services trees may use (register them here before running a script).
+    pub ai: crate::bt::AILibrary,
+    /// A `tree` being read: its name, blackboard and lines so far.
+    tree_block: Option<(
+        String,
+        Option<std::rc::Rc<crate::blackboard::BlackboardData>>,
+        Vec<String>,
+    )>,
 }
 
 struct Args<'a> {
@@ -339,6 +367,8 @@ impl Session {
             base_dir: None,
             frame_log: None,
             events_logged: 0,
+            ai: crate::bt::AILibrary::default(),
+            tree_block: None,
         }
     }
 
@@ -374,6 +404,9 @@ impl Session {
 
     /// Runs one command and returns the lines it printed.
     pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        if self.tree_block.is_some() {
+            return self.tree_line(line);
+        }
         let line = line.split('#').next().unwrap_or("").trim();
         if let Some(text) = line.strip_prefix("hud") {
             if text.is_empty() || text.starts_with(char::is_whitespace) {
@@ -459,6 +492,72 @@ impl Session {
             }
             ("focus", [name, target]) => self.focus(name, Some(target), &args)?,
             ("clearfocus", [name]) => self.focus(name, None, &args)?,
+            ("blackboard", [name, keys @ ..]) => self.blackboard(name, keys, &args)?,
+            ("tree", [name]) => {
+                let mut bb = None;
+                for &(k, v) in &args.pairs {
+                    match k {
+                        "blackboard" => {
+                            bb = Some(
+                                self.ai
+                                    .blackboard(v)
+                                    .ok_or_else(|| format!("no blackboard '{v}'"))?,
+                            )
+                        }
+                        _ => return Err(format!("unknown tree option '{k}'")),
+                    }
+                }
+                self.tree_block = Some((name.to_string(), bb, Vec::new()));
+            }
+            ("runtree", [name, tree]) => {
+                let id = self.find(name)?;
+                let tree = self
+                    .ai
+                    .tree(tree)
+                    .ok_or_else(|| format!("no tree '{tree}'"))?;
+                let mut seed = 1;
+                for &(k, v) in &args.pairs {
+                    match k {
+                        "seed" => {
+                            seed = v
+                                .parse()
+                                .map_err(|_| format!("seed: expected a whole number, got '{v}'"))?
+                        }
+                        _ => return Err(format!("unknown runtree option '{k}'")),
+                    }
+                }
+                crate::bt::run_behavior_tree(&mut self.world, id, tree, seed)?;
+            }
+            ("stoptree", [name]) => {
+                args.no_pairs()?;
+                let id = self.find(name)?;
+                crate::bt::stop_behavior_tree(&mut self.world, id);
+            }
+            ("bbset", [name, key, value]) => {
+                args.no_pairs()?;
+                let id = self.find(name)?;
+                let world = &self.world;
+                let bb = world
+                    .component::<crate::blackboard::BlackboardComponent>(id)
+                    .ok_or_else(|| format!("'{name}' has no blackboard (runtree gives one)"))?;
+                let v = bb.parse_value(world, key, value)?;
+                if let Some(bb) = self
+                    .world
+                    .component_mut::<crate::blackboard::BlackboardComponent>(id)
+                {
+                    bb.set_value(key, v)?;
+                }
+            }
+            ("bbclear", [name, key]) => {
+                args.no_pairs()?;
+                let id = self.find(name)?;
+                self.world
+                    .component_mut::<crate::blackboard::BlackboardComponent>(id)
+                    .ok_or_else(|| format!("'{name}' has no blackboard (runtree gives one)"))?
+                    .clear_value(key)?;
+            }
+            ("perception", [name, sense]) => self.perception(name, sense, &args)?,
+            ("noise", [name]) => self.noise(name, &args)?,
             ("move", [name, delta]) => out.extend(self.move_actor(name, delta, &args)?),
             ("damage" | "pointdamage" | "radialdamage", positional) => {
                 crate::damage::command(&mut self.world, command, positional, &args.pairs)?
@@ -524,6 +623,8 @@ impl Session {
                 args.no_pairs()?;
                 self.world = (self.make_world)();
                 self.events_reported = 0;
+                self.ai.trees.clear();
+                self.ai.blackboards.clear();
             }
             _ => return Err(format!("bad command: '{line}'")),
         }
@@ -1025,6 +1126,128 @@ impl Session {
             }
         }
         crate::ai::move_to(&mut self.world, id, request)?;
+        Ok(())
+    }
+
+    /// `perception <Pawn> sight|hearing [<config property>=...]`.
+    fn perception(&mut self, name: &str, sense: &str, args: &Args) -> Result<(), String> {
+        use crate::perception::{AIPerceptionComponent, HearingConfig, SightConfig};
+        let id = self.find(name)?;
+        if self.world.component::<AIControllerComponent>(id).is_none() {
+            return Err(format!(
+                "'{name}' has no AI controller (spawn it with ai=true)"
+            ));
+        }
+        let (mut sight, mut hearing) = match self.world.component::<AIPerceptionComponent>(id) {
+            Some(p) => (p.sight, p.hearing),
+            None => (None, None),
+        };
+        match sense {
+            "sight" => {
+                let mut c = SightConfig::default();
+                for &(k, v) in &args.pairs {
+                    let n = number(k, v)?;
+                    match k {
+                        "SightRadius" => c.sight_radius = n,
+                        "LoseSightRadius" => c.lose_sight_radius = n,
+                        "PeripheralVisionAngleDegrees" => c.peripheral_vision_angle = n,
+                        "AutoSuccessRangeFromLastSeenLocation" => c.auto_success_range = n,
+                        "MaxAge" => c.max_age = n,
+                        _ => return Err(format!("perception sight: unknown setting '{k}'")),
+                    }
+                }
+                sight = Some(c);
+            }
+            "hearing" => {
+                let mut c = HearingConfig::default();
+                for &(k, v) in &args.pairs {
+                    let n = number(k, v)?;
+                    match k {
+                        "HearingRange" => c.hearing_range = n,
+                        "MaxAge" => c.max_age = n,
+                        _ => return Err(format!("perception hearing: unknown setting '{k}'")),
+                    }
+                }
+                hearing = Some(c);
+            }
+            _ => {
+                return Err(format!(
+                    "perception: expected sight or hearing, got '{sense}'"
+                ))
+            }
+        }
+        match self.world.component_mut::<AIPerceptionComponent>(id) {
+            Some(p) => {
+                p.sight = sight;
+                p.hearing = hearing;
+            }
+            None => {
+                let mut p = AIPerceptionComponent::default();
+                p.sight = sight;
+                p.hearing = hearing;
+                self.world.add_component(id, p);
+            }
+        }
+        Ok(())
+    }
+
+    /// `noise <Instigator> [loc=] [loudness=] [range=] [tag=]`.
+    fn noise(&mut self, name: &str, args: &Args) -> Result<(), String> {
+        let id = self.find(name)?;
+        let mut noise = crate::perception::NoiseEvent {
+            location: self.world.location(id),
+            loudness: 1.0,
+            instigator: Some(id),
+            max_range: 0.0,
+            tag: String::new(),
+        };
+        for &(k, v) in &args.pairs {
+            match k {
+                "loc" => noise.location = vec3(k, v)?,
+                "loudness" => noise.loudness = number(k, v)?,
+                "range" => noise.max_range = number(k, v)?,
+                "tag" => noise.tag = v.to_string(),
+                _ => return Err(format!("unknown noise option '{k}'")),
+            }
+        }
+        crate::perception::report_noise_event(&mut self.world, noise);
+        Ok(())
+    }
+
+    /// A line inside `tree ... end`.
+    fn tree_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        if line.split('#').next().unwrap_or("").trim() != "end" {
+            if let Some((_, _, lines)) = &mut self.tree_block {
+                lines.push(line.to_string());
+            }
+            return Ok(Vec::new());
+        }
+        let Some((name, bb, lines)) = self.tree_block.take() else {
+            return Ok(Vec::new());
+        };
+        let tree = crate::bt::BehaviorTree::parse(&name, bb, &lines, &self.ai)?;
+        self.ai.add_tree(tree);
+        Ok(Vec::new())
+    }
+
+    /// `blackboard <Name> [parent=<BB>] Key:type ...`.
+    fn blackboard(&mut self, name: &str, keys: &[&str], args: &Args) -> Result<(), String> {
+        let mut parent = None;
+        for &(k, v) in &args.pairs {
+            match k {
+                "parent" => {
+                    parent = Some(
+                        self.ai
+                            .blackboard(v)
+                            .ok_or_else(|| format!("no blackboard '{v}'"))?,
+                    )
+                }
+                _ => return Err(format!("unknown blackboard option '{k}'")),
+            }
+        }
+        let keys = crate::blackboard::BlackboardData::parse_keys(keys)?;
+        let data = crate::blackboard::BlackboardData::new(name, parent.as_deref(), keys)?;
+        self.ai.add_blackboard(data);
         Ok(())
     }
 

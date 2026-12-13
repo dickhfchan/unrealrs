@@ -9,6 +9,8 @@
 //! Clean-room: written from Unreal's public documentation, not its source.
 
 pub mod ai;
+pub mod blackboard;
+pub mod bt;
 pub mod camera;
 mod collision;
 mod constraints;
@@ -19,6 +21,7 @@ pub mod input;
 mod mass;
 pub mod nav;
 pub mod nav_areas;
+pub mod perception;
 mod physics;
 pub mod realtime;
 pub mod script;
