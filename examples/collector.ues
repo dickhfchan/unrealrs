@@ -1,0 +1,43 @@
+# Collector: a small sample game for `unrealrs play examples/collector.ues`.
+# Collect every coin before the clock runs out. A turret in the far corner
+# fires bolts at you (-1 point each); falling off costs a point too. Coins on
+# the step need a jump; the lift carries you up to the ledge's coin.
+# Game logic: crates/unrealrs-cli/src/collector.rs (Pickup, MovingPlatform,
+# HazardLauncher, CollectorGame).
+set kill_z=-100000
+
+# The arena: a 30 m square floor whose top is at z 0, walled in.
+spawn Actor Floor loc=0,0,-50 box=1500,1500,50 collision=block tag=color:4b6b4f
+spawn Actor WallN loc=1550,0,100 box=50,1600,100 collision=block tag=color:707784
+spawn Actor WallS loc=-1550,0,100 box=50,1600,100 collision=block tag=color:707784
+spawn Actor WallE loc=0,1550,100 box=1500,50,100 collision=block tag=color:707784
+spawn Actor WallW loc=0,-1550,100 box=1500,50,100 collision=block tag=color:707784
+spawn Actor Step loc=0,1000,30 box=150,400,30 collision=block tag=color:8a7a5a
+spawn Actor Ledge loc=-700,1150,150 box=200,300,150 collision=block tag=color:8a7a5a
+spawn Actor Ramp loc=900,900,0 convex=-200,-200,0;200,-200,0;-200,200,0;200,200,0;200,-200,120;200,200,120 collision=block tag=color:8a7a5a
+
+# The player: third-person, turning to face where it walks, the camera on a
+# spring arm turned by the mouse.
+spawn Pawn Player loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 player=true bOrientRotationToMovement=true bUseControllerRotationYaw=false RotationRate=0,720,0 AirControl=0.35
+camera Player arm=450 loc=0,0,60 pawncontrol=true
+inputdefaults Player
+input Player control=-15,0,0
+
+# Moving platforms: a lift up to the ledge and a slider.
+spawn MovingPlatform Lift loc=-700,600,15 box=150,150,15 collision=block Offset=0,0,270 Period=6 tag=color:c0a040
+spawn MovingPlatform Slider loc=-900,-300,15 box=120,120,15 collision=block Offset=0,-900,0 Period=7 tag=color:c0a040
+
+# The turret.
+spawn HazardLauncher Turret loc=1200,-1200,60 box=40,40,60 collision=block Interval=2.5 Speed=900 Range=2500 tag=color:a03030
+
+# Coins.
+spawn Pickup Coin1 loc=300,0,60 radius=25 tag=color:ffd040
+spawn Pickup Coin2 loc=550,0,60 radius=25 tag=color:ffd040
+spawn Pickup Coin3 loc=800,0,60 radius=25 tag=color:ffd040
+spawn Pickup StepCoin loc=0,900,120 radius=25 Points=2 tag=color:ffd040
+spawn Pickup LedgeCoin loc=-700,1150,360 radius=25 Points=3 tag=color:ffd040
+spawn Pickup RampCoin loc=1000,900,180 radius=25 Points=2 tag=color:ffd040
+spawn Pickup SliderCoin loc=-900,-1100,110 radius=25 tag=color:ffd040
+spawn Pickup CornerCoin loc=-1300,-1300,60 radius=25 tag=color:ffd040
+
+spawn CollectorGame Game TimeLimit=90

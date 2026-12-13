@@ -10,8 +10,8 @@ use unrealrs_engine::World;
 
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
 
-pub fn serve(allow_fs: bool) -> ExitCode {
-    let mut session = Session::new(World::new);
+pub fn serve(allow_fs: bool, make_world: fn() -> World) -> ExitCode {
+    let mut session = Session::new(make_world);
     session.allow_fs = allow_fs;
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -127,7 +127,7 @@ fn call_tool(session: &mut Session, params: Option<&Json>) -> Result<Json, Strin
         "inspect" => Ok(text_result(session.world.to_json(), false)),
         "reset" => {
             let allow_fs = session.allow_fs;
-            *session = Session::new(World::new);
+            *session = Session::new(session.world_factory());
             session.allow_fs = allow_fs;
             Ok(text_result("World reset".to_string(), false))
         }

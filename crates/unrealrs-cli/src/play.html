@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>unrealrs play</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #10141a; color: #e6e6e6;
+  font: 13px ui-monospace, Menlo, Consolas, monospace; }
+canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+.panel { position: fixed; background: rgba(8, 10, 14, 0.55); padding: 6px 9px; border-radius: 4px;
+  white-space: pre; pointer-events: none; }
+#hud { left: 12px; top: 12px; font-size: 17px; line-height: 1.35; }
+#info { right: 12px; top: 12px; color: #9aa4b2; }
+#log { left: 12px; bottom: 40px; color: #9aa4b2; max-width: 70vw; overflow: hidden; }
+#help { left: 12px; bottom: 10px; color: #9aa4b2; }
+#hud:empty, #log:empty { display: none; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" class="panel"></div>
+<div id="info" class="panel">connecting...</div>
+<div id="log" class="panel"></div>
+<div id="help" class="panel">WASD move · mouse / arrow keys look · Space jump · C crouch · click to capture the mouse, Esc to let go</div>
+<script>
+"use strict";
+// Unreal's conventions: X forward, Y right, Z up, cm, degrees; the view's
+// field of view is horizontal.
+const canvas = document.getElementById("view");
+const g = canvas.getContext("2d");
+const hud = document.getElementById("hud");
+const info = document.getElementById("info");
+const logBox = document.getElementById("log");
+let frame = null, frames = 0, fps = 0, lastFpsTime = performance.now(), dirty = true;
+
+function resize() {
+  canvas.width = Math.floor(innerWidth * devicePixelRatio);
+  canvas.height = Math.floor(innerHeight * devicePixelRatio);
+  dirty = true;
+}
+addEventListener("resize", resize);
+resize();
+
+// ---- frames ------------------------------------------------------------
+let source = null;
+function connect() {
+  source = new EventSource("/stream");
+  source.onmessage = (e) => { frame = JSON.parse(e.data); frames++; dirty = true; };
+  source.onerror = () => {
+    info.textContent = "disconnected; retrying...";
+    source.close();
+    setTimeout(connect, 1000);
+  };
+}
+if (window.EventSource) connect(); else setInterval(poll, 33);
+async function poll() {
+  try { const r = await fetch("/frame"); frame = await r.json(); frames++; dirty = true; } catch (e) {}
+}
+
+// ---- input -------------------------------------------------------------
+function keyName(code) {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  const digits = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+  if (/^Digit[0-9]$/.test(code)) return digits[+code.slice(5)];
+  return {
+    Space: "SpaceBar", ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down",
+    ShiftLeft: "LeftShift", ShiftRight: "RightShift", ControlLeft: "LeftControl",
+    ControlRight: "RightControl", AltLeft: "LeftAlt", AltRight: "RightAlt", Enter: "Enter",
+    Tab: "Tab", Backspace: "BackSpace", Escape: "Escape",
+  }[code] || null;
+}
+let queue = [], mouseX = 0, mouseY = 0;
+const held = new Set();
+addEventListener("keydown", (e) => {
+  const k = keyName(e.code);
+  if (!k || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  if (held.has(k)) return;
+  held.add(k);
+  queue.push("press " + k);
+});
+addEventListener("keyup", (e) => {
+  const k = keyName(e.code);
+  if (!k || !held.has(k)) return;
+  held.delete(k);
+  queue.push("release " + k);
+});
+addEventListener("blur", () => { held.clear(); queue.push("releaseall"); });
+canvas.addEventListener("click", () => canvas.requestPointerLock && canvas.requestPointerLock());
+const buttons = ["LeftMouseButton", "MiddleMouseButton", "RightMouseButton"];
+canvas.addEventListener("mousedown", (e) => { if (buttons[e.button]) queue.push("press " + buttons[e.button]); });
+canvas.addEventListener("mouseup", (e) => { if (buttons[e.button]) queue.push("release " + buttons[e.button]); });
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement !== canvas) return;
+  // Mouse2D: X to the right, Y up.
+  mouseX += e.movementX;
+  mouseY -= e.movementY;
+});
+let sending = false;
+async function flush() {
+  if (mouseX || mouseY) { queue.push("mouse " + mouseX + " " + mouseY); mouseX = 0; mouseY = 0; }
+  if (sending || queue.length === 0) return;
+  const body = queue.join("\n");
+  queue = [];
+  sending = true;
+  try { await fetch("/input", { method: "POST", body, keepalive: true }); } catch (e) {}
+  sending = false;
+}
+setInterval(flush, 16);
+
+// ---- maths -------------------------------------------------------------
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+function rotate(q, v) {
+  const u = [q[0], q[1], q[2]];
+  const t = mul(cross(u, v), 2);
+  return add(add(v, mul(t, q[3])), cross(u, t));
+}
+// FRotationMatrix axes of a pitch, yaw, roll in degrees: forward, right, up.
+function axes(rot) {
+  const r = Math.PI / 180;
+  const [sp, cp, sy, cy, sr, cr] = [Math.sin(rot[0] * r), Math.cos(rot[0] * r), Math.sin(rot[1] * r),
+    Math.cos(rot[1] * r), Math.sin(rot[2] * r), Math.cos(rot[2] * r)];
+  return [
+    [cp * cy, cp * sy, sp],
+    [sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp],
+    [-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp],
+  ];
+}
+
+// ---- meshes (in the shape's own space, Z up) ---------------------------
+function boxMesh(e) {
+  const c = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) c.push([x * e[0], y * e[1], z * e[2]]);
+  const f = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+  return f.map((q) => q.map((i) => c[i]));
+}
+function roundMesh(r, h) {
+  // A sphere (h = r) or capsule: rings of latitude, the two halves pulled
+  // apart by the capsule's straight middle.
+  const rings = 8, segs = 12, half = Math.max(h - r, 0), pts = [];
+  for (let i = 0; i <= rings; i++) {
+    const a = -Math.PI / 2 + (Math.PI * i) / rings;
+    const offsets = i < rings / 2 ? [-half] : i > rings / 2 ? [half] : half > 0 ? [-half, half] : [0];
+    for (const off of offsets) {
+      const row = [];
+      for (let j = 0; j < segs; j++) {
+        const b = (2 * Math.PI * j) / segs;
+        row.push([Math.cos(a) * r * Math.cos(b), Math.cos(a) * r * Math.sin(b), Math.sin(a) * r + off]);
+      }
+      pts.push(row);
+    }
+  }
+  const faces = [];
+  for (let i = 0; i + 1 < pts.length; i++)
+    for (let j = 0; j < segs; j++) {
+      const k = (j + 1) % segs;
+      faces.push([pts[i][j], pts[i][k], pts[i + 1][k], pts[i + 1][j]]);
+    }
+  return faces;
+}
+function meshOf(s) {
+  if (s.k === "box") return boxMesh(s.e);
+  if (s.k === "sphere") return roundMesh(s.r, s.r);
+  if (s.k === "capsule") return roundMesh(s.r, s.h);
+  return s.f || [];
+}
+
+// ---- colours -----------------------------------------------------------
+const palette = { player: [70, 150, 255], pawn: [230, 120, 60], body: [200, 170, 90],
+  proj: [255, 70, 70], static: [150, 156, 166] };
+function baseColour(t) {
+  if (t && t[0] === "#" && t.length === 7) return [1, 3, 5].map((i) => parseInt(t.substr(i, 2), 16));
+  return palette[t] || palette.static;
+}
+
+// ---- drawing -----------------------------------------------------------
+const NEAR = 5;
+const light = norm([0.35, 0.25, 0.9]);
+function draw() {
+  requestAnimationFrame(draw);
+  const now = performance.now();
+  if (now - lastFpsTime > 1000) { fps = frames; frames = 0; lastFpsTime = now; dirty = true; }
+  if (!dirty || !frame) return;
+  dirty = false;
+  const W = canvas.width, H = canvas.height;
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#2a3f5c"); sky.addColorStop(1, "#0e1218");
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  const view = frame.view, eye = view.loc;
+  const [fwd, right, up] = axes(view.rot);
+  const focal = W / 2 / Math.tan((Math.min(Math.max(view.fov, 5), 170) * Math.PI) / 360);
+  const toCam = (p) => { const d = sub(p, eye); return [dot(d, right), dot(d, up), dot(d, fwd)]; };
+  const project = (c) => [W / 2 + (c[0] * focal) / c[2], H / 2 - (c[1] * focal) / c[2]];
+  // Clips a polygon in camera space to z >= NEAR.
+  function clip(poly) {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const ina = a[2] >= NEAR, inb = b[2] >= NEAR;
+      if (ina) out.push(a);
+      if (ina !== inb) { const t = (NEAR - a[2]) / (b[2] - a[2]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, NEAR]); }
+    }
+    return out;
+  }
+  const items = [];
+  for (const s of frame.shapes) {
+    const col = baseColour(s.t), alpha = s.o ? 0.55 : 1;
+    const centre = s.c;
+    for (const face of meshOf(s)) {
+      const w = face.map((p) => add(rotate(s.q, [p[0] * s.s[0], p[1] * s.s[1], p[2] * s.s[2]]), centre));
+      // Newell's normal: sound for any polygon, even one with repeated corners.
+      let n = [0, 0, 0];
+      for (let i = 0; i < w.length; i++) {
+        const a = w[i], b = w[(i + 1) % w.length];
+        n = add(n, [(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]), (a[0] - b[0]) * (a[1] + b[1])]);
+      }
+      if (!n[0] && !n[1] && !n[2]) continue;
+      n = norm(n);
+      const mid = mul(w.reduce((a, b) => add(a, b), [0, 0, 0]), 1 / w.length);
+      if (dot(n, sub(mid, centre)) < 0) n = mul(n, -1);
+      if (dot(n, sub(mid, eye)) >= 0) continue; // facing away
+      const cam = clip(w.map(toCam));
+      if (cam.length < 3) continue;
+      const depth = Math.max(...cam.map((c) => c[2]));
+      const shade = 0.38 + 0.62 * Math.max(0, dot(n, light));
+      items.push({ depth, pts: cam.map(project), fill: `rgba(${col.map((c) => Math.round(c * shade)).join(",")},${alpha})` });
+    }
+  }
+  // A floor grid every 100 cm at z = 0 around the eye, as short segments.
+  const step = 100, reach = 3000, gx = Math.round(eye[0] / step) * step, gy = Math.round(eye[1] / step) * step;
+  for (let i = -reach; i <= reach; i += step)
+    for (let j = -reach; j < reach; j += step) {
+      for (const [a, b] of [[[gx + i, gy + j, 0.5], [gx + i, gy + j + step, 0.5]], [[gx + j, gy + i, 0.5], [gx + j + step, gy + i, 0.5]]]) {
+        const ca = toCam(a), cb = toCam(b);
+        if (ca[2] < NEAR && cb[2] < NEAR) continue;
+        const seg = clip([ca, cb, cb]);
+        if (seg.length < 2) continue;
+        items.push({ depth: Math.max(ca[2], cb[2]), line: [project(seg[0]), project(seg[1])] });
+      }
+    }
+  items.sort((a, b) => b.depth - a.depth);
+  g.lineJoin = "round";
+  for (const it of items) {
+    if (it.line) {
+      g.strokeStyle = "rgba(255,255,255,0.13)"; g.lineWidth = devicePixelRatio;
+      g.beginPath(); g.moveTo(it.line[0][0], it.line[0][1]); g.lineTo(it.line[1][0], it.line[1][1]); g.stroke();
+      continue;
+    }
+    g.beginPath();
+    g.moveTo(it.pts[0][0], it.pts[0][1]);
+    for (let i = 1; i < it.pts.length; i++) g.lineTo(it.pts[i][0], it.pts[i][1]);
+    g.closePath();
+    g.fillStyle = it.fill; g.fill();
+    g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = devicePixelRatio; g.stroke();
+  }
+  hud.textContent = frame.hud || "";
+  logBox.textContent = (frame.log || []).join("\n");
+  const l = view.loc.map((v) => v.toFixed(0)).join(", "), r = view.rot.map((v) => v.toFixed(1)).join(", ");
+  info.textContent = `frame ${frame.frame}  t=${frame.time.toFixed(2)} s  ${fps} fps\nview ${l}\nrot ${r}  fov ${view.fov}`;
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

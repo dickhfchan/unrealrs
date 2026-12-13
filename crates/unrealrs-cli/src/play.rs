@@ -1,0 +1,595 @@
+//! `unrealrs play`: runs a scene in real time and serves it to a browser.
+//!
+//! A `std::net` HTTP/1.1 server on 127.0.0.1, one thread per connection:
+//!
+//! - `GET /` the page (`play.html`, no external scripts): a canvas renderer
+//!   of the player's view, keyboard and mouse input, and the HUD text.
+//! - `GET /stream` server-sent events, one `data:` line of JSON per new frame
+//!   (frame number, time, view, HUD, the shapes in world space, the latest
+//!   log lines).
+//! - `GET /frame` the latest frame's JSON, for polling.
+//! - `POST /input` lines of `press <Key> [x [y [z]]]`, `release <Key>`,
+//!   `releaseall` and `mouse <dx> <dy>` for the first player controller.
+//! - `POST /exec` scene-script commands (no file access), answered with
+//!   their output, as the MCP server's `exec`.
+//!
+//! The world advances on the main thread with a `FixedStepClock` (1/60 s
+//! steps, at most 5 per wake-up), so it plays in real time and stays
+//! deterministic step by step; input and script commands reach it over a
+//! channel and run between steps.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
+
+use unrealrs_core::{json_str, Vector};
+use unrealrs_engine::camera::draw_list_json;
+use unrealrs_engine::script::Session;
+use unrealrs_engine::{FixedStepClock, PlayerController, World};
+
+const PAGE: &str = include_str!("play.html");
+/// The longest request head and body accepted.
+const MAX_HEAD: usize = 16 * 1024;
+const MAX_BODY: usize = 64 * 1024;
+/// Connections served at once; more are turned away with 503.
+const MAX_CONNECTIONS: usize = 64;
+/// Log lines kept for the page.
+const LOG_LINES: usize = 8;
+
+/// The world and what the page is sent of it.
+pub struct Game {
+    pub session: Session,
+    /// The latest frame message, and its frame number.
+    frame_json: String,
+    frame: u64,
+    log: Vec<String>,
+}
+
+impl Game {
+    /// Starts a game from a scene script, run as `unrealrs run` would (its
+    /// `run` lines included). The first player controller gets the default
+    /// input mappings unless the scene gave it some.
+    /// Files the scene names (`mesh=`) are found in `base_dir`.
+    pub fn new(
+        source: &str,
+        make_world: fn() -> World,
+        base_dir: Option<std::path::PathBuf>,
+    ) -> Result<Self, String> {
+        let mut session = Session::new(make_world);
+        session.base_dir = base_dir;
+        let (output, error) = session.run_script(source);
+        if let Some(e) = error {
+            return Err(e);
+        }
+        session.allow_fs = false;
+        if let Some(&pc) = session.world.player_controllers().first() {
+            let bare = session
+                .world
+                .behavior::<PlayerController>(pc)
+                .is_some_and(|c| c.input.contexts.is_empty());
+            if bare {
+                unrealrs_engine::input::install_defaults(&mut session.world, pc);
+            }
+        }
+        let mut game = Game {
+            session,
+            frame_json: String::new(),
+            frame: u64::MAX,
+            log: output.into_iter().rev().take(LOG_LINES).rev().collect(),
+        };
+        game.refresh();
+        Ok(game)
+    }
+
+    /// Runs one fixed step.
+    pub fn step(&mut self, dt: f64) {
+        self.session.world.tick(dt);
+        let lines = self.session.drain_events();
+        self.log
+            .extend(lines.into_iter().filter(|l| worth_showing(l)));
+        let excess = self.log.len().saturating_sub(LOG_LINES);
+        self.log.drain(..excess);
+    }
+
+    /// Rebuilds the frame message if the world has moved on.
+    fn refresh(&mut self) {
+        let world = &self.session.world;
+        if world.frame() == self.frame {
+            return;
+        }
+        self.frame = world.frame();
+        let view = world.player_view().map_or_else(
+            // No player: look at the origin from above and behind.
+            || "{\"loc\":[-1200,0,700],\"rot\":[-30,0,0],\"fov\":90}".to_string(),
+            |v| v.to_json(),
+        );
+        let log: Vec<String> = self.log.iter().map(|l| json_str(l)).collect();
+        self.frame_json = format!(
+            "{{\"frame\":{},\"time\":{},\"view\":{},\"hud\":{},\"shapes\":{},\"log\":[{}]}}",
+            world.frame(),
+            unrealrs_core::num(world.time_seconds()),
+            view,
+            json_str(&world.hud),
+            draw_list_json(world),
+            log.join(",")
+        );
+    }
+
+    /// Applies one line of page input to the first player controller.
+    pub fn input(&mut self, line: &str) -> Result<(), String> {
+        let world = &mut self.session.world;
+        let pc = *world
+            .player_controllers()
+            .first()
+            .ok_or("no player controller")?;
+        let controller = world
+            .behavior_mut::<PlayerController>(pc)
+            .ok_or("no player controller")?;
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let number = |s: &str| {
+            s.parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("bad number '{s}'"))
+        };
+        let key_ok = |k: &str| k.len() <= 32 && k.chars().all(|c| c.is_ascii_alphanumeric());
+        match words.as_slice() {
+            ["press", key, values @ ..] if key_ok(key) && values.len() <= 3 => {
+                let mut v = [1.0, 0.0, 0.0];
+                for (i, s) in values.iter().enumerate() {
+                    v[i] = number(s)?;
+                }
+                controller.input.press(key, Vector::new(v[0], v[1], v[2]));
+            }
+            ["release", key] if key_ok(key) => controller.input.release(key),
+            ["releaseall"] => controller.input.release_all(),
+            ["mouse", dx, dy] => {
+                let (dx, dy) = (number(dx)?, number(dy)?);
+                controller.input.press("Mouse2D", Vector::new(dx, dy, 0.0));
+            }
+            [] => {}
+            _ => return Err(format!("bad input line '{line}'")),
+        }
+        Ok(())
+    }
+}
+
+/// What the connection threads see of the game: the latest frame message.
+/// The world itself stays on the thread that steps it (it is not `Send`);
+/// connections reach it through `Command`s.
+struct Shared {
+    published: Mutex<(u64, String)>,
+    new_frame: Condvar,
+    stop: AtomicBool,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Shared {
+            published: Mutex::new((u64::MAX, String::new())),
+            new_frame: Condvar::new(),
+            stop: AtomicBool::new(false),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (u64, String)> {
+        // A panic while holding the lock leaves a whole message: go on with it.
+        self.published.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn publish(&self, game: &Game) {
+        let mut published = self.lock();
+        if published.0 != game.frame {
+            *published = (game.frame, game.frame_json.clone());
+            self.new_frame.notify_all();
+        }
+    }
+}
+
+/// A request for the game thread.
+enum Command {
+    /// Lines of page input; the reply is the errors, if any.
+    Input(String, Sender<Vec<String>>),
+    /// Script lines; the reply is their output and whether they all ran.
+    Exec(String, Sender<(bool, Vec<String>)>),
+}
+
+impl Game {
+    fn run_command(&mut self, command: Command) {
+        match command {
+            Command::Input(body, reply) => {
+                let errors = body
+                    .lines()
+                    .filter_map(|line| self.input(line.trim()).err())
+                    .collect();
+                let _ = reply.send(errors);
+            }
+            Command::Exec(body, reply) => {
+                let mut out = Vec::new();
+                let mut ok = true;
+                for (index, line) in body.lines().enumerate() {
+                    let result = self.session.exec_line(line);
+                    out.extend(self.session.drain_events());
+                    match result {
+                        Ok(lines) => out.extend(lines),
+                        Err(e) => {
+                            out.push(format!("error: line {}: {e}", index + 1));
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                self.log.extend(out.iter().cloned());
+                let excess = self.log.len().saturating_sub(LOG_LINES);
+                self.log.drain(..excess);
+                self.refresh();
+                let _ = reply.send((ok, out));
+            }
+        }
+    }
+
+    /// Runs the commands waiting, then the steps due, and publishes the frame.
+    fn pump(&mut self, clock: &mut FixedStepClock, commands: &Receiver<Command>, shared: &Shared) {
+        while let Ok(command) = commands.try_recv() {
+            self.run_command(command);
+        }
+        for _ in 0..clock.accumulate_now() {
+            self.step(clock.step());
+        }
+        self.refresh();
+        shared.publish(self);
+    }
+}
+
+/// `unrealrs play <scene> [--port N]`.
+pub fn serve(path: &str, port: u16, make_world: fn() -> World) -> ExitCode {
+    let source = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: cannot read {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let base_dir = std::path::Path::new(path).parent().map(|d| d.to_path_buf());
+    let mut game = match Game::new(&source, make_world, base_dir) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("error: {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("error: cannot listen on 127.0.0.1:{port}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let address = listener
+        .local_addr()
+        .map_or(format!("127.0.0.1:{port}"), |a| a.to_string());
+    println!("unrealrs play: {path} at http://{address}/  (Ctrl-C to stop)");
+    let shared = Arc::new(Shared::new());
+    let (sender, commands) = mpsc::channel();
+    {
+        let shared = Arc::clone(&shared);
+        thread::spawn(move || accept(listener, &shared, &sender));
+    }
+    // The world plays on this thread.
+    let mut clock = FixedStepClock::new(1.0 / 60.0, 5);
+    clock.accumulate_now();
+    while !shared.stop.load(Ordering::SeqCst) {
+        game.pump(&mut clock, &commands, &shared);
+        let wait = clock.until_next_step();
+        thread::sleep(wait.clamp(Duration::from_millis(1), Duration::from_millis(17)));
+    }
+    ExitCode::SUCCESS
+}
+
+/// Serves each connection on its own thread.
+fn accept(listener: TcpListener, shared: &Arc<Shared>, commands: &Sender<Command>) {
+    let open = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        if open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            let _ = respond(
+                &mut stream,
+                "503 Service Unavailable",
+                "text/plain",
+                b"busy\n",
+            );
+            continue;
+        }
+        open.fetch_add(1, Ordering::SeqCst);
+        let (shared, open, commands) = (Arc::clone(shared), Arc::clone(&open), commands.clone());
+        thread::spawn(move || {
+            let _ = handle(stream, &shared, &commands);
+            open.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}
+
+/// Whether a log line is news to a player: not the collision and movement
+/// chatter every frame brings.
+fn worth_showing(line: &str) -> bool {
+    let message = line.split_once("] ").map_or(line, |(_, m)| m);
+    let kind = message.split(' ').next().unwrap_or("");
+    !matches!(
+        kind,
+        "Hit" | "BeginOverlap" | "EndOverlap" | "EndPlay" | "StartFalling" | "Landed" | "Jump"
+    )
+}
+
+struct Request {
+    method: String,
+    path: String,
+    body: Vec<u8>,
+}
+
+fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
+    let mut reader = BufReader::new(stream);
+    let mut head = Vec::new();
+    loop {
+        let mut line = Vec::new();
+        let n = reader
+            .by_ref()
+            .take((MAX_HEAD - head.len()) as u64 + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("connection closed".into());
+        }
+        head.extend_from_slice(&line);
+        if head.len() > MAX_HEAD {
+            return Err("request head too large".into());
+        }
+        if line == b"\r\n" || line == b"\n" {
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&head);
+    let mut lines = head.lines();
+    let mut first = lines.next().unwrap_or("").split_whitespace();
+    let method = first.next().unwrap_or("").to_string();
+    let path = first.next().unwrap_or("").to_string();
+    let mut length = 0;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                length = value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| "bad content-length")?;
+            }
+        }
+    }
+    if length > MAX_BODY {
+        return Err("request body too large".into());
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).map_err(|e| e.to_string())?;
+    Ok(Request { method, path, body })
+}
+
+fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn handle(
+    mut stream: TcpStream,
+    shared: &Shared,
+    commands: &Sender<Command>,
+) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let request = match read_request(&mut stream) {
+        Ok(r) => r,
+        Err(e) => {
+            let message = format!("{e}\n");
+            return respond(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain",
+                message.as_bytes(),
+            );
+        }
+    };
+    let path = request.path.split('?').next().unwrap_or("");
+    let text = "text/plain; charset=utf-8";
+    let gone = || std::io::Error::other("the game has stopped");
+    match (request.method.as_str(), path) {
+        ("GET", "/") | ("GET", "/index.html") => respond(
+            &mut stream,
+            "200 OK",
+            "text/html; charset=utf-8",
+            PAGE.as_bytes(),
+        ),
+        ("GET", "/frame") => {
+            let json = shared.lock().1.clone();
+            respond(&mut stream, "200 OK", "application/json", json.as_bytes())
+        }
+        ("GET", "/stream") => stream_frames(stream, shared),
+        ("POST", "/input") => {
+            let body = String::from_utf8_lossy(&request.body).into_owned();
+            let (reply, answer) = mpsc::channel();
+            commands
+                .send(Command::Input(body, reply))
+                .map_err(|_| gone())?;
+            let errors = answer.recv().map_err(|_| gone())?;
+            if errors.is_empty() {
+                respond(&mut stream, "204 No Content", text, b"")
+            } else {
+                respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    text,
+                    errors.join("\n").as_bytes(),
+                )
+            }
+        }
+        ("POST", "/exec") => {
+            let body = String::from_utf8_lossy(&request.body).into_owned();
+            let (reply, answer) = mpsc::channel();
+            commands
+                .send(Command::Exec(body, reply))
+                .map_err(|_| gone())?;
+            let (ok, out) = answer.recv().map_err(|_| gone())?;
+            let mut body = out.join("\n");
+            body.push('\n');
+            let status = if ok { "200 OK" } else { "400 Bad Request" };
+            respond(&mut stream, status, text, body.as_bytes())
+        }
+        ("GET" | "POST", _) => respond(&mut stream, "404 Not Found", text, b"not found\n"),
+        _ => respond(
+            &mut stream,
+            "405 Method Not Allowed",
+            text,
+            b"method not allowed\n",
+        ),
+    }
+}
+
+/// Sends each new frame as a server-sent event until the client goes away.
+fn stream_frames(mut stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
+    stream.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
+          Connection: keep-alive\r\n\r\nretry: 1000\n\n",
+    )?;
+    let mut sent = u64::MAX;
+    loop {
+        if shared.stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let message = {
+            let published = shared.lock();
+            let (published, _) = shared
+                .new_frame
+                .wait_timeout_while(published, Duration::from_secs(2), |p| p.0 == sent)
+                .unwrap_or_else(|e| e.into_inner());
+            if published.0 == sent {
+                None
+            } else {
+                sent = published.0;
+                Some(published.1.clone())
+            }
+        };
+        // A comment line keeps a paused stream alive and finds closed ones.
+        let data = match message {
+            Some(json) => format!("data: {json}\n\n"),
+            None => ": idle\n\n".to_string(),
+        };
+        stream.write_all(data.as_bytes())?;
+        stream.flush()?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCENE: &str = "\
+spawn Actor Floor loc=0,0,-50 box=1000,1000,50 collision=block
+spawn Pawn Hero loc=0,0,92.15 capsule=34,88 collision=block walk=0,0 player=true
+hud hello
+";
+
+    #[test]
+    fn page_input_moves_the_player_and_frames_carry_view_hud_and_shapes() {
+        let mut game = Game::new(SCENE, World::new, None).unwrap();
+        assert!(game.frame_json.contains("\"hud\":\"hello\""));
+        assert!(game.frame_json.contains("\"k\":\"capsule\""));
+        game.input("press W").unwrap();
+        for _ in 0..30 {
+            game.step(1.0 / 60.0);
+        }
+        game.refresh();
+        let hero = game.session.world.find_actor("Hero").unwrap();
+        assert!(game.session.world.location(hero).x > 50.0);
+        assert!(game.frame_json.starts_with("{\"frame\":30,"));
+        game.input("release W").unwrap();
+        game.input("mouse 10 0").unwrap();
+        assert!(game.input("press W;rm").is_err());
+        assert!(game.input("mouse x 0").is_err());
+    }
+
+    #[test]
+    fn serves_the_page_frames_and_input_over_http() {
+        let mut game = Game::new(SCENE, World::new, None).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let shared = Arc::new(Shared::new());
+        let (sender, commands) = mpsc::channel();
+        {
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || accept(listener, &shared, &sender));
+        }
+        let client = thread::spawn(move || {
+            let request = |text: &str| {
+                let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                s.write_all(text.as_bytes()).unwrap();
+                let mut out = String::new();
+                s.read_to_string(&mut out).unwrap();
+                out
+            };
+            let page = request("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+            assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("<canvas"));
+            let frame = request("GET /frame HTTP/1.1\r\n\r\n");
+            assert!(frame.contains("\"view\""), "{frame}");
+            let body = "press W\nmouse 5 0\n";
+            let input = request(&format!(
+                "POST /input HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ));
+            assert!(input.starts_with("HTTP/1.1 204"), "{input}");
+            let bad = request("POST /input HTTP/1.1\r\nContent-Length: 4\r\n\r\nfly!");
+            assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+            let exec = request("POST /exec HTTP/1.1\r\nContent-Length: 13\r\n\r\nhud done\nview");
+            assert!(
+                exec.starts_with("HTTP/1.1 200") && exec.contains("\"fov\":90"),
+                "{exec}"
+            );
+            assert!(request("GET /nope HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
+            assert!(request("garbage\r\n\r\n").starts_with("HTTP/1.1 405"));
+            // A client that hangs up mid-request does not take the server down.
+            let mut half = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            half.write_all(b"GET /fr").unwrap();
+            drop(half);
+            // The event stream sends frames as they come.
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.write_all(b"GET /stream HTTP/1.1\r\n\r\n").unwrap();
+            let mut reader = BufReader::new(s);
+            let mut seen = 0;
+            let mut line = String::new();
+            while seen < 3 {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line.starts_with("data: {\"frame\":") {
+                    seen += 1;
+                }
+            }
+            drop(reader);
+            request("GET /frame HTTP/1.1\r\n\r\n")
+        });
+        let mut clock = FixedStepClock::new(1.0 / 60.0, 5);
+        while !client.is_finished() {
+            game.pump(&mut clock, &commands, &shared);
+            thread::sleep(Duration::from_millis(2));
+        }
+        let last = client.join().unwrap();
+        assert!(last.contains("\"hud\":\"done\""), "{last}");
+        let hero = game.session.world.find_actor("Hero").unwrap();
+        assert!(game.session.world.location(hero).x > 0.0);
+    }
+}

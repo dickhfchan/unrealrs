@@ -1,8 +1,10 @@
-//! `unrealrs`: drives the headless runtime from a scene script, or serves it
-//! to an agent as an MCP server.
+//! `unrealrs`: drives the headless runtime from a scene script, serves it
+//! to an agent as an MCP server, or plays it in real time in a browser.
 
+mod collector;
 mod compare;
 mod mcp;
+mod play;
 
 use std::io::Read;
 use std::process::ExitCode;
@@ -23,9 +25,23 @@ USAGE:
     unrealrs classes                 list spawnable classes
     unrealrs mcp [--allow-fs]        serve the runtime over MCP on stdio;
                                      save/load are disabled unless --allow-fs
+    unrealrs play <scene.ues> [--port <N>]
+                                     run the scene in real time and serve it at
+                                     http://127.0.0.1:<N>/ (default 8080): WASD,
+                                     mouse/arrows, Space, C; see README
+
+The sample game's classes (Pickup, MovingPlatform, HazardLauncher, Hazard,
+CollectorGame; examples/collector.ues) are available to every scene.
 
 SCRIPT
 ";
+
+/// A new world with the sample game's classes registered.
+fn make_world() -> World {
+    let mut world = World::new();
+    collector::register(&mut world);
+    world
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,7 +52,7 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["classes"] => {
-            for (name, parent) in World::new().classes() {
+            for (name, parent) in make_world().classes() {
                 println!("{name} : {}", parent.as_deref().unwrap_or("-"));
             }
             ExitCode::SUCCESS
@@ -47,8 +63,16 @@ fn main() -> ExitCode {
         ["compare", a, b, "--ignore", names] => compare_files(a, b, "0.01", names),
         ["compare", a, b, tolerance] => compare_files(a, b, tolerance, ""),
         ["compare", a, b, tolerance, "--ignore", names] => compare_files(a, b, tolerance, names),
-        ["mcp"] => mcp::serve(false),
-        ["mcp", "--allow-fs"] => mcp::serve(true),
+        ["mcp"] => mcp::serve(false, make_world),
+        ["mcp", "--allow-fs"] => mcp::serve(true, make_world),
+        ["play", path] => play::serve(path, 8080, make_world),
+        ["play", path, "--port", port] => match port.parse::<u16>() {
+            Ok(port) => play::serve(path, port, make_world),
+            Err(_) => {
+                eprintln!("error: --port: expected a port number, got '{port}'");
+                ExitCode::FAILURE
+            }
+        },
         _ => {
             eprint!("{USAGE}{HELP}");
             ExitCode::FAILURE
@@ -70,7 +94,7 @@ fn run(path: &str, frames_out: Option<&str>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut session = Session::new(World::new);
+    let mut session = Session::new(make_world);
     // Files a script names (mesh=) are found beside it.
     if path != "-" {
         session.base_dir = std::path::Path::new(path).parent().map(|d| d.to_path_buf());

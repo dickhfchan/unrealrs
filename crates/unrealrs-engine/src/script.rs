@@ -302,6 +302,11 @@ impl Session {
         }
     }
 
+    /// The function this session builds its worlds with (the start, and `reset`).
+    pub fn world_factory(&self) -> fn() -> World {
+        self.make_world
+    }
+
     /// World events logged since the last call, formatted one per line.
     pub fn drain_events(&mut self) -> Vec<String> {
         let lines = self.world.events[self.events_reported..]
