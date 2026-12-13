@@ -27,7 +27,8 @@ cargo run --release -p unrealrs-cli -- play examples/collector.ues --port 9000
 
 `play` runs the scene script (its `run` lines included), then keeps the world going in real time at a
 fixed 1/60 s step and serves it on 127.0.0.1. Open the page in a browser: it draws the player's view in
-a canvas (flat-shaded boxes, spheres, capsules and convex hulls, and a floor grid) and sends keyboard
+a canvas (flat-shaded boxes, spheres, capsules and convex hulls, and a floor grid, filled pixel by
+pixel through a software depth buffer at up to 960×540 and scaled up) and sends keyboard
 and mouse input back: **WASD** to move, the **mouse** (click to capture it, Esc to let go) or the
 **arrow keys** to look, **Space** to jump, **C** to crouch. The text game code puts in `World::hud`
 (or a scene's `hud` line) shows top left. The first player controller (a `player=true` pawn's, or the one a
@@ -35,6 +36,9 @@ and mouse input back: **WASD** to move, the **mouse** (click to capture it, Esc 
 gets the default one (`inputdefaults`).
 `examples/collector.ues` is a small game on it: collect the coins before the clock runs out, riding a
 lift and a slider and dodging a turret's bolts (its logic is `crates/unrealrs-cli/src/collector.rs`).
+The page's depth buffer (`makeRaster` in `play.html`) is checked without a browser by
+`crates/unrealrs-cli/src/play_raster_test.js`, which `cargo test` runs when `node` is installed;
+it takes about 5 ms a frame for the collector scene.
 
 ```sh
 cargo run --release -p unrealrs-cli -- play examples/arena.ues               # the second sample game
@@ -517,8 +521,9 @@ not "a drop-in replacement for Unreal".
   absolute value is taken axis by axis; Only player
   controllers turn their pawns by the control rotation (AI controllers turn theirs as before). The
   spring arm's probe ignores characters and projectiles rather than using a Camera channel, and has
-  no rotation lag. The `play` page sorts faces by depth (no depth buffer), so large faces can be
-  drawn in the wrong order.
+  no rotation lag. The `play` page draws at up to
+  960×540 pixels (scaled to the window) with flat shading and no anti-aliasing; translucent
+  (overlap) shapes are sorted by their farthest corner among themselves.
 - Replication is modelled from the documentation only: no recording compares it with Unreal, whose
   server and clients are separate real-time processes, so its timing is not frame-for-frame
   repeatable. There is no client-side prediction: an autonomous proxy takes the server's position

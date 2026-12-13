@@ -179,24 +179,157 @@ function baseColour(t) {
   return palette[t] || palette.static;
 }
 
+// ---- raster begin: a software depth buffer ----------------------------
+// Faces are filled pixel by pixel into an RGBA buffer that keeps, for every
+// pixel, 1/z of the nearest face drawn there (1/z is affine across the screen
+// for a flat face, so it interpolates exactly), so faces that are large, long
+// or cut through each other hide each other correctly. Polygons must be convex
+// (every face here is: boxes, rings, hull faces, triangles, and their clips).
+function makeRaster(w, h) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  const px = new Uint32Array(data.buffer); // little-endian: 0xAABBGGRR
+  const depth = new Float32Array(w * h);
+  const pack = (r, gr, b) => (255 << 24) | (b << 16) | (gr << 8) | r;
+  // Blends rgb at alpha a over the pixel at index i.
+  function blend(i, r, gr, b, a) {
+    const old = px[i], k = 1 - a;
+    px[i] = pack(Math.round((old & 255) * k + r * a), Math.round(((old >> 8) & 255) * k + gr * a),
+      Math.round(((old >> 16) & 255) * k + b * a));
+  }
+  // Fills every row with the gradient from top to bottom and forgets all depths.
+  function clear(top, bottom) {
+    for (let y = 0; y < h; y++) {
+      const t = h > 1 ? y / (h - 1) : 0;
+      const c = pack(Math.round(top[0] + (bottom[0] - top[0]) * t), Math.round(top[1] + (bottom[1] - top[1]) * t),
+        Math.round(top[2] + (bottom[2] - top[2]) * t));
+      px.fill(c, y * w, (y + 1) * w);
+    }
+    depth.fill(0);
+  }
+  // A convex polygon: pts are [x, y, 1/z] in pixels. Opaque faces (alpha 1)
+  // write their depth; translucent ones are depth-tested and blended only.
+  // With outline, pixels within a pixel of an edge are darkened.
+  function polygon(pts, rgb, alpha, outline) {
+    const n = pts.length;
+    if (n < 3) return;
+    let area = 0;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % n];
+      area += a[0] * b[1] - b[0] * a[1];
+    }
+    if (!(Math.abs(area) > 1e-6)) return;
+    const sign = area > 0 ? 1 : -1;
+    // Edge i: e(x, y) = ea[i] x + eb[i] y + ec[i], the distance in pixels
+    // inside the edge (>= 0 inside).
+    const ea = [], eb = [], ec = [];
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % n];
+      const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len < 1e-9) continue;
+      const A = (-dy * sign) / len, B = (dx * sign) / len;
+      ea.push(A); eb.push(B); ec.push(-(A * a[0] + B * a[1]));
+    }
+    // 1/z = za x + zb y + zc, from the corner triangle of greatest area.
+    let best = 0, k = 2;
+    for (let i = 2; i < n; i++) {
+      const c = Math.abs((pts[1][0] - pts[0][0]) * (pts[i][1] - pts[0][1]) - (pts[1][1] - pts[0][1]) * (pts[i][0] - pts[0][0]));
+      if (c > best) { best = c; k = i; }
+    }
+    const p0 = pts[0], p1 = pts[1], p2 = pts[k];
+    const x1 = p1[0] - p0[0], y1 = p1[1] - p0[1], z1 = p1[2] - p0[2];
+    const x2 = p2[0] - p0[0], y2 = p2[1] - p0[1], z2 = p2[2] - p0[2];
+    const det = x1 * y2 - x2 * y1;
+    if (!(Math.abs(det) > 1e-12)) return;
+    const za = (z1 * y2 - z2 * y1) / det, zb = (x1 * z2 - x2 * z1) / det, zc = p0[2] - za * p0[0] - zb * p0[1];
+    let minY = Infinity, maxY = -Infinity;
+    for (const p of pts) { minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
+    const y0 = Math.max(0, Math.ceil(minY - 0.5)), yEnd = Math.min(h - 1, Math.floor(maxY - 0.5));
+    const [r, gr, b] = rgb, solid = alpha >= 1, colour = pack(r, gr, b);
+    const dr = Math.round(r * 0.7), dg = Math.round(gr * 0.7), db = Math.round(b * 0.7), dark = pack(dr, dg, db);
+    const m = ea.length;
+    for (let y = y0; y <= yEnd; y++) {
+      const cy = y + 0.5;
+      // The row's span: where every edge function is >= 0.
+      let lo = 0, hi = w - 1;
+      for (let i = 0; i < m && lo <= hi; i++) {
+        const A = ea[i], c = eb[i] * cy + ec[i];
+        if (A > 1e-12) lo = Math.max(lo, Math.ceil(-c / A - 0.5));
+        else if (A < -1e-12) hi = Math.min(hi, Math.floor(-c / A - 0.5));
+        else if (c < 0) hi = -1;
+      }
+      if (lo > hi) continue;
+      const row = y * w;
+      for (let x = lo; x <= hi; x++) {
+        const cx = x + 0.5, iz = za * cx + zb * cy + zc, i = row + x;
+        if (iz <= depth[i]) continue;
+        let edge = false;
+        if (outline) {
+          for (let e = 0; e < m; e++) if (ea[e] * cx + eb[e] * cy + ec[e] < 1) { edge = true; break; }
+        }
+        if (solid) { depth[i] = iz; px[i] = edge ? dark : colour; }
+        else if (edge) blend(i, dr, dg, db, alpha);
+        else blend(i, r, gr, b, alpha);
+      }
+    }
+  }
+  // A line from a to b ([x, y, 1/z]), depth-tested (a little towards the eye,
+  // so a line on a face shows) and blended, not written to the depth buffer.
+  function line(a, b, rgb, alpha) {
+    // Cut the line to the raster first (Liang-Barsky), so a line that runs
+    // far off screen costs only its visible part.
+    let t0 = 0, t1 = 1;
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    for (const [p, q] of [[-dx, a[0]], [dx, w - a[0]], [-dy, a[1]], [dy, h - a[1]]]) {
+      if (p === 0) { if (q < 0) return; continue; }
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    }
+    if (!(t0 <= t1)) return;
+    const at = (t) => [a[0] + dx * t, a[1] + dy * t, a[2] + (b[2] - a[2]) * t];
+    [a, b] = [at(t0), at(t1)];
+    const steps = Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])));
+    if (!(steps < 1e5)) return;
+    for (let s = 0; s <= steps; s++) {
+      const t = steps ? s / steps : 0;
+      const x = Math.floor(a[0] + (b[0] - a[0]) * t), y = Math.floor(a[1] + (b[1] - a[1]) * t);
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const iz = a[2] + (b[2] - a[2]) * t, i = y * w + x;
+      if (iz * 1.002 < depth[i]) continue;
+      blend(i, rgb[0], rgb[1], rgb[2], alpha);
+    }
+  }
+  return { w, h, data, px, depth, clear, polygon, line };
+}
+// ---- raster end --------------------------------------------------------
+
 // ---- drawing -----------------------------------------------------------
 const NEAR = 5;
+// The scene is drawn at up to this many pixels, then scaled to the canvas.
+const MAX_PIXELS = 960 * 540;
 const light = norm([0.35, 0.25, 0.9]);
+const buffer = document.createElement("canvas");
+const bufferG = buffer.getContext("2d");
+let raster = null, image = null;
 function draw() {
   requestAnimationFrame(draw);
   const now = performance.now();
   if (now - lastFpsTime > 1000) { fps = frames; frames = 0; lastFpsTime = now; dirty = true; }
   if (!dirty || !frame) return;
   dirty = false;
-  const W = canvas.width, H = canvas.height;
-  const sky = g.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, "#2a3f5c"); sky.addColorStop(1, "#0e1218");
-  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (canvas.width * canvas.height)));
+  const W = Math.max(1, Math.round(canvas.width * scale)), H = Math.max(1, Math.round(canvas.height * scale));
+  if (!raster || raster.w !== W || raster.h !== H) {
+    raster = makeRaster(W, H);
+    image = new ImageData(raster.data, W, H);
+    buffer.width = W; buffer.height = H;
+  }
+  raster.clear([0x2a, 0x3f, 0x5c], [0x0e, 0x12, 0x18]);
   const view = frame.view, eye = view.loc;
   const [fwd, right, up] = axes(view.rot);
   const focal = W / 2 / Math.tan((Math.min(Math.max(view.fov, 5), 170) * Math.PI) / 360);
   const toCam = (p) => { const d = sub(p, eye); return [dot(d, right), dot(d, up), dot(d, fwd)]; };
-  const project = (c) => [W / 2 + (c[0] * focal) / c[2], H / 2 - (c[1] * focal) / c[2]];
+  // Camera space to raster pixels and 1/z.
+  const project = (c) => [W / 2 + (c[0] * focal) / c[2], H / 2 - (c[1] * focal) / c[2], 1 / c[2]];
   // Clips a polygon in camera space to z >= NEAR.
   function clip(poly) {
     const out = [];
@@ -208,7 +341,8 @@ function draw() {
     }
     return out;
   }
-  const items = [];
+  const outline = W >= 320;
+  const translucent = [];
   for (const s of frame.shapes) {
     const col = baseColour(s.t), alpha = s.o ? 0.55 : 1;
     const centre = s.c;
@@ -227,13 +361,15 @@ function draw() {
       if (dot(n, sub(mid, eye)) >= 0) continue; // facing away
       const cam = clip(w.map(toCam));
       if (cam.length < 3) continue;
-      const depth = Math.max(...cam.map((c) => c[2]));
       const shade = 0.38 + 0.62 * Math.max(0, dot(n, light));
-      items.push({ depth, pts: cam.map(project), fill: `rgba(${col.map((c) => Math.round(c * shade)).join(",")},${alpha})` });
+      const rgb = col.map((c) => Math.round(c * shade)), pts = cam.map(project);
+      if (alpha < 1) translucent.push({ depth: Math.max(...cam.map((c) => c[2])), pts, rgb, alpha });
+      else raster.polygon(pts, rgb, 1, outline);
     }
   }
   // A floor grid every 100 cm at z = 0 around the eye, as short segments.
   const step = 100, reach = 3000, gx = Math.round(eye[0] / step) * step, gy = Math.round(eye[1] / step) * step;
+  const white = [255, 255, 255];
   for (let i = -reach; i <= reach; i += step)
     for (let j = -reach; j < reach; j += step) {
       for (const [a, b] of [[[gx + i, gy + j, 0.5], [gx + i, gy + j + step, 0.5]], [[gx + j, gy + i, 0.5], [gx + j + step, gy + i, 0.5]]]) {
@@ -241,28 +377,19 @@ function draw() {
         if (ca[2] < NEAR && cb[2] < NEAR) continue;
         const seg = clip([ca, cb, cb]);
         if (seg.length < 2) continue;
-        items.push({ depth: Math.max(ca[2], cb[2]), line: [project(seg[0]), project(seg[1])] });
+        raster.line(project(seg[0]), project(seg[1]), white, 0.13);
       }
     }
-  items.sort((a, b) => b.depth - a.depth);
-  g.lineJoin = "round";
-  for (const it of items) {
-    if (it.line) {
-      g.strokeStyle = "rgba(255,255,255,0.13)"; g.lineWidth = devicePixelRatio;
-      g.beginPath(); g.moveTo(it.line[0][0], it.line[0][1]); g.lineTo(it.line[1][0], it.line[1][1]); g.stroke();
-      continue;
-    }
-    g.beginPath();
-    g.moveTo(it.pts[0][0], it.pts[0][1]);
-    for (let i = 1; i < it.pts.length; i++) g.lineTo(it.pts[i][0], it.pts[i][1]);
-    g.closePath();
-    g.fillStyle = it.fill; g.fill();
-    g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = devicePixelRatio; g.stroke();
-  }
+  // Translucent faces last, far to near, over what they cover.
+  translucent.sort((a, b) => b.depth - a.depth);
+  for (const t of translucent) raster.polygon(t.pts, t.rgb, t.alpha, outline);
+  bufferG.putImageData(image, 0, 0);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(buffer, 0, 0, canvas.width, canvas.height);
   hud.textContent = frame.hud || "";
   logBox.textContent = (frame.log || []).join("\n");
   const l = view.loc.map((v) => v.toFixed(0)).join(", "), r = view.rot.map((v) => v.toFixed(1)).join(", ");
-  info.textContent = `frame ${frame.frame}  t=${frame.time.toFixed(2)} s  ${fps} fps\nview ${l}\nrot ${r}  fov ${view.fov}`;
+  info.textContent = `frame ${frame.frame}  t=${frame.time.toFixed(2)} s  ${fps} fps  ${W}x${H}\nview ${l}\nrot ${r}  fov ${view.fov}`;
 }
 requestAnimationFrame(draw);
 </script>

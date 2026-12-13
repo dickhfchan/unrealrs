@@ -523,6 +523,41 @@ hud hello
 ";
 
     #[test]
+    fn the_page_is_self_contained_and_draws_through_a_depth_buffer() {
+        // No external scripts or styles: the server serves only this page.
+        assert!(!PAGE.contains("<script src") && !PAGE.contains("<link"));
+        // The renderer fills an ImageData through its software depth buffer.
+        let begin = PAGE.find("// ---- raster begin").unwrap();
+        let end = PAGE.find("// ---- raster end").unwrap();
+        let raster = &PAGE[begin..end];
+        assert!(raster.contains("function makeRaster(w, h)"));
+        assert!(raster.contains("new Float32Array(w * h)"));
+        assert!(PAGE[end..].contains("new ImageData(raster.data"));
+        assert_eq!(PAGE.matches("<script>").count(), 1);
+    }
+
+    /// Runs `play_raster_test.js` on the depth buffer when node is installed
+    /// (it is no dependency: without node this checks nothing).
+    #[test]
+    fn the_depth_buffer_passes_its_script_checks_when_node_is_present() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/");
+        let run = std::process::Command::new("node")
+            .arg(format!("{dir}play_raster_test.js"))
+            .arg(format!("{dir}play.html"))
+            .output();
+        let Ok(out) = run else {
+            eprintln!("node not found; the depth buffer's script checks were skipped");
+            return;
+        };
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
     fn page_input_moves_the_player_and_frames_carry_view_hud_and_shapes() {
         let mut game = Game::new(SCENE, World::new, None).unwrap();
         assert!(game.frame_json.contains("\"hud\":\"hello\""));
