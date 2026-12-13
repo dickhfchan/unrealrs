@@ -1024,6 +1024,22 @@ impl Solid {
             if a == b {
                 return single(a + n * (radius - depth));
             }
+            if self.face_toward(-n).is_some() {
+                // A box on a capsule (a character): the capsule's deepest
+                // point, the middle of its axis where the axis lies flat
+                // against the box. UE 5.8.4 (`push_drop.ues` `DropBox`): a
+                // box dropped flat onto a standing character bounces
+                // straight up and comes to rest on its head.
+                let along = (b - a).dot(n);
+                let end = if along.abs() <= 1e-6 * (b - a).size() {
+                    (a + b) * 0.5
+                } else if along > 0.0 {
+                    b
+                } else {
+                    a
+                };
+                return single(end + n * (radius - depth));
+            }
         }
         let (Some(mine), Some(theirs)) = (self.face_toward(-n), other.face_toward(n)) else {
             // A capsule: its deepest point.

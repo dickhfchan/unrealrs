@@ -582,6 +582,49 @@ struct Floor {
     plane: Vector,
 }
 
+/// How a character pushes the simulated bodies it walks into and stands on
+/// (`bEnablePhysicsInteraction` and the forces it enables), with UE 5.8.4's
+/// defaults.
+#[derive(Clone, Debug)]
+pub struct PhysicsInteraction {
+    pub enabled: bool,
+    pub push_force_factor: f64,
+    pub initial_push_force_factor: f64,
+    pub push_force_scaled_to_mass: bool,
+    pub push_force_using_z_offset: bool,
+    pub push_force_point_z_offset_factor: f64,
+    pub scale_push_force_to_velocity: bool,
+    pub touch_force_factor: f64,
+    pub touch_force_scaled_to_mass: bool,
+    pub min_touch_force: f64,
+    pub max_touch_force: f64,
+    pub repulsion_force: f64,
+    pub standing_downward_force_scale: f64,
+    /// kg.
+    pub mass: f64,
+}
+
+impl Default for PhysicsInteraction {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            push_force_factor: 750000.0,
+            initial_push_force_factor: 500.0,
+            push_force_scaled_to_mass: false,
+            push_force_using_z_offset: false,
+            push_force_point_z_offset_factor: -0.75,
+            scale_push_force_to_velocity: true,
+            touch_force_factor: 1.0,
+            touch_force_scaled_to_mass: true,
+            min_touch_force: -1.0,
+            max_touch_force: 250.0,
+            repulsion_force: 2.5,
+            standing_downward_force_scale: 1.0,
+            mass: 100.0,
+        }
+    }
+}
+
 /// What drives a character's horizontal velocity: on the ground or in the air.
 struct Lateral {
     /// Turns the velocity toward the input; doubled (`braking_friction_factor`) to brake.
@@ -696,6 +739,8 @@ pub struct CharacterMovementComponent {
     pub perch_additional_height: f64,
     /// Follow the base's moves but not its turning (`bIgnoreBaseRotation`).
     pub ignore_base_rotation: bool,
+    /// How the character pushes simulated bodies (see `PhysicsInteraction`).
+    pub physics: PhysicsInteraction,
     /// What the character stands on, and that actor's transform when it was
     /// last checked, so its moves since then can be followed.
     base: Option<(ActorId, Transform)>,
@@ -723,6 +768,15 @@ pub struct CharacterMovementComponent {
     /// The moves being made report no hits: a move along a ledge, which is
     /// undone if anything blocks it (see `move_along_ledge`).
     silent: bool,
+    /// The step of the tick under way, for the pushes its moves give.
+    tick_dt: f64,
+    /// A body (not a ball) given initial pushes in a row, the frame of the
+    /// last one and the speed they are reckoned to have left it (see
+    /// `push_body`).
+    nudged: Option<(ActorId, u64, f64)>,
+    /// How fast a simulated base carried the character after the physics
+    /// step (see `after_physics`), for the next tick.
+    physics_carry: Option<(Vector, Vector)>,
 }
 
 impl Default for CharacterMovementComponent {
@@ -766,6 +820,7 @@ impl Default for CharacterMovementComponent {
             perch_radius_threshold: 0.0,
             perch_additional_height: 40.0,
             ignore_base_rotation: false,
+            physics: PhysicsInteraction::default(),
             base: None,
             base_velocity: Vector::ZERO,
             base_spin: Vector::ZERO,
@@ -777,6 +832,9 @@ impl Default for CharacterMovementComponent {
             step_found_floor: false,
             keeps_velocity: false,
             silent: false,
+            tick_dt: 0.0,
+            nudged: None,
+            physics_carry: None,
         }
     }
 }
@@ -1212,6 +1270,9 @@ impl CharacterMovementComponent {
             if !world.is_valid(owner) {
                 return None;
             }
+            if !self.silent {
+                self.push_body(owner, world, &hit);
+            }
             used += (1.0 - used) * hit.time;
             // It lands on what it can stand on even while still rising (UE
             // 5.8.4, `swim_shore.ues` `RampUp`: swimming up a ramp out of the
@@ -1492,6 +1553,7 @@ impl CharacterMovementComponent {
                     Self::keep_floor_gap(owner, world, floor.gap);
                     self.floor_accepted = floor.gap >= 0.0;
                 }
+                self.press_base(owner, world, floor.actor, floor.height);
                 self.set_base(world, floor.actor);
             }
             None if !self.can_walk_off_ledges() => {
@@ -1629,12 +1691,18 @@ impl CharacterMovementComponent {
             return still;
         }
         let at = world.world_transform(owner);
+        // The bottom of the capsule is carried, the capsule kept upright
+        // (UE 5.8.4, `push_stand.ues` `Saw`: on a plank tipping 1.221
+        // degrees about a hinge 70 cm off, a character 2.15 cm above it
+        // moves 0.137 cm along it, as its bottom does, not 1.2 cm as its
+        // centre would).
+        let feet = Vector::new(0.0, 0.0, -Self::half_height(owner, world));
         let local = old
             .rotation
             .inverse()
-            .rotate_vector(at.translation - old.translation)
+            .rotate_vector(at.translation + feet - old.translation)
             / old.scale;
-        let delta = now.transform_position(local) - at.translation;
+        let delta = now.transform_position(local) - feet - at.translation;
         world.move_actor(owner, delta, true);
         let change = (now.rotation * old.rotation.inverse()).normalized();
         if !self.ignore_base_rotation {
@@ -1666,6 +1734,16 @@ impl CharacterMovementComponent {
             Vector::ZERO
         };
         ((now.translation - old.translation) / dt, spin)
+    }
+
+    /// The half-height of the character's capsule (its radius for a sphere).
+    fn half_height(owner: ActorId, world: &World) -> f64 {
+        let s = world.world_transform(owner).scale;
+        match world.component::<ShapeComponent>(owner).map(|c| &c.shape) {
+            Some(Shape::Capsule { half_height, .. }) => half_height * s.z.abs(),
+            Some(Shape::Sphere { radius }) => radius * s.z.abs(),
+            _ => 0.0,
+        }
     }
 
     fn fall(&mut self, owner: ActorId, world: &mut World, dt: f64) {
@@ -1702,6 +1780,181 @@ impl CharacterMovementComponent {
             self.walk(owner, world, dt * (1.0 - used));
         }
     }
+}
+
+/// Pushing simulated bodies (`bEnablePhysicsInteraction`), as measured in UE
+/// 5.8.4 with `conformance/unreal/probes/push_*.ues`.
+impl CharacterMovementComponent {
+    /// cm/s: a body none of whose velocity's components is faster than this
+    /// is at rest, and a character's hit gives it only the initial push
+    /// (UE 5.8.4, `push_walk.ues`: a 200 kg box and ball nudged to 0.86 and
+    /// 0.89 cm/s by one are given another initial push at the next hit; at
+    /// 1.34 and 1.78 cm/s the full push).
+    const AT_REST_SPEED: f64 = 1.0;
+    /// The share of `InitialPushForceFactor` a body at rest is given as an
+    /// impulse (kg cm/s): UE 5.8.4 (`push_walk.ues` `Ball`, `BallM200`): 23 kg
+    /// and 200 kg balls walked into at 600 and 417 cm/s all take 250 kg cm/s
+    /// with the default factor 500; `push_props.ues` `Init0`: with 0 a box is
+    /// never pushed at all.
+    const INITIAL_PUSH_SHARE: f64 = 0.5;
+    /// The share of an initial push's speed a box keeps in Unreal, which
+    /// rocks on the floor where unrealrs's static friction stops it (UE
+    /// 5.8.4, `push_walk.ues`: 37, 50 and 5 kg boxes keep 3.5, 3.3 and 36
+    /// cm/s of 6.7, 5 and 50, and are pushed in full at the next hit; a
+    /// 200 kg box, nudged 1.25 cm/s a hit, after four).
+    const NUDGE_KEPT: f64 = 0.5;
+
+    /// Where a move of the character's capsule met `body`: the point of the
+    /// capsule's axis nearest the body (on a flat face, as low as the face
+    /// reaches, which is the centre of the capsule's lower hemisphere above
+    /// the floor; UE 5.8.4 mostly reports that height), out to the surface
+    /// along the hit normal.
+    fn impact_point(owner: ActorId, world: &World, hit: &Hit, body: ActorId) -> Vector {
+        let at = world.location(owner);
+        let (radius, half) = match world.component::<ShapeComponent>(owner).map(|s| &s.shape) {
+            Some(Shape::Capsule {
+                radius,
+                half_height,
+            }) => {
+                let s = world.world_transform(owner).scale;
+                (radius * s.x.abs(), half_height * s.z.abs())
+            }
+            Some(Shape::Sphere { radius }) => (*radius, *radius),
+            _ => (0.0, 0.0),
+        };
+        let (lower, upper) = (at.z - (half - radius), at.z + (half - radius));
+        let t = world.world_transform(body);
+        let z = match world.component::<ShapeComponent>(body).map(|s| &s.shape) {
+            Some(Shape::Sphere { .. }) => t.translation.z,
+            _ => {
+                let (bottom, top) = body_extent_z(world, body);
+                lower.max(bottom).min(top)
+            }
+        };
+        Vector::new(at.x, at.y, z.clamp(lower, upper)) - hit.normal * radius
+    }
+
+    /// A blocking hit on a simulated body pushes it, along the hit normal at
+    /// the impact point (UE 5.8.4, `push_walk.ues`, `push_props.ues`): a body
+    /// at rest (`AT_REST_SPEED`) gets `INITIAL_PUSH_SHARE` ×
+    /// `InitialPushForceFactor` as an impulse; a moving one
+    /// `PushForceFactor` for the frame (750000 × 1/60 = 12500 kg cm/s, which
+    /// a 37 kg box takes as 334 cm/s), however fast the character goes or
+    /// the body already moves. Both are per kg of the body with
+    /// `bPushForceScaledToMass`. `bPushForceUsingZOffset` moves the point to
+    /// `PushForcePointZOffsetFactor` of the body's height above or below its
+    /// centre. The character's own move is blocked as by anything else.
+    /// `bScalePushForceToVelocity`, the touch forces and `Mass` change
+    /// nothing in these probes and are not modelled.
+    fn push_body(&mut self, owner: ActorId, world: &mut World, hit: &Hit) {
+        if !self.physics.enabled || self.tick_dt <= 0.0 {
+            return;
+        }
+        let body = hit.actor;
+        let Some(rb) = world.component::<crate::physics::RigidBodyComponent>(body) else {
+            return;
+        };
+        let v = rb.velocity;
+        let mass = rb.mass;
+        let ball = matches!(
+            world.component::<ShapeComponent>(body).map(|s| &s.shape),
+            Some(Shape::Sphere { .. })
+        );
+        // What earlier initial pushes left a box or other non-ball body
+        // moving, which static friction stops here at once, and Unreal's
+        // solver only partly: the body counts as moving once that is above
+        // `AT_REST_SPEED`.
+        let frame = world.frame();
+        let nudged = match self.nudged {
+            Some((b, f, speed)) if b == body && f + 1 >= frame => speed,
+            _ => 0.0,
+        };
+        let at_rest = v.x.abs() <= Self::AT_REST_SPEED
+            && v.y.abs() <= Self::AT_REST_SPEED
+            && v.z.abs() <= Self::AT_REST_SPEED
+            && nudged <= Self::AT_REST_SPEED;
+        let per_kg = if self.physics.push_force_scaled_to_mass {
+            mass
+        } else {
+            1.0
+        };
+        let size = if at_rest {
+            Self::INITIAL_PUSH_SHARE * self.physics.initial_push_force_factor
+        } else {
+            self.physics.push_force_factor * self.tick_dt
+        } * per_kg;
+        self.nudged =
+            (at_rest && !ball).then_some((body, frame, nudged + Self::NUDGE_KEPT * size / mass));
+        if size == 0.0 {
+            return;
+        }
+        let mut point = Self::impact_point(owner, world, hit, body);
+        if self.physics.push_force_using_z_offset {
+            let (bottom, top) = body_extent_z(world, body);
+            point.z = 0.5 * (bottom + top)
+                + self.physics.push_force_point_z_offset_factor * 0.5 * (top - bottom);
+        }
+        crate::physics::add_impulse_at(world, body, -hit.normal * size, point);
+    }
+
+    /// A walking character presses down on the simulated body it stands on
+    /// with its weight, `Mass` × gravity × `StandingDownwardForceScale`, at
+    /// the floor under it (UE 5.8.4, `push_stand.ues` `Saw*`: a hinged plank
+    /// stood on 70 cm off its pivot turns as if 100 kg stood there; scale 0,
+    /// or `bEnablePhysicsInteraction` off, leaves it level).
+    fn press_base(&self, owner: ActorId, world: &mut World, base: ActorId, floor_z: f64) {
+        if !self.physics.enabled || self.tick_dt <= 0.0 {
+            return;
+        }
+        if world
+            .component::<crate::physics::RigidBodyComponent>(base)
+            .is_none()
+        {
+            return;
+        }
+        let force = self.physics.mass
+            * world.settings.gravity_z
+            * self.gravity_scale
+            * self.physics.standing_downward_force_scale;
+        if force == 0.0 {
+            return;
+        }
+        let at = world.location(owner);
+        crate::physics::add_force_at(
+            world,
+            base,
+            Vector::new(0.0, 0.0, force),
+            Vector::new(at.x, at.y, floor_z),
+            self.tick_dt,
+        );
+    }
+}
+
+/// The lowest and highest z of an actor's root shape.
+fn body_extent_z(world: &World, id: ActorId) -> (f64, f64) {
+    let t = world.world_transform(id);
+    let c = t.translation.z;
+    let reach = match world.component::<ShapeComponent>(id).map(|s| &s.shape) {
+        Some(Shape::Sphere { radius }) => radius * t.scale.x.abs(),
+        Some(Shape::Box { half_extent }) => {
+            let axes = [
+                Vector::new(1.0, 0.0, 0.0),
+                Vector::new(0.0, 1.0, 0.0),
+                Vector::new(0.0, 0.0, 1.0),
+            ];
+            let h = [
+                half_extent.x * t.scale.x.abs(),
+                half_extent.y * t.scale.y.abs(),
+                half_extent.z * t.scale.z.abs(),
+            ];
+            (0..3)
+                .map(|i| t.rotation.rotate_vector(axes[i]).z.abs() * h[i])
+                .sum()
+        }
+        Some(Shape::Capsule { half_height, .. }) => half_height * t.scale.z.abs(),
+        _ => 0.0,
+    };
+    (c - reach, c + reach)
 }
 
 impl CharacterMovementComponent {
@@ -2031,15 +2284,21 @@ impl Component for CharacterMovementComponent {
         if !world.check_still_in_world(owner) {
             return;
         }
+        self.tick_dt = dt;
         // Based movement comes first, except on the frame the character jumps
         // off (UE 5.8.4, `moving_base2.ues` `JumpX`: it moves only by the
         // platform's velocity, taken along, that frame).
         let jumping = self.jump_pressed && !self.falling && !self.swimming;
-        let carried = if (!self.falling || !self.started) && !jumping && !self.swimming {
+        let mut carried = if (!self.falling || !self.started) && !jumping && !self.swimming {
             self.follow_base(owner, world, dt)
         } else {
             (Vector::ZERO, Vector::ZERO)
         };
+        if let Some(carry) = self.physics_carry.take() {
+            if carried == (Vector::ZERO, Vector::ZERO) {
+                carried = carry;
+            }
+        }
         if !self.started {
             self.started = true;
             // A character that starts in water swims from the first frame,
@@ -2094,6 +2353,24 @@ impl Component for CharacterMovementComponent {
         };
     }
 
+    /// A walking character on a simulated body is carried by it in the same
+    /// frame, after the physics step (UE 5.8.4, `push_stand.ues` `Ride`: on a
+    /// box sliding to a stop it keeps its place on the box every frame,
+    /// from the first).
+    fn after_physics(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        if self.falling || self.swimming || !world.is_valid(owner) {
+            return;
+        }
+        let simulated = self.base.is_some_and(|(base, _)| {
+            world
+                .component::<crate::physics::RigidBodyComponent>(base)
+                .is_some()
+        });
+        if simulated {
+            self.physics_carry = Some(self.follow_base(owner, world, dt));
+        }
+    }
+
     crate::properties! {
         "Velocity" => velocity,
         "WalkInput" => walk_input,
@@ -2122,6 +2399,20 @@ impl Component for CharacterMovementComponent {
         "PerchRadiusThreshold" => perch_radius_threshold,
         "PerchAdditionalHeight" => perch_additional_height,
         "bIgnoreBaseRotation" => ignore_base_rotation,
+        "bEnablePhysicsInteraction" => physics.enabled,
+        "PushForceFactor" => physics.push_force_factor,
+        "InitialPushForceFactor" => physics.initial_push_force_factor,
+        "bPushForceScaledToMass" => physics.push_force_scaled_to_mass,
+        "bPushForceUsingZOffset" => physics.push_force_using_z_offset,
+        "PushForcePointZOffsetFactor" => physics.push_force_point_z_offset_factor,
+        "bScalePushForceToVelocity" => physics.scale_push_force_to_velocity,
+        "TouchForceFactor" => physics.touch_force_factor,
+        "bTouchForceScaledToMass" => physics.touch_force_scaled_to_mass,
+        "MinTouchForce" => physics.min_touch_force,
+        "MaxTouchForce" => physics.max_touch_force,
+        "RepulsionForce" => physics.repulsion_force,
+        "StandingDownwardForceScale" => physics.standing_downward_force_scale,
+        "Mass" => physics.mass,
         "bSwimming" => swimming,
         "MaxSwimSpeed" => max_swim_speed,
         "Buoyancy" => buoyancy,

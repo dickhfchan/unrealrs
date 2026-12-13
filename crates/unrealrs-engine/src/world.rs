@@ -64,6 +64,9 @@ pub trait Component: Any {
     /// Runs once when the owner begins play, for components it already has then.
     fn begin_play(&mut self, _owner: ActorId, _world: &mut World) {}
     fn tick(&mut self, _owner: ActorId, _world: &mut World, _dt: f64) {}
+    /// Runs right after the simulated bodies have stepped, whatever the tick
+    /// group, for components that follow them (a character on a simulated body).
+    fn after_physics(&mut self, _owner: ActorId, _world: &mut World, _dt: f64) {}
     fn properties(&self) -> Vec<(&'static str, Value)> {
         Vec::new()
     }
@@ -86,15 +89,15 @@ pub trait Component: Any {
 /// ```
 #[macro_export]
 macro_rules! properties {
-    ($($name:literal => $field:ident),* $(,)?) => {
+    ($($name:literal => $field:ident $(. $sub:ident)*),* $(,)?) => {
         fn properties(&self) -> Vec<(&'static str, $crate::Value)> {
-            vec![$(($name, $crate::PropertyType::to_value(&self.$field))),*]
+            vec![$(($name, $crate::PropertyType::to_value(&self.$field $(.$sub)*))),*]
         }
         fn set_property(&mut self, name: &str, value: &$crate::Value) -> bool {
             $(if name.eq_ignore_ascii_case($name) {
                 return match $crate::PropertyType::from_value(value) {
                     Some(v) => {
-                        self.$field = v;
+                        self.$field $(.$sub)* = v;
                         true
                     }
                     None => false,
@@ -1361,6 +1364,28 @@ impl World {
         self.begun = false;
     }
 
+    fn run_after_physics(&mut self, ids: &[ActorId], dt: f64) {
+        for &id in ids {
+            if !self.actor(id).is_some_and(|a| a.begun) {
+                continue;
+            }
+            let count = self.actor(id).map_or(0, |a| a.components.len());
+            for index in 0..count {
+                let Some(mut component) = self
+                    .actor_mut(id)
+                    .and_then(|a| a.components.get_mut(index))
+                    .and_then(|slot| slot.take())
+                else {
+                    continue;
+                };
+                component.after_physics(id, self, dt);
+                if let Some(slot) = self.raw_mut(id).and_then(|a| a.components.get_mut(index)) {
+                    *slot = Some(component);
+                }
+            }
+        }
+    }
+
     fn run_tick_group(&mut self, ids: &[ActorId], group: TickGroup, dt: f64) {
         for &id in ids {
             let Some(actor) = self.actor(id) else {
@@ -1472,6 +1497,7 @@ impl World {
         }
         self.run_tick_group(&ids, TickGroup::PrePhysics, dt);
         crate::physics::step_bodies(self, dt);
+        self.run_after_physics(&ids, dt);
         self.update_overlaps();
         self.run_tick_group(&ids, TickGroup::DuringPhysics, dt);
         self.run_tick_group(&ids, TickGroup::PostPhysics, dt);

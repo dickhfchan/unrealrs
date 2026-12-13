@@ -39,6 +39,9 @@ pub struct RigidBodyComponent {
     /// Whether it has settled and stopped being simulated, and how still it
     /// has been.
     sleep: Sleep,
+    /// Velocity and spin (cm/s, deg/s) a steady force gives it over the next
+    /// step (see `add_force_at`), cleared by the step.
+    pressed: (Vector, Vector),
 }
 
 /// How a body falls asleep, as UE 5.8.4's bodies with the default physical
@@ -122,6 +125,7 @@ impl RigidBodyComponent {
             angular_damping: 0.0,
             enable_gravity: true,
             sleep: Sleep::default(),
+            pressed: (Vector::ZERO, Vector::ZERO),
         }
     }
 
@@ -171,12 +175,99 @@ impl RigidBodyComponent {
     }
 }
 
+/// `AddImpulseAtLocation`: gives the simulated body of actor `id` an impulse
+/// (kg cm/s, world space) at `point`, changing its velocity by impulse / mass
+/// and its spin by its inverse inertia (a box's from its axes, a sphere's
+/// 2/5 m r²; other shapes do not turn) times the impulse's moment about its
+/// centre. A sleeping body wakes. Returns false if the actor simulates no body.
+pub fn add_impulse_at(world: &mut World, id: ActorId, impulse: Vector, point: Vector) -> bool {
+    let Some((dv, dw)) = impulse_response(world, id, impulse, point) else {
+        return false;
+    };
+    let Some(rb) = world.component_mut::<RigidBodyComponent>(id) else {
+        return false;
+    };
+    rb.velocity = rb.velocity + dv;
+    rb.angular_velocity = rb.angular_velocity + dw;
+    rb.sleep.wake();
+    true
+}
+
+/// `AddForceAtLocation` for the next step: a force (kg cm/s²) at `point`
+/// acting for `dt`, which the step adds to the body's velocity like
+/// gravity, after free flight's approach is measured, so a contact it
+/// presses into is held rather than bounced off (UE 5.8.4,
+/// `push_stand.ues` `WalkOn`: a 5 kg plank stood on by a 100 kg character
+/// lies still on the floor). A sleeping body wakes.
+pub fn add_force_at(world: &mut World, id: ActorId, force: Vector, point: Vector, dt: f64) -> bool {
+    let Some((dv, dw)) = impulse_response(world, id, force * dt, point) else {
+        return false;
+    };
+    let Some(rb) = world.component_mut::<RigidBodyComponent>(id) else {
+        return false;
+    };
+    rb.pressed = (rb.pressed.0 + dv, rb.pressed.1 + dw);
+    rb.sleep.wake();
+    true
+}
+
+/// The velocity and spin (cm/s, deg/s) an impulse at `point` gives a body.
+fn impulse_response(
+    world: &World,
+    id: ActorId,
+    impulse: Vector,
+    point: Vector,
+) -> Option<(Vector, Vector)> {
+    let transform = world.world_transform(id);
+    let shape = world
+        .component::<ShapeComponent>(id)
+        .map(|s| s.shape.clone());
+    let rb = world.component::<RigidBodyComponent>(id)?;
+    let s = transform.scale;
+    let inertia = match shape {
+        Some(Shape::Box { half_extent }) => {
+            let h = Vector::new(
+                half_extent.x * s.x.abs(),
+                half_extent.y * s.y.abs(),
+                half_extent.z * s.z.abs(),
+            );
+            let m = rb.mass / 3.0;
+            Some(Vector::new(
+                m * (h.y * h.y + h.z * h.z),
+                m * (h.x * h.x + h.z * h.z),
+                m * (h.x * h.x + h.y * h.y),
+            ))
+        }
+        Some(Shape::Sphere { radius }) => {
+            Some(Vector::ONE * (0.4 * rb.mass * (radius * s.x.abs()).powi(2)))
+        }
+        _ => None,
+    };
+    let dv = impulse * (1.0 / rb.mass);
+    let dw = match inertia {
+        Some(i) => {
+            let moment = (point - transform.translation).cross(impulse);
+            let local = transform.rotation.inverse().rotate_vector(moment);
+            transform.rotation.rotate_vector(Vector::new(
+                local.x / i.x,
+                local.y / i.y,
+                local.z / i.z,
+            )) * (1.0 / TO_RAD)
+        }
+        None => Vector::ZERO,
+    };
+    Some((dv, dw))
+}
+
 /// A body's state while the world's bodies are stepped together.
 pub(crate) struct Body {
     pub(crate) id: ActorId,
     pub(crate) rb: RigidBodyComponent,
     /// The velocity after free flight, before any contact: what a bounce reflects.
     approach: Vector,
+    /// The part of the step's velocity and spin a steady force gave it, which
+    /// a contact holds without bouncing.
+    pressed: (Vector, Vector),
     /// Where it ends the step.
     pub(crate) x: Vector,
     /// Sphere radius: spheres turn on contact, other shapes do not.
@@ -408,6 +499,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             id,
             rb,
             approach: Vector::ZERO,
+            pressed: (Vector::ZERO, Vector::ZERO),
             x: Vector::ZERO,
             radius,
             start_rotation: Quat::IDENTITY,
@@ -425,7 +517,11 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
     for body in &mut bodies {
         let rb = &mut body.rb;
-        if rb.sleep.asleep && (rb.velocity != Vector::ZERO || rb.angular_velocity != Vector::ZERO) {
+        if rb.sleep.asleep
+            && (rb.velocity != Vector::ZERO
+                || rb.angular_velocity != Vector::ZERO
+                || rb.pressed != (Vector::ZERO, Vector::ZERO))
+        {
             // Given a velocity, it wakes.
             rb.sleep.wake();
         }
@@ -635,6 +731,9 @@ fn fly(world: &mut World, body: &mut Body, dt: f64) {
     }
     rb.velocity = rb.velocity * (1.0 - rb.linear_damping * dt).max(0.0);
     rb.angular_velocity = rb.angular_velocity * (1.0 - rb.angular_damping * dt).max(0.0);
+    body.pressed = std::mem::take(&mut rb.pressed);
+    rb.velocity = rb.velocity + body.pressed.0;
+    rb.angular_velocity = rb.angular_velocity + body.pressed.1;
     let start = world.world_transform(body.id);
     let rotation = RigidBodyComponent::spin(start.rotation, rb.angular_velocity, dt);
     body.approach = rb.velocity;
@@ -741,6 +840,9 @@ struct PointContact {
     lambda: f64,
     /// How fast the point approached before the contact (cm/s).
     approach: f64,
+    /// How much of that a steady force pressing the bodies together made:
+    /// it is never bounced off.
+    pressed: f64,
     /// Velocity impulses so far (kg cm/s): along the normal, and friction.
     jn: f64,
     jt: Vector,
@@ -780,23 +882,28 @@ fn new_manifold_contact(
             let q = p + n * depth;
             let ra = p - body_a.x;
             let free_a = body_a.approach + (body_a.free_spin * TO_RAD).cross(ra);
-            let (on_b, free_b) = match b {
+            let press_a = body_a.pressed.0 + (body_a.pressed.1 * TO_RAD).cross(ra);
+            let (on_b, free_b, press_b) = match b {
                 Some(b) => {
                     let body_b = &bodies[b];
                     let rb = q - body_b.x;
                     (
                         body_b.rotation.inverse().rotate_vector(rb),
                         body_b.approach + (body_b.free_spin * TO_RAD).cross(rb),
+                        body_b.pressed.0 + (body_b.pressed.1 * TO_RAD).cross(rb),
                     )
                 }
-                None => (q, Vector::ZERO),
+                None => (q, Vector::ZERO, Vector::ZERO),
             };
+            // What a steady force pressed in this step is pushed back out.
+            let pressed = (-(press_a - press_b).dot(n)).max(0.0);
             PointContact {
                 on_a: body_a.rotation.inverse().rotate_vector(ra),
                 on_b,
-                allowed: (depth - budget).max(0.0),
+                allowed: (depth - budget - pressed * dt).max(0.0),
                 lambda: 0.0,
                 approach: -(free_a - free_b).dot(n),
+                pressed,
                 jn: 0.0,
                 jt: Vector::ZERO,
             }
@@ -1052,7 +1159,7 @@ fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact, pass: usize) {
     let bouncing = c
         .points
         .iter()
-        .any(|p| p.lambda > 0.0 && p.approach > RigidBodyComponent::BOUNCE_THRESHOLD);
+        .any(|p| p.lambda > 0.0 && p.approach - p.pressed > RigidBodyComponent::BOUNCE_THRESHOLD);
     if !bouncing {
         solve_block(bodies, c);
     } else if pass < BOUNCE_SWEEPS {
@@ -1071,10 +1178,10 @@ fn solve_in_order(bodies: &mut [Body], c: &mut ManifoldContact) {
         let vn = relative_velocity(bodies, c, ra, rb).dot(n);
         let w = inv_mass_pair(bodies, c, ra, rb, n);
         let p = &mut c.points[i];
-        let bounce = p.approach > RigidBodyComponent::BOUNCE_THRESHOLD;
+        let bounce = p.approach - p.pressed > RigidBodyComponent::BOUNCE_THRESHOLD;
         let cap = (-p.approach).max(0.0);
         let d = if bounce {
-            ((restitution * p.approach - vn) / w).max(-p.jn)
+            ((restitution * (p.approach - p.pressed) - vn) / w).max(-p.jn)
         } else if vn > cap || p.jn < 0.0 {
             ((cap - vn) / w).min(-p.jn)
         } else {
@@ -1133,11 +1240,11 @@ fn solve_block(bodies: &mut [Body], c: &mut ManifoldContact) {
             let w = kk[i * m + i];
             let p = &c.points[active[i]];
             let jn = p.jn + dj[i];
-            let bounce = p.approach > RigidBodyComponent::BOUNCE_THRESHOLD;
+            let bounce = p.approach - p.pressed > RigidBodyComponent::BOUNCE_THRESHOLD;
             // The push parts the point no faster than it was parting anyway.
             let cap = (-p.approach).max(0.0);
             let d = if bounce {
-                ((restitution * p.approach - vn) / w).max(-jn)
+                ((restitution * (p.approach - p.pressed) - vn) / w).max(-jn)
             } else if vn > cap || jn < 0.0 {
                 ((cap - vn) / w).min(-jn)
             } else {
@@ -1175,7 +1282,7 @@ fn velocity_friction(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
     let bounce = c
         .points
         .iter()
-        .any(|p| p.lambda > 0.0 && p.approach > RigidBodyComponent::BOUNCE_THRESHOLD);
+        .any(|p| p.lambda > 0.0 && p.approach - p.pressed > RigidBodyComponent::BOUNCE_THRESHOLD);
     if !moving_in || bounce {
         return;
     }

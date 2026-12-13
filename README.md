@@ -93,6 +93,12 @@ macro. The release binary is about 0.5 MB.
   and swimming in water volumes (`spawn PhysicsVolume <Name> box= bWaterVolume=true`, with
   `FluidFriction`, `TerminalVelocity` and `Priority`; `MaxSwimSpeed`, `Buoyancy`,
   `BrakingDecelerationSwimming`; `walk=x,y,z` swims up and down).
+- Characters and simulated bodies act on each other as in UE 5.8.4 (`conformance/unreal/probes/push_*.ues`):
+  a character is blocked by a body as by a wall and pushes it at the impact point
+  (`bEnablePhysicsInteraction`, `PushForceFactor`, `InitialPushForceFactor`,
+  `bPushForceScaledToMass`, `bPushForceUsingZOffset`, `PushForcePointZOffsetFactor`), presses down
+  on a body it stands on (`StandingDownwardForceScale`, `Mass`) and rides it; bodies bounce off a
+  character, which they never move.
 
 ### Navigation and AI movement
 
@@ -206,7 +212,10 @@ not "a drop-in replacement for Unreal".
 2. Rigid bodies: how Unreal brakes a landing box by friction, which turns it out of square and
    decides how it tumbles (open difference 5 in `conformance/unreal/README.md`; the frictionless
    landing matches).
-3. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
+3. Characters pushing boxes: the boxes tip and tumble differently once pushed (open difference 11
+   in `conformance/unreal/README.md`), and a light plank under a heavy character is not held by
+   the floor.
+4. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
    as static.
-4. Navigation: regions by a watershed over the distance field, closer to Unreal's (open difference 9),
+5. Navigation: regions by a watershed over the distance field, closer to Unreal's (open difference 9),
    and rebuilding tiles when the static geometry changes.

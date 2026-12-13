@@ -86,6 +86,13 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   `"MoveCompleted <Pawn> Success|Blocked|OffPath|Aborted|Invalid"` as events, and, as `"paths"`, each AI
   pawn's path points whenever its path changes (`[]` when the move ends). `compare` reports how the
   paths differ but does not judge them.
+- Each character's physics interaction properties (`bEnablePhysicsInteraction`, `PushForceFactor`,
+  `InitialPushForceFactor`, `TouchForceFactor`, `RepulsionForce`, `StandingDownwardForceScale`,
+  `Mass`, ...) are logged once after spawning, read back by reflection, and every frame
+  `LogUnrealRsMotion` logs each character's velocity, movement mode and base (`vel`) and each
+  simulated body's linear and angular velocity and whether it is awake (`body`). Hits involving a
+  character also log their point, normal, impact normal and impulse. On a `Pawn`, `Mass=` (case
+  as written) is the movement component's mass; lower-case `mass=` is a simulated body's.
 - `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
@@ -285,6 +292,20 @@ Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` 
 | `joint_inertia.ues` | boxes of 20×10×10, 10×10×20, 20 cm cubes, 10 cm balls, a 100×100×10 plate and a 30 cm ball, hung level 6–120 cm from a joint | a body with every moment below 0.4 m 20² is given at least 0.4 m max(d, e) max(d, 20) about each axis (d the joint's distance, e its largest half extent); larger bodies keep their own |
 | `joint_drive.ues` | a box on a vertical hinge driven to 0.5 rev/s with damping 1, 10, 100; driven to 90° of twist with spring 100 and 1000, damping 10 | in acceleration mode the drive is a soft constraint in the position iterations, 1.5 times as strong as on a unit angular mass; with only an orientation target the damping has no effect |
 
+### Characters and simulated bodies
+
+Stock `ACharacter`s (capsule 20×50, 100 kg) and simulated boxes and balls on a floor. Every lane
+sets one thing; the defaults are `PushForceFactor` 750000, `InitialPushForceFactor` 500,
+`bScalePushForceToVelocity` true, `TouchForceFactor` 1, `MaxTouchForce` 250, `RepulsionForce` 2.5,
+`StandingDownwardForceScale` 1.
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `push_walk.ues` | walking at 600 cm/s into 25 cm boxes of 5–1000 kg and 25 cm balls (default mass and 200 kg); at 200 and 1200 cm/s; into a tall box; glancing (35 cm off centre); at 30° | the character is blocked by a simulated body exactly as by a static one, and slides along it when glancing; each blocking hit gives the body an impulse along -ImpactNormal at the impact point, in the same frame's physics step: 0.5 × `InitialPushForceFactor` (250 kg cm/s) if the body is at rest (every velocity component under about 1 cm/s), else `PushForceFactor` × dt (12500 kg cm/s); the character's speed does not matter |
+| `push_props.ues` | one property per lane: `bEnablePhysicsInteraction` false, `PushForceFactor` 1e5 and 0, `bPushForceScaledToMass`, `bScalePushForceToVelocity` false, `InitialPushForceFactor` 0 and 5000, `bPushForceUsingZOffset` (factor -0.75 and 1), the touch forces, `Mass` 1 and 1000 | `bPushForceScaledToMass` multiplies both impulses by the body's mass; `bPushForceUsingZOffset` moves the point to the centre plus factor × half the bounds' height; with no initial push a box at rest is never pushed; physics interaction off: no impulse at all; the touch forces, `bScalePushForceToVelocity` and the character's `Mass` change nothing visible here |
+| `push_stand.ues` | falling onto boxes and a ball resting on the floor, onto an edge, into a box's side; standing still on them with `StandingDownwardForceScale` 0, 1, 10; on a hinged plank (see-saw) 70 cm from the hinge; on a box sliding at 300 cm/s; walking over a 5 kg plank | each frame a walking character on a simulated body pushes it down with `Mass` × g × `StandingDownwardForceScale` at its feet: the see-saw turns 3.66° in two frames, and stays level with scale 0 or interaction off (the capsule itself weighs nothing); the character rides the body as a moving base, in the same frame, its feet carried; the sliding box stops in 20.3 cm, its friction raised by the weight; a box or ball on the floor does not move |
+| `push_drop.ues` | boxes (37 kg, 5 kg, 500 kg) and a ball dropped from 100 cm onto a standing character's head and edge; balls and boxes thrown at 600 cm/s at it; a ball rolled into its feet; a ball overlapping it by 10 cm, with `RepulsionForce` 2.5 and 0 | the character never moves, whatever the mass; bodies bounce off the capsule as off static geometry (restitution averaged), and a box dropped flat comes to rest on top of the head; an overlapping ball is pushed out to touching in frame 1 and keeps no speed, with or without `RepulsionForce`; no `Hit` events are listed for the body's contacts (the recorder does not enable hit notification on simulated bodies) |
+
 ## Results against UE 5.8.4
 
 Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
@@ -375,6 +396,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_break.ues` | 6.87 cm | `LV40k` 6.9 (looping the loop, drifting from frame 1); every other lane under 0.01 cm; every `ConstraintBroken` in its frame |
 | `probes/joint_inertia.ues` | 1.77 cm | the plate 120 cm out by frame 60; small bodies 0.23 or less |
 | `probes/joint_drive.ues` | 4.68 cm | `Ori100` 4.7, `Ori1000` 2.5; velocity drives 0.64 or less |
+| `probes/push_walk.ues` | 1224 cm | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 6.1); boxes, once pushed hard, tip and tumble differently (open difference 11): `BoxM5` 0.31 (`_B` 1053), `BoxM50` 12.1 (`_B` 74.7), `BoxD` 74.9 (`_B` 334), `BoxM200` 102 (`_B` 398), `BoxM1000` 122, `Slow` 17.7 (`_B` 119), `Tall` 22.8 (`_B` 365), `Fast` 85.2 (`_B` 1224) |
+| `probes/push_props.ues` | 1360 cm | `NoPhys`, `Init0` match; `Push0` 0.24; `ZOffTop` 0.85, `ZOff` 7.7; the others are `BoxD` with another push and tumble alike (open difference 11): characters 20–75, boxes 83–1360 (`PerKg`) |
+| `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
+| `probes/push_drop.ues` | 46.4 cm | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
 the Hero creeping up to the wall and sliding along it, and for the ball's bounces and slide. Jumping
@@ -602,3 +627,20 @@ Open differences:
    - the inertia conditioning threshold (where bodies stop being conditioned) is bracketed only
      by 0.4 m 20²; the drive gain of 1.5 is fitted, not explained; linear drives, motors on
      linear axes, soft limits with their stiffness, and `parentdominates` are not modelled.
+11. **Characters and simulated bodies.** Pushing, standing and being hit follow the rules above
+   (`push_*.ues`); the balls, the glancing and angled lanes, riding and the see-saw's first frames
+   match to a few millimetres. Left open:
+   - a box pushed hard tips, slides and tumbles differently, as boxes landing do (open
+     difference 5), so the box lanes drift by tens of centimetres, and the character with them;
+     in unrealrs a box at rest needs nudging into motion before full pushes count (static
+     friction stops the 250 kg cm/s first push), which is fitted, not measured: half of each
+     initial push's speed is remembered for the next frame's test;
+   - where Unreal reports the impact point varies (z 22.15, 37.34, 23.70 or 49.99 on the same
+     box); unrealrs uses the capsule's lower hemisphere centre, clamped to the body's height;
+   - a 100 kg character standing on a 5 kg plank on the floor (`push_stand.ues` `WalkOn`): the
+     weight at the plank's end tips it through the floor in unrealrs, while in Unreal the plank
+     stays put until the character walks off;
+   - an overlapping ball is pushed apart over several frames in unrealrs, to touching in one in
+     Unreal (`Rep`); `RepulsionForce`, the touch forces and `bScalePushForceToVelocity` showed
+     no effect and are read but unused;
+   - hit events for simulated bodies' own contacts are not recorded.
