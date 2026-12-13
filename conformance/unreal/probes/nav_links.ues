@@ -1,0 +1,22 @@
+# Probe: simple navigation links (ANavLinkProxy point links). A 40 cm ridge
+# splits the mesh (AgentMaxStepHeight=20) but a character steps over it. A
+# crosses by a two-way link, C by a one-way one, B (against that one) by the
+# two-way link; of two links with an end 36 cm off the mesh, the one with the
+# default 30 cm snap radius is left out, the one with 60 cm is taken (D).
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+spawn Actor Ridge loc=0,0,20 box=30,2000,20 collision=block
+spawn NavLinkProxy L1 loc=0,-1000,0 left=-150,0,0 right=150,0,0
+spawn NavLinkProxy L2 loc=0,1000,0 left=-150,0,0 right=150,0,0 direction=lefttoright
+spawn NavLinkProxy L3 loc=0,0,0 left=-40,0,0 right=150,0,0
+spawn NavLinkProxy L4 loc=0,400,0 left=-40,0,0 right=150,0,0 SnapRadius=60
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176 AgentMaxStepHeight=20
+spawn Pawn A loc=-1000,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=1000,1300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-1000,1300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn D loc=-1000,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 1000,-800,0
+moveto B -1000,1600,0
+moveto C 1000,1000,0
+moveto D 1000,100,0
+run 360

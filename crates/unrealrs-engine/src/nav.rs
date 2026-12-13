@@ -2078,11 +2078,18 @@ impl NavMesh {
                 )
             })
             .collect();
-        lines.extend(
-            self.links
-                .iter()
-                .map(|l| format!("link {} {}{}", point(&l.start), point(&l.end), area(l.area))),
-        );
+        // Each link as Unreal lists it: a joined one from its right end to its
+        // left on the mesh, one left out between its own two points.
+        lines.extend(self.link_defs.iter().map(|d| {
+            let ends = self
+                .snap(d.left, d.snap_radius)
+                .zip(self.snap(d.right, d.snap_radius));
+            let (a, b) = match ends {
+                Some(((_, l), (_, r))) => (r, l),
+                None => (d.left, d.right),
+            };
+            format!("link {} {}{}", point(&a), point(&b), area(d.area))
+        }));
         lines
     }
 }
