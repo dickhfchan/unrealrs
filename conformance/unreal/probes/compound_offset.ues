@@ -1,0 +1,20 @@
+# Bodies of one shape off their actor's origin (physics=true with no shape;
+# one blocking shape added away from the origin). Box: a 40 cm cube 30 cm
+# along x from the origin, dropped 30 cm; Turned: the same with the actor
+# turned 30 deg about z and 20 about y; Free: spinning in free flight about
+# the origin's z (the cube's centre is what turns); Ball: a 20 cm sphere 40 cm
+# up from the origin, rolled at 150 cm/s; Edge: the cube tilted 20 deg about
+# x resting on its edge 0.01 cm up, tipping over.
+set kill_z=-10000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Box loc=-6000,-6000,50 physics=true
+add Box S box=20,20,20 loc=30,0,0 collision=block
+spawn Actor Turned loc=-6000,-5600,70 rot=20,30,0 physics=true
+add Turned S box=20,20,20 loc=30,0,0 collision=block
+spawn Actor Free loc=-6000,-5200,2000 physics=true angvel=0,0,90
+add Free S box=20,20,20 loc=30,0,0 collision=block
+spawn Actor Ball loc=-6000,-4800,-19.99 physics=true vel=150,0,0
+add Ball S radius=20 loc=0,0,40 collision=block
+spawn Actor Edge loc=-6030,-4400,23.1791 rot=0,0,20 physics=true
+add Edge S box=20,20,20 loc=30,0,0 collision=block
+run 180

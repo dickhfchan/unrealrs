@@ -1,0 +1,24 @@
+# Hammers: a 60 cm handle (a 5 x 5 x 30 half-extent box) with a 40 x 15 x 10
+# half-extent head on top. Up: stood on its handle tilted 5 deg about x,
+# tipping over; Side: tilted 5 deg about y, the head's long axis; Drop:
+# dropped 50 cm turned 60 deg about x; Hit: lying on the floor, struck by a
+# 20 cm ball at 400 cm/s; Cap: the same as Up with a capsule handle.
+set kill_z=-10000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Up loc=-6000,-6000,0.01 rot=0,0,5 physics=true
+add Up Handle box=5,5,30 loc=0,0,30 collision=block
+add Up Head box=40,15,10 loc=0,0,70 collision=block
+spawn Actor Side loc=-6000,-5600,0.01 rot=5,0,0 physics=true
+add Side Handle box=5,5,30 loc=0,0,30 collision=block
+add Side Head box=40,15,10 loc=0,0,70 collision=block
+spawn Actor Drop loc=-6000,-5200,100 rot=0,0,60 physics=true
+add Drop Handle box=5,5,30 loc=0,0,30 collision=block
+add Drop Head box=40,15,10 loc=0,0,70 collision=block
+spawn Actor Hit loc=-6000,-4800,15.01 rot=0,0,90 physics=true
+add Hit Handle box=5,5,30 loc=0,0,30 collision=block
+add Hit Head box=40,15,10 loc=0,0,70 collision=block
+spawn Actor Ball loc=-6100,-4800,20.01 radius=20 collision=block physics=true vel=400,0,0
+spawn Actor Cap loc=-6000,-4400,0.01 rot=0,0,5 physics=true
+add Cap Handle capsule=5,30 loc=0,0,30 collision=block
+add Cap Head box=40,15,10 loc=0,0,70 collision=block
+run 180

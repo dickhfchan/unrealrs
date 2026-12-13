@@ -2,6 +2,7 @@
 
 #include "AIController.h"
 #include "Components/BoxComponent.h"
+#include "CompoundBodyComponent.h"
 #include "ConformanceAIController.h"
 #include "ConformanceNavigationSystem.h"
 #include "NavMesh/RecastNavMesh.h"
@@ -364,6 +365,7 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 			UE_LOG(LogUnrealRs, Error, TEXT("export: pass -UnrealRsExport=<out.ues>"));
 			return false;
 		}
+		StartPendingBodies();
 		return ExportWorld();
 	}
 	if (Command == TEXT("gamemode") || Command == TEXT("trace") || Command == TEXT("dump"))
@@ -380,6 +382,7 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 			UE_LOG(LogUnrealRs, Error, TEXT("run: only 'run <frames>' at the default dt is supported"));
 			return false;
 		}
+		StartPendingBodies();
 		FramesLeft = FCString::Atoi(*Tokens[1]);
 		return true;
 	}
@@ -597,10 +600,14 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 
 	const bool bProjectile = !bPhysics && (bHasVelocity || bHasGravity || bHasBounce);
 	const bool bBodySettings = bHasAngVel || bHasMass || bHasFriction || bHasRestitution || bHasDamping || bHasAngDamping;
-	if (bPhysics && (bHasGravity || bHasBounce || bHasWalk || Collision != TEXT("block") ||
-		int32(bHasBox) + int32(bHasCapsule) + int32(bHasRadius) + int32(!MeshPath.IsEmpty()) != 1))
+	// physics=true with no shape (on a plain Actor) is a compound body: its
+	// blocking `add`s are its shapes.
+	const int32 ShapeCount = int32(bHasBox) + int32(bHasCapsule) + int32(bHasRadius) + int32(!MeshPath.IsEmpty());
+	const bool bCompound = bPhysics && ShapeCount == 0 && Class == TEXT("Actor");
+	if (bPhysics && (bHasGravity || bHasBounce || bHasWalk || (Collision != TEXT("block") && !bCompound) ||
+		(ShapeCount != 1 && !bCompound)))
 	{
-		UE_LOG(LogUnrealRs, Error, TEXT("spawn: physics=true needs one blocking shape, and takes no gravity=, bounce= or walk="));
+		UE_LOG(LogUnrealRs, Error, TEXT("spawn: physics=true needs one blocking shape (or none, for a compound body of added shapes), and takes no gravity=, bounce= or walk="));
 		return false;
 	}
 	if (bBodySettings && !bPhysics)
@@ -779,7 +786,14 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			S->SetSphereRadius(Radius, false);
 			Shape = S;
 		}
-		if (Shape)
+		if (bCompound)
+		{
+			Shape = NewObject<UCompoundBodyComponent>(Actor, TEXT("Compound"));
+			Shape->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+			Shape->SetGenerateOverlapEvents(true);
+			Root = Shape;
+		}
+		else if (Shape)
 		{
 			Shape->SetCollisionProfileName(Profile);
 			if (!ObjectType.IsEmpty() && !SetObjectType(Shape, ObjectType))
@@ -800,20 +814,23 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 
 		if (bPhysics)
 		{
-			UPrimitiveComponent* Body = CastChecked<UPrimitiveComponent>(Root);
-			if (bHasFriction || bHasRestitution)
+			FBodySettings Settings;
+			Settings.bHasVelocity = bHasVelocity; Settings.Velocity = Velocity;
+			Settings.bHasAngVel = bHasAngVel; Settings.AngVel = AngVel;
+			Settings.bHasMass = bHasMass; Settings.Mass = Mass;
+			Settings.bHasFriction = bHasFriction; Settings.Friction = Friction;
+			Settings.bHasRestitution = bHasRestitution; Settings.Restitution = Restitution;
+			Settings.bHasDamping = bHasDamping; Settings.Damping = Damping;
+			Settings.bHasAngDamping = bHasAngDamping; Settings.AngDamping = AngDamping;
+			if (bCompound)
 			{
-				UPhysicalMaterial* Material = NewObject<UPhysicalMaterial>(Actor);
-				if (bHasFriction) { Material->Friction = Friction; Material->StaticFriction = Friction; }
-				if (bHasRestitution) { Material->Restitution = Restitution; }
-				Body->SetPhysMaterialOverride(Material);
+				// It simulates once its shapes are added (StartPendingBodies).
+				PendingBodies.Emplace(Name, CastChecked<UPrimitiveComponent>(Root), Settings);
 			}
-			if (bHasMass) { Body->SetMassOverrideInKg(NAME_None, Mass, true); }
-			if (bHasDamping) { Body->SetLinearDamping(Damping); }
-			if (bHasAngDamping) { Body->SetAngularDamping(AngDamping); }
-			Body->SetSimulatePhysics(true);
-			if (bHasVelocity) { Body->SetPhysicsLinearVelocity(Velocity); }
-			if (bHasAngVel) { Body->SetPhysicsAngularVelocityInDegrees(AngVel); }
+			else
+			{
+				StartBody(Name, CastChecked<UPrimitiveComponent>(Root), Settings);
+			}
 		}
 		if (bHasSpin)
 		{
@@ -1024,6 +1041,48 @@ void ASceneRecorder::LogMotion()
 	}
 }
 
+void ASceneRecorder::StartBody(const FString& Name, UPrimitiveComponent* Body, const FBodySettings& S)
+{
+	if (S.bHasFriction || S.bHasRestitution)
+	{
+		UPhysicalMaterial* Material = NewObject<UPhysicalMaterial>(Body->GetOwner());
+		if (S.bHasFriction) { Material->Friction = S.Friction; Material->StaticFriction = S.Friction; }
+		if (S.bHasRestitution) { Material->Restitution = S.Restitution; }
+		Body->SetPhysMaterialOverride(Material);
+	}
+	if (S.bHasMass) { Body->SetMassOverrideInKg(NAME_None, S.Mass, true); }
+	if (S.bHasDamping) { Body->SetLinearDamping(S.Damping); }
+	if (S.bHasAngDamping) { Body->SetAngularDamping(S.AngDamping); }
+	Body->SetSimulatePhysics(true);
+	if (S.bHasVelocity) { Body->SetPhysicsLinearVelocity(S.Velocity); }
+	if (S.bHasAngVel) { Body->SetPhysicsAngularVelocityInDegrees(S.AngVel); }
+	// The mass properties Unreal worked out (mass in kg; centre of mass and
+	// principal frame in the body's space; principal inertia in kg cm^2).
+	const FBodyInstance* Instance = Body->GetBodyInstance();
+	const FTransform MassSpace = Instance->GetMassSpaceLocal();
+	UE_LOG(LogUnrealRs, Display, TEXT("body %s: mass %.6f com %s massrot %s inertia %s"), *Name, Body->GetMass(),
+		*MassSpace.GetLocation().ToString(), *MassSpace.Rotator().ToString(),
+		*Instance->GetBodyInertiaTensor().ToString());
+}
+
+void ASceneRecorder::StartPendingBodies()
+{
+	for (const auto& Pending : PendingBodies)
+	{
+		UPrimitiveComponent* Body = Pending.Get<1>().Get();
+		if (!Body)
+		{
+			continue;
+		}
+		if (UCompoundBodyComponent* Compound = Cast<UCompoundBodyComponent>(Body))
+		{
+			Compound->Rebuild();
+		}
+		StartBody(Pending.Get<0>(), Body, Pending.Get<2>());
+	}
+	PendingBodies.Reset();
+}
+
 bool ASceneRecorder::Attach(const TArray<FString>& Tokens)
 {
 	if (Tokens.Num() != 3)
@@ -1067,6 +1126,7 @@ bool ASceneRecorder::Add(const TArray<FString>& Tokens)
 	FVector Location = FVector::ZeroVector, Rotation = FVector::ZeroVector, Scale = FVector::OneVector;
 	FVector Box = FVector::ZeroVector, Capsule = FVector::ZeroVector;
 	double Radius = 0.0;
+	TArray<FVector> Hull;
 	FString Collision = TEXT("overlap"), ParentName;
 	int32 Shapes = 0;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
@@ -1087,6 +1147,19 @@ bool ASceneRecorder::Add(const TArray<FString>& Tokens)
 		else if (Key == TEXT("box")) { bOk = ParseNumbers(Value, 3, Box); ++Shapes; }
 		else if (Key == TEXT("capsule")) { bOk = ParseNumbers(Value, 2, Capsule); ++Shapes; }
 		else if (Key == TEXT("radius")) { bOk = ParseNumber(Value, Radius); ++Shapes; }
+		else if (Key == TEXT("convex"))
+		{
+			TArray<FString> Points;
+			Value.ParseIntoArray(Points, TEXT(";"));
+			for (const FString& Point : Points)
+			{
+				FVector P;
+				bOk &= ParseNumbers(Point, 3, P);
+				Hull.Add(P);
+			}
+			bOk &= Hull.Num() >= 4;
+			++Shapes;
+		}
 		else if (Key == TEXT("collision")) { Collision = Value; }
 		else if (Key == TEXT("parent")) { ParentName = Value; }
 		else
@@ -1101,7 +1174,7 @@ bool ASceneRecorder::Add(const TArray<FString>& Tokens)
 	}
 	if (Shapes != 1)
 	{
-		UE_LOG(LogUnrealRs, Error, TEXT("add: give exactly one of box=, capsule=, radius="));
+		UE_LOG(LogUnrealRs, Error, TEXT("add: give exactly one of box=, capsule=, radius=, convex="));
 		return false;
 	}
 	FName Profile;
@@ -1120,6 +1193,66 @@ bool ASceneRecorder::Add(const TArray<FString>& Tokens)
 			return false;
 		}
 		Parent = Found->Get();
+	}
+	if (UCompoundBodyComponent* Compound = Cast<UCompoundBodyComponent>(Actor->GetRootComponent()))
+	{
+		if (Collision != TEXT("block"))
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("add: the shapes of a compound body must have collision=block"));
+			return false;
+		}
+		// A marker at the shape's place, to record it by, and the shape itself
+		// in the body's setup, placed relative to the body.
+		USceneComponent* Marker = NewObject<USceneComponent>(Actor, FName(*Name));
+		Marker->SetMobility(EComponentMobility::Movable);
+		Marker->SetupAttachment(Parent);
+		Marker->SetRelativeTransform(FTransform(FRotator(Rotation.X, Rotation.Y, Rotation.Z), Location, Scale));
+		Marker->RegisterComponent();
+		Actor->AddInstanceComponent(Marker);
+		const FTransform Local = Marker->GetComponentTransform().GetRelativeTransform(Compound->GetComponentTransform());
+		const FVector S = Local.GetScale3D().GetAbs();
+		FKAggregateGeom& Geom = Compound->Setup()->AggGeom;
+		if (Box != FVector::ZeroVector)
+		{
+			FKBoxElem E(2.0 * Box.X * S.X, 2.0 * Box.Y * S.Y, 2.0 * Box.Z * S.Z);
+			E.Center = Local.GetLocation();
+			E.Rotation = Local.Rotator();
+			Geom.BoxElems.Add(E);
+		}
+		else if (Capsule != FVector::ZeroVector)
+		{
+			FKSphylElem E;
+			E.Radius = Capsule.X * FMath::Max(S.X, S.Y);
+			E.Length = 2.0 * (Capsule.Y * S.Z - E.Radius);
+			E.Center = Local.GetLocation();
+			E.Rotation = Local.Rotator();
+			Geom.SphylElems.Add(E);
+		}
+		else if (Hull.Num() > 0)
+		{
+			FKConvexElem E;
+			for (const FVector& P : Hull)
+			{
+				E.VertexData.Add(P * S);
+			}
+			E.UpdateElemBox();
+			E.SetTransform(FTransform(Local.GetRotation(), Local.GetLocation()));
+			Geom.ConvexElems.Add(E);
+		}
+		else
+		{
+			FKSphereElem E(Radius * S.X);
+			E.Center = Local.GetLocation();
+			Geom.SphereElems.Add(E);
+		}
+		Components.Add(Tokens[1] + TEXT(".") + Name, Marker);
+		ComponentOrder.Add(Tokens[1] + TEXT(".") + Name);
+		return true;
+	}
+	if (Hull.Num() > 0)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("add: convex= only on a compound body"));
+		return false;
 	}
 	UShapeComponent* Shape = nullptr;
 	if (Box != FVector::ZeroVector)

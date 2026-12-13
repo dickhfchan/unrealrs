@@ -1,0 +1,41 @@
+# Mass properties of compound bodies, read in Unreal through GetMass,
+# GetMassSpaceLocal and GetBodyInertiaTensor (the recorder logs them as
+# 'body <Name>: mass ... com ... massrot ... inertia ...'). No gravity.
+set gravity_z=0
+spawn Actor RefBox loc=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor RefBall loc=0,200,0 radius=20 collision=block physics=true
+spawn Actor C1 loc=200,0,0 physics=true
+add C1 A box=20,20,20 collision=block
+spawn Actor C2 loc=400,0,0 physics=true
+add C2 A box=20,20,20 loc=-20,0,0 collision=block
+add C2 B box=20,20,20 loc=20,0,0 collision=block
+spawn Actor C3 loc=600,0,0 physics=true
+add C3 A box=40,10,10 collision=block
+add C3 B box=10,10,30 loc=30,0,40 collision=block
+spawn Actor C4 loc=800,0,0 physics=true
+add C4 A radius=20 loc=-50,0,0 collision=block
+add C4 B radius=20 loc=50,0,0 collision=block
+add C4 H capsule=5,50 rot=90,0,0 collision=block
+spawn Actor C5 loc=1000,0,0 physics=true
+add C5 A box=20,20,20 loc=30,0,0 collision=block
+spawn Actor C6 loc=1200,0,0 physics=true
+add C6 A box=20,20,20 collision=block
+add C6 B box=20,20,20 collision=block
+spawn Actor C7 loc=1400,0,0 physics=true scale=2
+add C7 A box=20,20,20 loc=10,0,0 collision=block
+spawn Actor C8 loc=1600,0,0 physics=true
+add C8 A convex=-20,-20,-20;20,-20,-20;-20,20,-20;20,20,-20;-20,-20,20;20,-20,20;-20,20,20;20,20,20 collision=block
+spawn Actor C9 loc=1800,0,0 physics=true mass=10
+add C9 A box=40,10,10 collision=block
+add C9 B box=10,10,30 loc=30,0,40 collision=block
+spawn Actor C10 loc=2000,0,0 physics=true
+add C10 A radius=20 collision=block
+spawn Actor C11 loc=2200,0,0 physics=true
+add C11 A box=40,10,10 rot=0,30,0 collision=block
+add C11 B box=10,10,30 loc=30,0,40 rot=20,0,0 collision=block
+spawn Actor C12 loc=2400,0,0 physics=true
+add C12 A capsule=10,40 collision=block
+spawn Actor C13 loc=2600,0,0 physics=true
+add C13 A box=20,20,20 collision=block
+add C13 B box=10,10,10 parent=A loc=0,0,40 collision=block
+run 30

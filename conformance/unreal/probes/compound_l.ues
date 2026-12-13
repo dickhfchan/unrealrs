@@ -1,0 +1,24 @@
+# L-shaped bodies of two boxes (physics=true with no shape of its own; the
+# blocking shapes added to it are its shapes): an 80 x 20 x 20 bar with a
+# 20 x 20 x 60 post on one end. Flat: dropped 30 cm lying flat; Tilt: dropped
+# turned 20 deg about x and 30 about y; Spin: thrown up spinning about an
+# axis off its principal ones; Post: stood on its post, tipping over; Free:
+# spinning in free flight, 2000 cm up.
+set kill_z=-10000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Flat loc=-6000,-6000,40 physics=true
+add Flat A box=40,10,10 collision=block
+add Flat B box=10,10,30 loc=30,0,40 collision=block
+spawn Actor Tilt loc=-6000,-5600,100 rot=30,0,20 physics=true
+add Tilt A box=40,10,10 collision=block
+add Tilt B box=10,10,30 loc=30,0,40 collision=block
+spawn Actor Spin loc=-6000,-5200,100 physics=true vel=0,0,300 angvel=200,100,50
+add Spin A box=40,10,10 collision=block
+add Spin B box=10,10,30 loc=30,0,40 collision=block
+spawn Actor Post loc=-6000,-4800,90.01 rot=-90,0,0 physics=true
+add Post A box=40,10,10 collision=block
+add Post B box=10,10,30 loc=30,0,40 collision=block
+spawn Actor Free loc=-6000,-4400,2000 physics=true angvel=90,60,-30
+add Free A box=40,10,10 collision=block
+add Free B box=10,10,30 loc=30,0,40 collision=block
+run 180

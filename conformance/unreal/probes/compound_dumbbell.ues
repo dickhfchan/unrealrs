@@ -1,0 +1,27 @@
+# Dumbbells: two 20 cm spheres 100 cm apart joined by a capsule (radius 5,
+# half height 50) along x. Drop: dropped 30 cm level; Tilt: dropped turned
+# 20 deg about y; Roll: set rolling at 200 cm/s across its bar; Slide: set
+# sliding at 200 cm/s along its bar; End: stood on one ball, tipping over.
+set kill_z=-10000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Drop loc=-6000,-6000,50 physics=true
+add Drop L radius=20 loc=-50,0,0 collision=block
+add Drop R radius=20 loc=50,0,0 collision=block
+add Drop Bar capsule=5,50 rot=90,0,0 collision=block
+spawn Actor Tilt loc=-6000,-5600,80 rot=20,0,0 physics=true
+add Tilt L radius=20 loc=-50,0,0 collision=block
+add Tilt R radius=20 loc=50,0,0 collision=block
+add Tilt Bar capsule=5,50 rot=90,0,0 collision=block
+spawn Actor Roll loc=-6000,-5200,20.01 physics=true vel=0,200,0
+add Roll L radius=20 loc=-50,0,0 collision=block
+add Roll R radius=20 loc=50,0,0 collision=block
+add Roll Bar capsule=5,50 rot=90,0,0 collision=block
+spawn Actor Slide loc=-6000,-4800,20.01 physics=true vel=200,0,0
+add Slide L radius=20 loc=-50,0,0 collision=block
+add Slide R radius=20 loc=50,0,0 collision=block
+add Slide Bar capsule=5,50 rot=90,0,0 collision=block
+spawn Actor End loc=-6000,-4400,70.01 rot=85,0,0 physics=true
+add End L radius=20 loc=-50,0,0 collision=block
+add End R radius=20 loc=50,0,0 collision=block
+add End Bar capsule=5,50 rot=90,0,0 collision=block
+run 180

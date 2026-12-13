@@ -86,6 +86,18 @@ private:
 	bool Set(const TArray<FString>& Tokens);
 	bool Attach(const TArray<FString>& Tokens);
 	bool Add(const TArray<FString>& Tokens);
+	/** Settings for a simulated body, applied when it starts simulating. */
+	struct FBodySettings
+	{
+		bool bHasVelocity = false, bHasAngVel = false, bHasMass = false, bHasFriction = false,
+			bHasRestitution = false, bHasDamping = false, bHasAngDamping = false;
+		FVector Velocity = FVector::ZeroVector, AngVel = FVector::ZeroVector;
+		double Mass = 0.0, Friction = 0.0, Restitution = 0.0, Damping = 0.0, AngDamping = 0.0;
+	};
+	/** Starts `Body` simulating with `Settings`, and logs its mass properties. */
+	void StartBody(const FString& Name, class UPrimitiveComponent* Body, const FBodySettings& Settings);
+	/** Starts the bodies spawned so far: compound ones once their shapes are all added. */
+	void StartPendingBodies();
 	bool NavMesh(const TArray<FString>& Tokens);
 	bool MoveTo(const TArray<FString>& Tokens);
 	bool StopMove(const TArray<FString>& Tokens);
@@ -146,6 +158,8 @@ private:
 	/** Shape components added with `add`, by "Actor.Name", recorded after the actors. */
 	TMap<FString, TWeakObjectPtr<USceneComponent>> Components;
 	TArray<FString> ComponentOrder;
+	/** Compound bodies (`spawn Actor <Name> physics=true` with no shape) waiting for their shapes. */
+	TArray<TTuple<FString, TWeakObjectPtr<class UPrimitiveComponent>, FBodySettings>> PendingBodies;
 	TArray<FString> Recording;
 	/** Joints spawned with `spawn PhysicsConstraint`, and those seen broken. */
 	TArray<TPair<FString, TWeakObjectPtr<class UPhysicsConstraintComponent>>> Joints;
