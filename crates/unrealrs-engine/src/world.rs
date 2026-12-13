@@ -106,6 +106,21 @@ pub trait Behavior: Any {
     fn set_property(&mut self, _name: &str, _value: &Value) -> bool {
         false
     }
+    /// The reflected properties that replicate, with their conditions and
+    /// RepNotify (`GetLifetimeReplicatedProps`; see `crate::net`).
+    fn replicated_properties(&self) -> Vec<crate::net::RepProperty> {
+        Vec::new()
+    }
+    /// A RepNotify (`OnRep_<Property>`): runs on a client after replication
+    /// changed `property` (from `old`), and only for properties declared with
+    /// a notify.
+    fn on_rep(&mut self, _me: ActorId, _property: &str, _old: &Value, _world: &mut World) {}
+    /// The RPCs (`UFUNCTION(Server|Client|NetMulticast)`) the class declares.
+    fn rpcs(&self) -> Vec<crate::net::RpcDecl> {
+        Vec::new()
+    }
+    /// Runs one of `rpcs` where it executes (the `_Implementation`).
+    fn rpc(&mut self, _me: ActorId, _function: &str, _args: &[Value], _world: &mut World) {}
 }
 
 /// An `UActorComponent`.
@@ -346,6 +361,8 @@ pub struct World {
     ticking: Option<TickGroup>,
     /// Actors spawned so far.
     spawn_count: u64,
+    /// Replication state: roles, owners and settings (see `crate::net`).
+    pub(crate) net: crate::net::WorldNet,
 }
 
 impl Default for World {
@@ -378,6 +395,7 @@ impl World {
             ai: crate::bt::AILibrary::default(),
             ticking: None,
             spawn_count: 0,
+            net: crate::net::WorldNet::default(),
         };
         gameplay::register_builtins(&mut world);
         world
@@ -654,6 +672,9 @@ impl World {
         };
         init(self, id);
         self.with_behavior(id, |b, w| b.construct(id, w));
+        // An actor a client spawns for a replicated one takes its role and
+        // initial state before BeginPlay.
+        crate::net::on_spawned(self, id);
         if self.begun {
             self.begin_play_actor(id);
         }
@@ -916,6 +937,11 @@ impl World {
     }
 
     /// The actor's behaviour downcast to `T` (like `Cast<T>`). `None` while it is executing.
+    /// The actor's behaviour, whatever its type; `None` while it runs.
+    pub(crate) fn behavior_dyn(&self, id: ActorId) -> Option<&dyn Behavior> {
+        self.raw(id)?.behavior.as_deref()
+    }
+
     pub fn behavior<T: Behavior>(&self, id: ActorId) -> Option<&T> {
         let b: &dyn Any = self.actor(id)?.behavior.as_deref()?;
         b.downcast_ref()
@@ -2067,6 +2093,13 @@ impl World {
     /// Advances one frame. Actors spawned while it ticks tick in it too, late
     /// (see `run_spawned_this_frame`).
     pub fn tick(&mut self, dt: f64) {
+        self.tick_with(dt, |_| {});
+    }
+
+    /// `tick`, with `dispatch` run once the frame has started and before
+    /// anything ticks: where a net driver takes in what has arrived
+    /// (`UNetDriver::TickDispatch`).
+    pub(crate) fn tick_with(&mut self, dt: f64, dispatch: impl FnOnce(&mut World)) {
         if !self.begun {
             self.begin_play();
         }
@@ -2079,6 +2112,8 @@ impl World {
                 actor.frame_start = start;
             }
         }
+        dispatch(self);
+        let ids = self.actor_ids();
         crate::input::process_players(self, dt);
         let (order, groups) = self.tick_schedule(&ids);
         self.ticking = Some(TickGroup::PrePhysics);
@@ -2214,6 +2249,10 @@ impl World {
                             | "BTLog"
                             | "ServiceTick"
                             | "TargetPerceptionUpdated"
+                            | "NetSpawn"
+                            | "OnRep"
+                            | "RPC"
+                            | "RPCDropped"
                     )
                 })
                 .map(|e| json_str(&e.message))

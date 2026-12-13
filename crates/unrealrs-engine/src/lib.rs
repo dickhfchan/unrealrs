@@ -21,6 +21,7 @@ pub mod input;
 mod mass;
 pub mod nav;
 pub mod nav_areas;
+pub mod net;
 pub mod perception;
 mod physics;
 pub mod realtime;
@@ -51,6 +52,10 @@ pub use input::{
 };
 pub use nav::{NavMesh, NavMeshSettings, NavPath};
 pub use nav_areas::{LinkDirection, NavArea, NavLinkDef, NavModifier, NavQueryFilter};
+pub use net::{
+    Dormancy, NetConditions, NetMode, NetRole, NetSession, NetSettings, RepCondition, RepProperty,
+    ReplicatedActor, RpcDecl, RpcKind,
+};
 pub use physics::RigidBodyComponent;
 pub use realtime::FixedStepClock;
 pub use tags::{

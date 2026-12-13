@@ -173,6 +173,26 @@ One command per line; # starts a comment.
     run <frames> [dt=<seconds>]      default dt is 1/60
     trace <x,y,z> <x,y,z> [radius=<cm>]   first blocking hit along the segment
     dump                             print world state as JSON
+    net clients=<n> [latency=<ms>|<s>s] [loss=<0..1>|<n>%] [seed=<n>] [smoothing=<s>]
+                         make this world a dedicated server with n clients joined by
+                         an in-memory net driver (latency one way, each way; loss per
+                         packet, seeded); each client gets PC_client<N> on the server.
+                         Again without clients= to change the conditions
+    on server|client<N> <command>    run a command in that world (not run, net, on,
+                         reset, save, load); `on client1 dump` inspects a client
+    spawn ... [bReplicates=] [bReplicateMovement=] [bAlwaysRelevant=]
+          [bOnlyRelevantToOwner=] [bNetUseOwnerRelevancy=] [NetCullDistanceSquared=]
+          [NetUpdateFrequency=] [NetPriority=] [NetDormancy=awake|dormantall|initial]
+          [owner=<Actor>|client<N>|none]   replication settings (also: netactor)
+    netactor <Actor> <setting>=<value> ...   change replication settings or owner
+    prop <Actor> <Property>=<value> ...  set reflected properties (replicated ones
+                         reach clients); ReplicatedActor has Health, Ammo (owner
+                         only), Team (initial only), Score (skip owner), Note
+    rpc <Actor> <Function> [arg ...]  call an RPC (sent with the next frame); every
+                         actor has ServerInput x,y,z (a character's walk input),
+                         ServerLog, ClientLog, MulticastLog and their ...Unreliable
+    flushdormancy <Actor>            FlushNetDormancy
+    netstat                          roles, remote roles and owners in this world
     save <file> | load <file>        scene JSON; load only before the first run
     reset                            start again with an empty world
 "
@@ -199,6 +219,8 @@ pub struct Session {
     pub frame_log: Option<Vec<String>>,
     /// How many of the world's events earlier frames of `frame_log` listed.
     events_logged: usize,
+    /// The clients and net driver, once `net clients=` made this world a server.
+    pub net: Option<crate::net::NetSession>,
     /// A `tree` being read: its name, blackboard and lines so far.
     tree_block: Option<(
         String,
@@ -364,8 +386,18 @@ impl Session {
             base_dir: None,
             frame_log: None,
             events_logged: 0,
+            net: None,
             tree_block: None,
         }
+    }
+
+    /// A world by name: `server` (this session's world) or `client<N>`.
+    pub fn world_named(&self, name: &str) -> Option<&World> {
+        if name.eq_ignore_ascii_case("server") {
+            return Some(&self.world);
+        }
+        let n: usize = name.strip_prefix("client")?.parse().ok()?;
+        self.net.as_ref()?.client(n.checked_sub(1)?)
     }
 
     /// The function this session builds its worlds with (the start, and `reset`).
@@ -380,6 +412,21 @@ impl Session {
             .map(|e| format!("[frame {:>4} t={:.3}] {}", e.frame, e.time, e.message))
             .collect();
         self.events_reported = self.world.events.len();
+        let mut lines: Vec<String> = lines;
+        if let Some(net) = &mut self.net {
+            for (i, c) in net.clients.iter_mut().enumerate() {
+                lines.extend(c.world.events[c.events_reported..].iter().map(|e| {
+                    format!(
+                        "[client{} frame {:>4} t={:.3}] {}",
+                        i + 1,
+                        e.frame,
+                        e.time,
+                        e.message
+                    )
+                }));
+                c.events_reported = c.world.events.len();
+            }
+        }
         lines
     }
 
@@ -404,6 +451,9 @@ impl Session {
             return self.tree_line(line);
         }
         let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(rest) = line.strip_prefix("on ") {
+            return self.on_world(rest.trim());
+        }
         if let Some(text) = line.strip_prefix("hud") {
             if text.is_empty() || text.starts_with(char::is_whitespace) {
                 self.world.hud = text.trim().to_string();
@@ -617,8 +667,43 @@ impl Session {
                 let count = self.world.load_json(&text)?;
                 out.push(format!("Loaded {count} actors"));
             }
+            ("net", []) => self.net(&args)?,
+            ("netactor", [name]) => {
+                let id = self.find(name)?;
+                crate::net::configure(&mut self.world, id, &args.pairs)?;
+            }
+            ("prop", [name]) => {
+                let id = self.find(name)?;
+                for &(k, v) in &args.pairs {
+                    let value = Value::parse(v);
+                    if !self.world.set_property(id, k, &value)
+                        && !self.world.set_component_property(id, k, &value)
+                    {
+                        return Err(format!("'{name}' has no property '{k}' accepting '{v}'"));
+                    }
+                }
+            }
+            ("rpc", [name, function, rest @ ..]) => {
+                args.no_pairs()?;
+                let id = self.find(name)?;
+                let values = rest.iter().map(|a| Value::parse(a)).collect();
+                crate::net::call_rpc(&mut self.world, id, function, values)?;
+                if crate::net::net_mode(&self.world) == crate::net::NetMode::Standalone {
+                    crate::net::run_local_rpcs(&mut self.world);
+                }
+            }
+            ("flushdormancy", [name]) => {
+                args.no_pairs()?;
+                let id = self.find(name)?;
+                crate::net::flush_dormancy(&mut self.world, id);
+            }
+            ("netstat", []) => {
+                args.no_pairs()?;
+                out.extend(crate::net::describe(&self.world));
+            }
             ("reset", []) => {
                 args.no_pairs()?;
+                self.net = None;
                 self.world = (self.make_world)();
                 self.events_reported = 0;
             }
@@ -644,6 +729,106 @@ impl Session {
         Ok(Some(ShapeComponent::new(Shape::Mesh(std::sync::Arc::new(
             mesh,
         )))))
+    }
+
+    /// `on <world> <command>`: runs the command with that world as this session's.
+    fn on_world(&mut self, rest: &str) -> Result<Vec<String>, String> {
+        let (target, command) = rest
+            .split_once(char::is_whitespace)
+            .ok_or("on: expected a world and a command")?;
+        let command = command.trim();
+        if target.eq_ignore_ascii_case("server") {
+            return self.exec_line(command);
+        }
+        let first = command.split_whitespace().next().unwrap_or("");
+        if matches!(first, "run" | "net" | "on" | "reset" | "save" | "load") {
+            return Err(format!("on: '{first}' cannot run in one world alone"));
+        }
+        let index = target
+            .strip_prefix("client")
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1))
+            .ok_or_else(|| format!("on: expected server or client<N>, got '{target}'"))?;
+        let mut net = self
+            .net
+            .take()
+            .ok_or("on: no clients (use 'net clients=<n>' first)")?;
+        let Some(client) = net.clients.get_mut(index) else {
+            self.net = Some(net);
+            return Err(format!("on: no {target}"));
+        };
+        std::mem::swap(&mut self.world, &mut client.world);
+        std::mem::swap(&mut self.events_reported, &mut client.events_reported);
+        let result = self.exec_line(command);
+        std::mem::swap(&mut self.world, &mut client.world);
+        std::mem::swap(&mut self.events_reported, &mut client.events_reported);
+        self.net = Some(net);
+        result
+    }
+
+    /// `net clients=<n> latency= loss= seed= smoothing=`.
+    fn net(&mut self, args: &Args) -> Result<(), String> {
+        let mut conditions = self
+            .net
+            .as_ref()
+            .map_or_else(crate::net::NetConditions::default, |n| n.conditions);
+        let (mut clients, mut seed) = (None, 1u64);
+        for &(k, v) in &args.pairs {
+            match k {
+                "clients" => {
+                    clients = Some(
+                        v.parse::<usize>()
+                            .ok()
+                            .filter(|n| (1..=64).contains(n))
+                            .ok_or_else(|| format!("clients: expected 1 to 64, got '{v}'"))?,
+                    )
+                }
+                "latency" => {
+                    conditions.latency = match (v.strip_suffix("ms"), v.strip_suffix('s')) {
+                        (Some(ms), _) => number(k, ms)? / 1000.0,
+                        (None, Some(sec)) => number(k, sec)?,
+                        (None, None) => number(k, v)? / 1000.0,
+                    };
+                    if conditions.latency < 0.0 {
+                        return Err("latency: must not be negative".into());
+                    }
+                }
+                "loss" => {
+                    conditions.loss = match v.strip_suffix('%') {
+                        Some(p) => number(k, p)? / 100.0,
+                        None => number(k, v)?,
+                    };
+                    if !(0.0..=1.0).contains(&conditions.loss) {
+                        return Err("loss: expected 0 to 1 (or 0% to 100%)".into());
+                    }
+                }
+                "seed" => {
+                    seed = v
+                        .parse()
+                        .map_err(|_| format!("seed: expected a whole number, got '{v}'"))?
+                }
+                "smoothing" => conditions.smoothing = number(k, v)?.max(0.0),
+                _ => return Err(format!("unknown net option '{k}'")),
+            }
+        }
+        match (&mut self.net, clients) {
+            (Some(_), Some(_)) => Err("net: the clients are already connected".into()),
+            (Some(net), None) => {
+                net.conditions = conditions;
+                Ok(())
+            }
+            (None, None) => Err("net: needs clients=<n>".into()),
+            (None, Some(n)) => {
+                self.net = Some(crate::net::NetSession::new(
+                    &mut self.world,
+                    n,
+                    conditions,
+                    seed,
+                    self.make_world,
+                )?);
+                Ok(())
+            }
+        }
     }
 
     fn check_fs(&self) -> Result<(), String> {
@@ -778,6 +963,7 @@ impl Session {
         let mut tags = Vec::new();
         let mut tick_group = None;
         let mut props = Vec::new();
+        let mut net_pairs = Vec::new();
         let (mut dynamic_obstacle, mut obstacle_area) = (false, None);
         let mut set_shape = |s: ShapeComponent| match shape.replace(s) {
             Some(_) => Err("give only one of radius, box and capsule".to_string()),
@@ -850,6 +1036,7 @@ impl Session {
                 "tag" => tags.push(v.to_string()),
                 "bDynamicObstacle" => dynamic_obstacle = flag(k, v)?,
                 "AreaClassOverride" => obstacle_area = Some(v),
+                _ if crate::net::is_net_key(k) => net_pairs.push((k, v)),
                 "tickgroup" => {
                     tick_group = Some(
                         crate::TickGroup::parse(v)
@@ -959,6 +1146,10 @@ impl Session {
             if let Some(group) = tick_group {
                 actor.tick_group = group;
             }
+        }
+        if let Err(e) = crate::net::configure(world, id, &net_pairs) {
+            world.destroy(id);
+            return Err(e);
         }
         for (k, v) in props {
             if !world.set_property(id, k, &v) && !world.set_component_property(id, k, &v) {
@@ -1425,7 +1616,10 @@ impl Session {
             }
         }
         for _ in 0..frames {
-            self.world.tick(dt);
+            match &mut self.net {
+                Some(net) => net.step(&mut self.world, dt),
+                None => self.world.tick(dt),
+            }
             if self.frame_log.is_some() {
                 let mut line = self.world.frame_json_since(self.events_logged);
                 let paths = crate::ai::take_path_changes(&mut self.world);
@@ -1433,6 +1627,22 @@ impl Session {
                     line.pop();
                     line.push_str(&paths_json(&paths));
                     line.push('}');
+                }
+                if let Some(net) = &mut self.net {
+                    let worlds: Vec<String> = net
+                        .clients
+                        .iter_mut()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            let frame = c.world.frame_json_since(c.events_logged);
+                            c.events_logged = c.world.events.len();
+                            format!("\"client{}\":{frame}", i + 1)
+                        })
+                        .collect();
+                    if line.ends_with('}') {
+                        line.pop();
+                        line.push_str(&format!(",\"worlds\":{{{}}}}}", worlds.join(",")));
+                    }
                 }
                 self.events_logged = self.world.events.len();
                 if let Some(log) = &mut self.frame_log {

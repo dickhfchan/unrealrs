@@ -86,8 +86,18 @@ fn tools() -> Json {
         ),
         tool(
             "inspect",
-            "Return the current world state as JSON.",
-            vec![],
+            "Return a world's state as JSON: the session's world, or with `net clients=` \
+             one of its clients (`client1`, ...).",
+            vec![(
+                "world",
+                Json::obj(vec![
+                    ("type", Json::str("string")),
+                    (
+                        "description",
+                        Json::str("server (the default) or client<N>"),
+                    ),
+                ]),
+            )],
             &[],
         ),
         tool(
@@ -124,7 +134,16 @@ fn call_tool(session: &mut Session, params: Option<&Json>) -> Result<Json, Strin
             lines.extend(failure.map(|e| format!("error: {e}")));
             Ok(text_result(lines.join("\n"), failed))
         }
-        "inspect" => Ok(text_result(session.world.to_json(), false)),
+        "inspect" => {
+            let name = arguments
+                .and_then(|a| a.get("world"))
+                .and_then(Json::as_str)
+                .unwrap_or("server");
+            match session.world_named(name) {
+                Some(world) => Ok(text_result(world.to_json(), false)),
+                None => Ok(text_result(format!("no world named '{name}'"), true)),
+            }
+        }
         "reset" => {
             let allow_fs = session.allow_fs;
             *session = Session::new(session.world_factory());
@@ -225,6 +244,29 @@ mod tests {
             .filter_map(|t| t.get("name")?.as_str())
             .collect();
         assert_eq!(names, ["exec", "inspect", "reset"]);
+    }
+
+    #[test]
+    fn inspect_reads_a_client_world() {
+        let mut s = Session::new(World::new);
+        s.allow_fs = false;
+        call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exec","arguments":{"script":"net clients=1\nspawn ReplicatedActor Box Health=7\nrun 2"}}}"#,
+        );
+        let reply = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect","arguments":{"world":"client1"}}}"#,
+        );
+        let (text, is_error) = tool_text(&reply);
+        assert!(!is_error);
+        assert!(text.contains("\"Health\":7"), "{text}");
+        assert!(!text.contains("PC_client2"));
+        let reply = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"world":"client2"}}}"#,
+        );
+        assert!(tool_text(&reply).1);
     }
 
     #[test]
