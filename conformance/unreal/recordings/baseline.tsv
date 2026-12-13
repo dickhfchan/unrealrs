@@ -61,6 +61,7 @@ probe/nav_concave	0.0730	5
 probe/nav_corridor	0.0001	0
 probe/nav_holes	0.0003	0
 probe/nav_lwall	0.0002	0
+probe/nav_obstacles	0.0001	0
 probe/nav_open	0.0002	0
 probe/nav_ramp	0.1291	0
 probe/nav_rampfoot	0.2295	0

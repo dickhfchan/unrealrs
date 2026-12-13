@@ -293,6 +293,10 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 	{
 		return Add(Tokens);
 	}
+	if (Command == TEXT("navarea") || Command == TEXT("navfilter"))
+	{
+		return NavDefinition(Tokens);
+	}
 	if (Command == TEXT("navmesh"))
 	{
 		if (Frame > 0 || bNavPending)
@@ -495,6 +499,10 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	{
 		return SpawnTriangleMesh(Tokens);
 	}
+	if (Class == TEXT("NavModifierVolume") || Class == TEXT("NavLinkProxy"))
+	{
+		return SpawnNavActor(Class, Name, Tokens);
+	}
 
 	FVector Location = FVector::ZeroVector;
 	FVector Rotation = FVector::ZeroVector;
@@ -526,6 +534,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	TArray<TPair<FString, FString>> MovementProps;
 	TArray<TPair<FString, FString>> PawnProps;
 	TArray<TPair<FString, FString>> VolumeProps;
+	TArray<TPair<FString, FString>> NavShapeProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
 		FString Key, Value;
@@ -568,6 +577,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("ai")) { bAI = Value == TEXT("true"); bOk = bAI || Value == TEXT("false"); }
 		else if (Key == TEXT("player")) { bPlayer = Value == TEXT("true"); bOk = bPlayer || Value == TEXT("false"); }
 		else if (Key == TEXT("object")) { ObjectType = Value; }
+		else if (Key == TEXT("bDynamicObstacle") || Key == TEXT("AreaClassOverride")) { NavShapeProps.Emplace(Key, Value); }
 		else if (Key == TEXT("bCanBeDamaged")) { bDamageable = Value == TEXT("true"); bOk = bDamageable || Value == TEXT("false"); }
 		else if (IsPawnProperty(Key)) { PawnProps.Emplace(Key, Value); }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
@@ -809,6 +819,10 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		{
 			Shape->SetCollisionProfileName(Profile);
 			if (!ObjectType.IsEmpty() && !SetObjectType(Shape, ObjectType))
+			{
+				return false;
+			}
+			if (NavShapeProps.Num() > 0 && !ApplyNavShape(Shape, NavShapeProps))
 			{
 				return false;
 			}
@@ -1603,6 +1617,11 @@ bool ASceneRecorder::UpdateNavBuild()
 	}
 	if (Nav->IsNavigationBuildInProgress() || NavWaitTicks < 5)
 	{
+		if (NavWaitTicks % 600 == 0)
+		{
+			UE_LOG(LogUnrealRs, Display, TEXT("navmesh: still building after %d ticks, %d tasks left, %d running"),
+				NavWaitTicks, Nav->GetNumRemainingBuildTasks(), Nav->GetNumRunningBuildTasks());
+		}
 		if (NavWaitTicks > 3000)
 		{
 			Fail(TEXT("navmesh: the build did not finish"));
@@ -1665,10 +1684,12 @@ void ASceneRecorder::DumpNavMesh(bool bAppend)
 			{
 				Texts.Add(FString::Printf(TEXT("%s,%s,%s"), *Num(V.X), *Num(V.Y), *Num(V.Z)));
 			}
-			Out.Add(FString::Printf(TEXT("tile %d poly %s"), TileIndex, *FString::Join(Texts, TEXT(" "))));
+			Out.Add(FString::Printf(TEXT("tile %d poly %s%s"), TileIndex, *FString::Join(Texts, TEXT(" ")),
+				*NavPolySuffix(NavMesh, Poly.Ref)));
 			++Count;
 		}
 	}
+	DumpNavLinks(NavMesh, Out);
 	// `navdump` adds the mesh as it is then, after a `# frame <n>` line.
 	FString Text = FString::Join(Out, TEXT("\n")) + TEXT("\n");
 	if (bAppend)
@@ -1708,6 +1729,7 @@ bool ASceneRecorder::MoveTo(const TArray<FString>& Tokens)
 	}
 	double Acceptance = -1.0;
 	bool bOverlap = true, bPathfinding = true, bProject = false, bStrafe = true, bPartial = true;
+	UClass* Filter = nullptr;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
 		FString Key, Value;
@@ -1723,6 +1745,7 @@ bool ASceneRecorder::MoveTo(const TArray<FString>& Tokens)
 		else if (Key == TEXT("project") && bBool) { bProject = bTrue; }
 		else if (Key == TEXT("strafe") && bBool) { bStrafe = bTrue; }
 		else if (Key == TEXT("partial") && bBool) { bPartial = bTrue; }
+		else if (Key == TEXT("filter") && (Filter = FindNavFilter(Value)) != nullptr) {}
 		else
 		{
 			UE_LOG(LogUnrealRs, Error, TEXT("moveto: '%s' is not supported"), *Tokens[i]);
@@ -1730,8 +1753,8 @@ bool ASceneRecorder::MoveTo(const TArray<FString>& Tokens)
 		}
 	}
 	const EPathFollowingRequestResult::Type Result = Goal
-		? Controller->MoveToActor(Goal, float(Acceptance), bOverlap, bPathfinding, bStrafe, nullptr, bPartial)
-		: Controller->MoveToLocation(Dest, float(Acceptance), bOverlap, bPathfinding, bProject, bStrafe, nullptr, bPartial);
+		? Controller->MoveToActor(Goal, float(Acceptance), bOverlap, bPathfinding, bStrafe, Filter, bPartial)
+		: Controller->MoveToLocation(Dest, float(Acceptance), bOverlap, bPathfinding, bProject, bStrafe, Filter, bPartial);
 	const TCHAR* Name = Result == EPathFollowingRequestResult::RequestSuccessful ? TEXT("RequestSuccessful")
 		: Result == EPathFollowingRequestResult::AlreadyAtGoal ? TEXT("AlreadyAtGoal") : TEXT("Failed");
 	PendingEvents.Add(FString::Printf(TEXT("MoveRequest %s %s"), *Tokens[1], Name));

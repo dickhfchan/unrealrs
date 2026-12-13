@@ -30,6 +30,7 @@ pub(crate) fn register_builtins(world: &mut World) {
         Box::new(PhysicsVolume::default())
     });
 
+    crate::nav_areas::register(world);
     world.register_component("SphereComponent", || Box::new(ShapeComponent::sphere(32.0)));
     world.register_component("BoxComponent", || {
         Box::new(ShapeComponent::cuboid(Vector::new(32.0, 32.0, 32.0)))

@@ -1,0 +1,18 @@
+# Probe: dynamic obstacles (bDynamicObstacle on a shape): the shape marks the
+# mesh with its area (the system's obstacle area, or AreaClassOverride)
+# instead of being built into it. A goes round a blocking obstacle box, B
+# through a mud box it can overlap, C round a null one.
+set kill_z=-1000
+navarea Mud DefaultCost=5
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+spawn Actor Block loc=0,-1000,50 box=150,150,50 collision=block bDynamicObstacle=true
+spawn Actor MudBox loc=0,0,50 box=150,150,50 collision=overlap bDynamicObstacle=true AreaClassOverride=Mud
+spawn Actor NullBox loc=0,1000,50 box=150,150,50 collision=overlap bDynamicObstacle=true AreaClassOverride=NavArea_Null
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Pawn A loc=-1000,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=-1000,-100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-1000,1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 1000,-1000,0
+moveto B 1000,-100,0
+moveto C 1000,1000,0
+run 240

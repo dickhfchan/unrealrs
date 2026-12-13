@@ -60,6 +60,9 @@ use unrealrs_core::{Transform, Vector};
 
 use crate::collision::{CollisionResponse, Shape};
 use crate::gameplay::CharacterMovementComponent;
+use crate::nav_areas::{
+    AreaCosts, LinkDirection, NavLinkDef, NavModifier, DEFAULT_AREA, NULL_AREA,
+};
 use crate::physics::RigidBodyComponent;
 use crate::world::{ActorId, World};
 
@@ -169,7 +172,25 @@ pub struct NavPoly {
     pub verts: Vec<Vector>,
     /// The tile the polygon belongs to.
     pub tile: (i32, i32),
+    /// Its navigation area (an index into the world's areas; 0 is the default).
+    pub area: usize,
     links: Vec<Link>,
+}
+
+/// A simple navigation link joined to the mesh: its ends, moved onto the
+/// polygons they are joined to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OffMeshLink {
+    /// The link's left end and the polygon it joins there.
+    pub start: Vector,
+    pub start_poly: usize,
+    /// Its right end and the polygon it joins there.
+    pub end: Vector,
+    pub end_poly: usize,
+    /// Whether it may be crossed from right to left, and from left to right.
+    pub backward: bool,
+    pub forward: bool,
+    pub area: usize,
 }
 
 /// A way from one polygon into another: the stretch of edge they share.
@@ -199,6 +220,12 @@ pub struct NavPath {
 pub struct NavMesh {
     pub settings: NavMeshSettings,
     pub polys: Vec<NavPoly>,
+    /// The links joined to the mesh.
+    pub links: Vec<OffMeshLink>,
+    /// The links the mesh was built with, joined or not.
+    link_defs: Vec<NavLinkDef>,
+    /// Area names for [`NavMesh::describe`], by area index.
+    pub area_names: Vec<String>,
 }
 
 /// A triangle of collision, in world space.
@@ -612,6 +639,8 @@ struct Open {
     ceil: i32,
     links: [Option<usize>; 4],
     region: usize,
+    /// The navigation area the span is marked with.
+    area: usize,
 }
 
 const NO_REGION: usize = usize::MAX;
@@ -639,6 +668,7 @@ fn open_spans(hf: &Heightfield, height: i32, climb: i32) -> OpenField {
                         ceil: column.get(i + 1).map_or(TOP, |n| n.smin),
                         links: [None; 4],
                         region: NO_REGION,
+                        area: DEFAULT_AREA,
                     });
                 }
             }
@@ -726,6 +756,47 @@ fn erode(field: &mut OpenField, hf: &Heightfield, radius: i32) {
     retain(field, &keep);
 }
 
+/// Marks the walkable spans inside each modifier with its area, in order (a
+/// later one wins); the null area removes them. A span is inside where its
+/// cell overlaps the footprint (UE 5.8.4 marks every cell a 184 cm box
+/// overlaps, out to 190 and 1197 cm: `nav_obstacles.ues`) and its floor is
+/// between the modifier's bottom and top. Marking comes after erosion, so a
+/// null area leaves a hole no wider than itself.
+fn mark_areas(
+    field: &mut OpenField,
+    hf: &Heightfield,
+    settings: &NavMeshSettings,
+    modifiers: &[NavModifier],
+) {
+    if modifiers.is_empty() {
+        return;
+    }
+    let (cs, ch) = (settings.cell_size, settings.cell_height);
+    for m in modifiers {
+        // A dynamic obstacle marks as far round it as the agent's radius
+        // (UE 5.8.4: a 150 cm box marks to 184 cm, `nav_obstacles.ues`).
+        let m = if m.obstacle {
+            m.grown(settings.agent_radius)
+        } else {
+            m.clone()
+        };
+        // A cell overlaps the footprint where its centre is strictly inside
+        // the footprint grown by half a cell, square.
+        let cells = m.squared(cs * 0.5);
+        for s in &mut field.spans {
+            let (x, y) = ((s.cx as f64 + 0.5) * cs, (s.cy as f64 + 0.5) * cs);
+            let z = hf.bz + (s.floor + 1) as f64 * ch;
+            if z >= m.zmin && z <= m.zmax && cells.strictly_covers(x, y) {
+                s.area = m.area;
+            }
+        }
+    }
+    let keep: Vec<bool> = field.spans.iter().map(|s| s.area != NULL_AREA).collect();
+    if keep.iter().any(|k| !k) {
+        retain(field, &keep);
+    }
+}
+
 /// Keeps only the spans of `field` marked in `keep`, with the links between them.
 fn retain(field: &mut OpenField, keep: &[bool]) {
     let n = field.spans.len();
@@ -769,6 +840,9 @@ struct Corner {
     y: i32,
     floor: i32,
     across: Across,
+    /// Whether the edge ending here is simplified as a wall is: a wall, or
+    /// the border of a region of another area.
+    walled: bool,
 }
 
 struct Regions<'a> {
@@ -799,6 +873,16 @@ impl Regions<'_> {
                 }
             }
         }
+    }
+
+    /// Whether an edge is a wall, or borders a span of another area (UE 5.8.4
+    /// keeps the corners of an area as it keeps a wall's: `nav_obstacles.ues`).
+    fn walled(&self, i: usize, d: usize) -> bool {
+        let s = &self.field.spans[i];
+        s.links[d].is_none_or(|j| {
+            let n = &self.field.spans[j];
+            n.area != s.area && self.tile_of(n) == self.tile_of(s)
+        })
     }
 
     fn is_boundary(&self, i: usize, d: usize) -> bool {
@@ -852,6 +936,7 @@ impl Regions<'_> {
                             y,
                             floor: self.corner_floor(i, d),
                             across: self.across(i, d),
+                            walled: self.walled(i, d),
                         });
                         d = (d + 1) % 4;
                     } else {
@@ -926,7 +1011,7 @@ fn simplify(raw: &[Corner], max_error: f64) -> Vec<usize> {
         let (pa, pb) = if forward { (a, b) } else { (b, a) };
         let mut best = None;
         let mut best_d = 0.0;
-        if raw[(ai + 1) % n].across == Across::Wall {
+        if raw[(ai + 1) % n].walled {
             let mut c = start;
             while c != end {
                 let d = dist_to_segment(raw[c], pa, pb);
@@ -1206,6 +1291,19 @@ impl NavMesh {
         max: Vector,
         tris: &[Triangle],
     ) -> NavMesh {
+        Self::build_with(settings, min, max, tris, &[], &[])
+    }
+
+    /// Builds a mesh over the box `min`..`max` from collision triangles, its
+    /// floor marked by `modifiers` and joined by `links`.
+    pub fn build_with(
+        settings: &NavMeshSettings,
+        min: Vector,
+        max: Vector,
+        tris: &[Triangle],
+        modifiers: &[NavModifier],
+        links: &[NavLinkDef],
+    ) -> NavMesh {
         let cs = settings.cell_size;
         let ch = settings.cell_height;
         let height = settings.walkable_height();
@@ -1269,6 +1367,7 @@ impl NavMesh {
         filter_low_height(&mut hf, height);
         let mut field = open_spans(&hf, height, climb);
         erode(&mut field, &hf, settings.walkable_radius());
+        mark_areas(&mut field, &hf, settings, modifiers);
         let inside: Vec<bool> = field
             .spans
             .iter()
@@ -1306,6 +1405,7 @@ impl NavMesh {
         for id in ids {
             let members = &region_members[&id];
             let tile = regions.tile_of(&field.spans[members[0]]);
+            let area = field.spans[members[0]].area;
             // The outline anticlockwise and any holes clockwise, simplified and
             // without repeated points.
             let mut outline: Vec<Vector> = Vec::new();
@@ -1351,6 +1451,7 @@ impl NavMesh {
                 polys.push(NavPoly {
                     verts: p.iter().map(|&k| verts[k]).collect(),
                     tile,
+                    area,
                     links: Vec::new(),
                 });
             }
@@ -1359,6 +1460,9 @@ impl NavMesh {
         let mut mesh = NavMesh {
             settings: settings.clone(),
             polys,
+            links: Vec::new(),
+            link_defs: links.to_vec(),
+            area_names: Vec::new(),
         };
         mesh.connect();
         mesh
@@ -1439,6 +1543,48 @@ impl NavMesh {
         for (p, l) in self.polys.iter_mut().zip(links) {
             p.links = l;
         }
+        self.join_links();
+    }
+
+    /// Joins each simple link's ends to the polygons nearest them within its
+    /// snap radius; a link with an end that joins none is left out.
+    fn join_links(&mut self) {
+        let defs = std::mem::take(&mut self.link_defs);
+        self.links = defs
+            .iter()
+            .filter_map(|d| {
+                let (sp, start) = self.snap(d.left, d.snap_radius)?;
+                let (ep, end) = self.snap(d.right, d.snap_radius)?;
+                Some(OffMeshLink {
+                    start,
+                    start_poly: sp,
+                    end,
+                    end_poly: ep,
+                    forward: d.direction != LinkDirection::RightToLeft,
+                    backward: d.direction != LinkDirection::LeftToRight,
+                    area: d.area,
+                })
+            })
+            .collect();
+        self.link_defs = defs;
+    }
+
+    /// The polygon nearest `p` within `radius` (in plan, and within the
+    /// agent's height above or below), and the point on it nearest `p`.
+    fn snap(&self, p: Vector, radius: f64) -> Option<(usize, Vector)> {
+        let height = self.settings.agent_height;
+        let mut best: Option<(usize, Vector, f64)> = None;
+        for i in 0..self.polys.len() {
+            let (q, _) = self.closest_point(i, p);
+            let d = (q.x - p.x).powi(2) + (q.y - p.y).powi(2);
+            if d > radius * radius || (q.z - p.z).abs() > height {
+                continue;
+            }
+            if best.as_ref().is_none_or(|b| d < b.2) {
+                best = Some((i, q, d));
+            }
+        }
+        best.map(|(i, q, _)| (i, q))
     }
 
     /// Whether the mesh has no polygons.
@@ -1504,10 +1650,18 @@ impl NavMesh {
     /// The polygon nearest `p` within the query extent, and the point on it
     /// nearest `p` (`ProjectPointToNavigation`).
     pub fn find_nearest(&self, p: Vector) -> Option<(usize, Vector)> {
+        self.find_nearest_with(p, None)
+    }
+
+    /// [`NavMesh::find_nearest`] among the polygons a filter lets a path cross.
+    fn find_nearest_with(&self, p: Vector, costs: Option<&AreaCosts>) -> Option<(usize, Vector)> {
         let e = self.settings.query_extent;
         let climb = self.settings.walkable_climb() as f64 * self.settings.cell_height;
         let mut best: Option<(usize, Vector, f64)> = None;
         for (i, poly) in self.polys.iter().enumerate() {
+            if costs.is_some_and(|c| !c.passable(poly.area)) {
+                continue;
+            }
             let (lo, hi) = poly.verts.iter().fold(
                 (
                     Vector::new(f64::MAX, f64::MAX, f64::MAX),
@@ -1551,9 +1705,32 @@ impl NavMesh {
     /// extent. `None` if either is off the mesh, or the goal cannot be reached
     /// and `allow_partial` is false.
     pub fn find_path(&self, start: Vector, end: Vector, allow_partial: bool) -> Option<NavPath> {
-        let (sp, start_pt) = self.find_nearest(start)?;
-        let (ep, end_pt) = self.find_nearest(end)?;
-        let (corridor, reached) = self.search(sp, start_pt, ep, end_pt);
+        let areas = self.polys.iter().map(|p| p.area).max().unwrap_or(0) + 1;
+        let defaults: Vec<crate::nav_areas::NavArea> = (0..areas)
+            .map(|i| {
+                crate::nav_areas::NavDefinitions::default()
+                    .areas
+                    .get(i)
+                    .cloned()
+            })
+            .map(|a| {
+                a.unwrap_or_else(|| crate::nav_areas::NavDefinitions::default().areas[0].clone())
+            })
+            .collect();
+        self.find_path_with(start, end, allow_partial, &AreaCosts::new(&defaults, None))
+    }
+
+    /// [`NavMesh::find_path`] with the area costs of a query filter.
+    pub fn find_path_with(
+        &self,
+        start: Vector,
+        end: Vector,
+        allow_partial: bool,
+        costs: &AreaCosts,
+    ) -> Option<NavPath> {
+        let (sp, start_pt) = self.find_nearest_with(start, Some(costs))?;
+        let (ep, end_pt) = self.find_nearest_with(end, Some(costs))?;
+        let (corridor, reached) = self.search(sp, start_pt, ep, end_pt, costs);
         if !reached && !allow_partial {
             return None;
         }
@@ -1563,19 +1740,105 @@ impl NavMesh {
         } else {
             self.closest_point(last, end_pt).0
         };
-        let mut tiles: Vec<(i32, i32)> = corridor.iter().map(|&p| self.polys[p].tile).collect();
+        let n = self.polys.len();
+        let mut tiles: Vec<(i32, i32)> = corridor
+            .iter()
+            .filter(|&&p| p < n)
+            .map(|&p| self.polys[p].tile)
+            .collect();
         tiles.dedup();
+        // Pulled straight between links: each link's ends are path points.
+        let mut points: Vec<Vector> = Vec::new();
+        let mut from = start_pt;
+        let mut run: Vec<usize> = Vec::new();
+        for &node in &corridor {
+            if node < n {
+                run.push(node);
+                continue;
+            }
+            let (a, b) = self.link_ends(node);
+            let part = self.straighten(&run, from, a);
+            points.extend(part.into_iter().skip(usize::from(!points.is_empty())));
+            points.push(b);
+            from = b;
+            run.clear();
+        }
+        let part = self.straighten(&run, from, goal);
+        points.extend(part.into_iter().skip(usize::from(!points.is_empty())));
         Some(NavPath {
-            points: self.straighten(&corridor, start_pt, goal),
+            points,
             partial: !reached,
             tiles,
         })
     }
 
+    /// The node standing for crossing link `k` forward (from its left end) or
+    /// backward.
+    fn link_node(&self, k: usize, forward: bool) -> usize {
+        self.polys.len() + 2 * k + usize::from(!forward)
+    }
+
+    /// Where a link node is entered and left.
+    fn link_ends(&self, node: usize) -> (Vector, Vector) {
+        let k = (node - self.polys.len()) / 2;
+        let l = &self.links[k];
+        if (node - self.polys.len()).is_multiple_of(2) {
+            (l.start, l.end)
+        } else {
+            (l.end, l.start)
+        }
+    }
+
+    /// The ways on from a node: (next node, where it is entered, its area).
+    fn neighbours(&self, node: usize) -> Vec<(usize, Vector, usize)> {
+        let n = self.polys.len();
+        if node >= n {
+            let k = (node - n) / 2;
+            let l = &self.links[k];
+            let (to, at) = if (node - n).is_multiple_of(2) {
+                (l.end_poly, l.end)
+            } else {
+                (l.start_poly, l.start)
+            };
+            return vec![(to, at, self.polys[to].area)];
+        }
+        let mut out: Vec<(usize, Vector, usize)> = self.polys[node]
+            .links
+            .iter()
+            .map(|link| (link.to, (link.a + link.b) * 0.5, self.polys[link.to].area))
+            .collect();
+        for (k, l) in self.links.iter().enumerate() {
+            if l.forward && l.start_poly == node {
+                out.push((self.link_node(k, true), l.start, l.area));
+            }
+            if l.backward && l.end_poly == node {
+                out.push((self.link_node(k, false), l.end, l.area));
+            }
+        }
+        out
+    }
+
+    /// The area of a node (a polygon's, or a link's).
+    fn node_area(&self, node: usize) -> usize {
+        let n = self.polys.len();
+        if node < n {
+            self.polys[node].area
+        } else {
+            self.links[(node - n) / 2].area
+        }
+    }
+
     /// A* over polygons, each entered at the middle of the edge it is entered by.
     /// Returns the corridor of polygons to the goal, or to the polygon found
     /// nearest it, and whether the goal was reached.
-    fn search(&self, sp: usize, start: Vector, ep: usize, end: Vector) -> (Vec<usize>, bool) {
+    fn search(
+        &self,
+        sp: usize,
+        start: Vector,
+        ep: usize,
+        end: Vector,
+        costs: &AreaCosts,
+    ) -> (Vec<usize>, bool) {
         const H_SCALE: f64 = 0.999;
         struct Node {
             pos: Vector,
@@ -1633,23 +1896,27 @@ impl NavMesh {
             }
             let (pos, cost, parent) = (node.pos, node.cost, node.parent);
             nodes.get_mut(&cur).expect("open node").closed = true;
-            for link in &self.polys[cur].links {
-                let nb = link.to;
-                if Some(nb) == parent {
+            let cur_area = self.node_area(cur);
+            for (nb, npos, nb_area) in self.neighbours(cur) {
+                if Some(nb) == parent || !costs.passable(nb_area) {
                     continue;
                 }
-                // Each way in is costed at the middle of its own edge.
-                let npos = (link.a + link.b) * 0.5;
+                // Each way in is costed at the middle of its own edge, the
+                // stretch to it at the travel cost of the area it crosses,
+                // plus the entering cost of a new area.
+                let step = Vector::dist(pos, npos) * costs.travel(cur_area)
+                    + if nb_area != cur_area {
+                        costs.entering(nb_area)
+                    } else {
+                        0.0
+                    };
                 let (ncost, heuristic) = if nb == ep {
                     (
-                        cost + Vector::dist(pos, npos) + Vector::dist(npos, end),
+                        cost + step + Vector::dist(npos, end) * costs.travel(nb_area),
                         0.0,
                     )
                 } else {
-                    (
-                        cost + Vector::dist(pos, npos),
-                        Vector::dist(npos, end) * H_SCALE,
-                    )
+                    (cost + step, Vector::dist(npos, end) * H_SCALE)
                 };
                 let ntotal = ncost + heuristic;
                 if let Some(n) = nodes.get(&nb) {
@@ -1756,17 +2023,32 @@ impl NavMesh {
     /// Every polygon's corners, one line each, by tile (for comparing with the
     /// recorder's dump of a UE navmesh).
     pub fn describe(&self) -> Vec<String> {
-        self.polys
+        let point = |v: &Vector| format!("{},{},{}", round(v.x), round(v.y), round(v.z));
+        let area = |a: usize| match self.area_names.get(a) {
+            _ if a == DEFAULT_AREA => String::new(),
+            Some(name) => format!(" area {name}"),
+            None => format!(" area {a}"),
+        };
+        let mut lines: Vec<String> = self
+            .polys
             .iter()
             .map(|p| {
-                let corners: Vec<String> = p
-                    .verts
-                    .iter()
-                    .map(|v| format!("{},{},{}", round(v.x), round(v.y), round(v.z)))
-                    .collect();
-                format!("tile {},{} poly {}", p.tile.0, p.tile.1, corners.join(" "))
+                let corners: Vec<String> = p.verts.iter().map(point).collect();
+                format!(
+                    "tile {},{} poly {}{}",
+                    p.tile.0,
+                    p.tile.1,
+                    corners.join(" "),
+                    area(p.area)
+                )
             })
-            .collect()
+            .collect();
+        lines.extend(
+            self.links
+                .iter()
+                .map(|l| format!("link {} {}{}", point(&l.start), point(&l.end), area(l.area))),
+        );
+        lines
     }
 }
 
@@ -1780,6 +2062,9 @@ pub(crate) struct Navigation {
     pub mesh: Option<Arc<NavMesh>>,
     /// The static collision the mesh was built from, by actor.
     shapes: Vec<(ActorId, Vec<Triangle>)>,
+    /// The modifiers and links it was built with.
+    modifiers: Vec<(ActorId, NavModifier)>,
+    links: Vec<(ActorId, NavLinkDef)>,
     /// The frame the collision was last compared with `shapes`.
     checked: Option<u64>,
     /// How many times the mesh has been rebuilt, and the tiles rebuilt last.
@@ -1829,6 +2114,9 @@ impl NavMesh {
         let mut mesh = NavMesh {
             settings: self.settings.clone(),
             polys,
+            links: Vec::new(),
+            link_defs: fresh.link_defs.clone(),
+            area_names: fresh.area_names.clone(),
         };
         mesh.connect();
         mesh
@@ -1846,6 +2134,8 @@ impl World {
             max: Vector::new(min.x.max(max.x), min.y.max(max.y), min.z.max(max.z)),
             mesh: None,
             shapes: Vec::new(),
+            modifiers: Vec::new(),
+            links: Vec::new(),
             checked: None,
             generation: 0,
             rebuilt: Vec::new(),
@@ -1869,31 +2159,61 @@ impl World {
         }
         let (settings, min, max) = (nav.settings.clone(), nav.min, nav.max);
         let shapes = self.static_collision();
+        let modifiers = self.nav_modifiers();
+        let links = self.nav_links();
+        let area_names: Vec<String> = self.nav_defs.areas.iter().map(|a| a.name.clone()).collect();
+        let build = |shapes: &[(ActorId, Vec<Triangle>)],
+                     modifiers: &[(ActorId, NavModifier)],
+                     links: &[(ActorId, NavLinkDef)]| {
+            let tris: Vec<Triangle> = shapes.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+            let m: Vec<NavModifier> = modifiers.iter().map(|(_, m)| m.clone()).collect();
+            let l: Vec<NavLinkDef> = links.iter().map(|(_, l)| l.clone()).collect();
+            let mut mesh = NavMesh::build_with(&settings, min, max, &tris, &m, &l);
+            mesh.area_names = area_names.clone();
+            mesh
+        };
         let nav = self.navigation.as_mut()?;
         nav.checked = Some(frame);
         let Some(live) = nav.mesh.clone() else {
-            let tris: Vec<Triangle> = shapes.iter().flat_map(|(_, t)| t.iter().copied()).collect();
-            let mesh = Arc::new(NavMesh::build(&settings, min, max, &tris));
+            let mesh = Arc::new(build(&shapes, &modifiers, &links));
             nav.shapes = shapes;
+            nav.modifiers = modifiers;
+            nav.links = links;
             nav.mesh = Some(mesh.clone());
             return Some(mesh);
         };
-        if nav.shapes != shapes {
-            let changed: Vec<&Triangle> = shapes
+        if nav.shapes != shapes || nav.modifiers != modifiers || nav.links != links {
+            let mut changed: Vec<Vector> = shapes
                 .iter()
                 .filter(|s| !nav.shapes.contains(s))
                 .chain(nav.shapes.iter().filter(|s| !shapes.contains(s)))
-                .flat_map(|(_, t)| t.iter())
+                .flat_map(|(_, t)| t.iter().flat_map(|t| t.iter().copied()))
                 .collect();
-            let (mut lo, mut hi) = (changed[0][0], changed[0][0]);
-            for p in changed.iter().flat_map(|t| t.iter()) {
+            for (_, m) in modifiers
+                .iter()
+                .filter(|m| !nav.modifiers.contains(m))
+                .chain(nav.modifiers.iter().filter(|m| !modifiers.contains(m)))
+            {
+                for p in &m.footprint {
+                    changed.push(Vector::new(p.x, p.y, m.zmin));
+                    changed.push(Vector::new(p.x, p.y, m.zmax));
+                }
+            }
+            for (_, l) in links
+                .iter()
+                .filter(|l| !nav.links.contains(l))
+                .chain(nav.links.iter().filter(|l| !links.contains(l)))
+            {
+                changed.extend([l.left, l.right]);
+            }
+            let (mut lo, mut hi) = (changed[0], changed[0]);
+            for p in &changed {
                 lo = Vector::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
                 hi = Vector::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
             }
             let margin = (settings.walkable_radius() + 3) as f64 * settings.cell_size;
             let mut tiles = live.tiles_over(lo, hi, margin);
-            let tris: Vec<Triangle> = shapes.iter().flat_map(|(_, t)| t.iter().copied()).collect();
-            let fresh = NavMesh::build(&settings, min, max, &tris);
+            let fresh = build(&shapes, &modifiers, &links);
             // A rebuild under way takes the new change in, and its tiles.
             if let Some((_, earlier, _)) = &nav.pending {
                 for t in earlier {
@@ -1908,6 +2228,8 @@ impl World {
                 frame + REBUILD_FRAMES,
             ));
             nav.shapes = shapes;
+            nav.modifiers = modifiers;
+            nav.links = links;
         }
         if nav
             .pending
@@ -1941,6 +2263,9 @@ impl World {
         for id in self.actor_ids() {
             if self.component::<CharacterMovementComponent>(id).is_some()
                 || self.component::<RigidBodyComponent>(id).is_some()
+                || self
+                    .component::<crate::nav_areas::NavObstacleComponent>(id)
+                    .is_some()
             {
                 continue;
             }
@@ -2019,12 +2344,16 @@ fn assign_regions(
         for (k, &g) in idx.iter().enumerate() {
             local[g] = k;
         }
+        // Regions keep to one area: a span of another is as a wall.
         let links: Vec<[Option<usize>; 4]> = idx
             .iter()
             .map(|&g| {
-                field.spans[g]
-                    .links
-                    .map(|l| l.and_then(|j| (local[j] != usize::MAX).then_some(local[j])))
+                let area = field.spans[g].area;
+                field.spans[g].links.map(|l| {
+                    l.and_then(|j| {
+                        (local[j] != usize::MAX && field.spans[j].area == area).then_some(local[j])
+                    })
+                })
             })
             .collect();
         let candidate: Vec<bool> = idx.iter().map(|&g| inside[g]).collect();
@@ -2624,6 +2953,103 @@ mod tests {
         }
     }
 
+    fn square_modifier(area: usize, at: Vector, half: f64) -> NavModifier {
+        let corners: Vec<Vector> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .iter()
+            .flat_map(|&(x, y)| {
+                [
+                    Vector::new(at.x + x * half, at.y + y * half, -100.0),
+                    Vector::new(at.x + x * half, at.y + y * half, 200.0),
+                ]
+            })
+            .collect();
+        NavModifier::from_points(area, &corners)
+    }
+
+    #[test]
+    fn a_null_area_cuts_the_mesh_and_a_costly_one_is_walked_round() {
+        use crate::nav_areas::{NavArea, NavDefinitions, NavQueryFilter};
+        let mut defs = NavDefinitions::default();
+        defs.areas.push(NavArea {
+            name: "Mud".into(),
+            default_cost: 5.0,
+            entering_cost: 0.0,
+            flags: 1,
+            null: false,
+        });
+        let mud = defs.areas.len() - 1;
+        let tris = floor(1000.0);
+        let (lo, hi) = (
+            Vector::new(-1000.0, -1000.0, -100.0),
+            Vector::new(1000.0, 1000.0, 600.0),
+        );
+        let null = square_modifier(NULL_AREA, Vector::ZERO, 150.0);
+        let mesh = NavMesh::build_with(&settings(), lo, hi, &tris, &[null], &[]);
+        assert!(mesh
+            .find_nearest(Vector::new(0.0, 0.0, 10.0))
+            .is_none_or(|(_, p)| { p.x.abs() >= 149.0 || p.y.abs() >= 149.0 }));
+        let patch = square_modifier(mud, Vector::ZERO, 200.0);
+        let mesh = NavMesh::build_with(&settings(), lo, hi, &tris, &[patch], &[]);
+        assert!(mesh.polys.iter().any(|p| p.area == mud));
+        let (a, b) = (Vector::new(-500.0, 0.0, 0.0), Vector::new(500.0, 0.0, 0.0));
+        let costs = AreaCosts::new(&defs.areas, None);
+        let round = mesh.find_path_with(a, b, false, &costs).expect("path");
+        assert!(round.points.len() > 2, "{:?}", round.points);
+        let filter = NavQueryFilter {
+            travel_cost: vec![(mud, 1.0)],
+            ..NavQueryFilter::default()
+        };
+        let costs = AreaCosts::new(&defs.areas, Some(&filter));
+        let straight = mesh.find_path_with(a, b, false, &costs).expect("path");
+        assert_eq!(straight.points.len(), 2, "{:?}", straight.points);
+        let filter = NavQueryFilter {
+            excluded: vec![mud],
+            ..NavQueryFilter::default()
+        };
+        let costs = AreaCosts::new(&defs.areas, Some(&filter));
+        let path = mesh.find_path_with(a, b, false, &costs).expect("path");
+        assert!(path.points.len() > 2, "{:?}", path.points);
+    }
+
+    #[test]
+    fn a_link_joins_two_floors_one_way_or_both() {
+        let mut tris = floor(1000.0);
+        tris.extend(block(
+            Vector::new(0.0, 0.0, 100.0),
+            Vector::new(20.0, 1000.0, 100.0),
+            0.0,
+        ));
+        let (lo, hi) = (
+            Vector::new(-1000.0, -1000.0, -100.0),
+            Vector::new(1000.0, 1000.0, 600.0),
+        );
+        let link = |direction| NavLinkDef {
+            left: Vector::new(-150.0, 100.0, 0.0),
+            right: Vector::new(150.0, 100.0, 0.0),
+            direction,
+            snap_radius: 30.0,
+            area: DEFAULT_AREA,
+        };
+        let (a, b) = (
+            Vector::new(-500.0, 100.0, 0.0),
+            Vector::new(500.0, 100.0, 0.0),
+        );
+        let mesh = NavMesh::build(&settings(), lo, hi, &tris);
+        assert!(mesh.find_path(a, b, false).is_none());
+        let mesh = NavMesh::build_with(
+            &settings(),
+            lo,
+            hi,
+            &tris,
+            &[],
+            &[link(LinkDirection::LeftToRight)],
+        );
+        let path = mesh.find_path(a, b, false).expect("path");
+        assert_eq!(path.points.len(), 4, "{:?}", path.points);
+        assert!((path.points[1].x + 150.0).abs() < 1e-6 && (path.points[2].x - 150.0).abs() < 1e-6);
+        assert!(mesh.find_path(b, a, false).is_none());
+    }
+
     #[test]
     fn an_unreachable_goal_gives_a_partial_path_or_none() {
         let mut tris = floor(1000.0);
@@ -2924,8 +3350,12 @@ mod tests {
                         verts,
                         links: Vec::new(),
                         tile: (0, 0),
+                        area: DEFAULT_AREA,
                     }],
                     settings: NavMeshSettings::default(),
+                    links: Vec::new(),
+                    link_defs: Vec::new(),
+                    area_names: Vec::new(),
                 };
                 let z = mesh.height_on(0, at.0, at.1);
                 assert!((z - 15.83).abs() < 0.01, "{z}");
@@ -2941,9 +3371,13 @@ mod tests {
         let poly = |verts: Vec<Vector>, tile| NavPoly {
             verts,
             tile,
+            area: DEFAULT_AREA,
             links: Vec::new(),
         };
         let mut mesh = NavMesh {
+            links: Vec::new(),
+            link_defs: Vec::new(),
+            area_names: Vec::new(),
             settings: settings(),
             polys: vec![
                 poly(
@@ -2985,6 +3419,7 @@ mod tests {
             y,
             floor: 0,
             across,
+            walled: across == Across::Wall,
         };
         // A square with one side on a tile border and a dent of one cell.
         let raw = [

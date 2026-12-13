@@ -108,8 +108,20 @@ One command per line; # starts a comment.
           [AgentMaxSlope=] [CellSize=] [CellHeight=] [TileSizeUU=]
           [MaxSimplificationError=]   a navmesh over the box, built from the static
                                       blocking shapes when first needed
+    navarea <Name> [DefaultCost=] [FixedAreaEnteringCost=] [AreaFlags=]
+                         a navigation area class; Unreal's own are NavArea_Default,
+                         NavArea_Null, NavArea_Obstacle and NavArea_LowHeight
+    navfilter <Name> [cost=<Area>:<x>] [entering=<Area>:<x>] [exclude=<Area>]
+          [IncludeFlags=<n>] [ExcludeFlags=<n>]   a navigation query filter
+    spawn NavModifierVolume <Name> box=hx,hy,hz AreaClass=<Area>   marks the mesh
+    spawn NavLinkProxy <Name> [left=x,y,z] [right=x,y,z] [SnapRadius=<cm>]
+          [direction=both|lefttoright|righttoleft] [AreaClass=<Area>]
+                         a simple navigation link, its ends relative to the actor
+    spawn ... bDynamicObstacle=true [AreaClassOverride=<Area>]   the actor's shapes
+                         mark the mesh (default NavArea_Obstacle) instead of shaping it
     moveto <Name> <x,y,z | Actor> [acceptance=<cm>] [overlap=true|false]
           [pathfinding=true|false] [partial=true|false] [project=true|false]
+          [filter=<Name>]
                          walk an ai=true character there over the navmesh; frames
                          record its path as \"paths\" and its moves as events
     stopmove <Name>      abort the move under way
@@ -395,6 +407,12 @@ impl Session {
                 &args.pairs,
             )?),
             ("navmesh", []) => self.navmesh(&args)?,
+            ("navarea", [name]) => {
+                crate::nav_areas::area_command(&mut self.world, name, &args.pairs)?
+            }
+            ("navfilter", [name]) => {
+                crate::nav_areas::filter_command(&mut self.world, name, &args.pairs)?
+            }
             ("navdump", []) => {
                 args.no_pairs()?;
                 let mesh = self.world.navmesh().ok_or("navdump: no navmesh")?;
@@ -563,6 +581,18 @@ impl Session {
         if class.eq_ignore_ascii_case("PhysicsConstraint") {
             return self.spawn_constraint(name, args);
         }
+        if class.eq_ignore_ascii_case("NavModifierVolume")
+            || class.eq_ignore_ascii_case("NavLinkProxy")
+        {
+            let mut transform = Transform::IDENTITY;
+            let mut rest = Vec::new();
+            for &(k, v) in &args.pairs {
+                if !transform_arg(&mut transform, k, v)? {
+                    rest.push((k, v));
+                }
+            }
+            return crate::nav_areas::spawn_command(&mut self.world, class, name, transform, &rest);
+        }
         let mut transform = Transform::IDENTITY;
         let mut shape: Option<ShapeComponent> = None;
         let mut response = None;
@@ -580,6 +610,7 @@ impl Session {
         let mut projectile_only = false;
         let mut tags = Vec::new();
         let mut props = Vec::new();
+        let (mut dynamic_obstacle, mut obstacle_area) = (false, None);
         let mut set_shape = |s: ShapeComponent| match shape.replace(s) {
             Some(_) => Err("give only one of radius, box and capsule".to_string()),
             None => Ok(()),
@@ -649,6 +680,8 @@ impl Session {
                     }
                 }
                 "tag" => tags.push(v.to_string()),
+                "bDynamicObstacle" => dynamic_obstacle = flag(k, v)?,
+                "AreaClassOverride" => obstacle_area = Some(v),
                 _ => props.push((k, Value::parse(v))),
             }
         }
@@ -741,6 +774,11 @@ impl Session {
                 world.add_component(id, AIControllerComponent::default());
             }
         }
+        if let Err(e) = crate::nav_areas::obstacle_props(world, id, dynamic_obstacle, obstacle_area)
+        {
+            world.destroy(id);
+            return Err(e);
+        }
         if let Some(actor) = world.actor_mut(id) {
             actor.life_span = life_span;
             actor.can_be_damaged = damageable;
@@ -792,6 +830,14 @@ impl Session {
                 "pathfinding" => request.use_pathfinding = flag(k, v)?,
                 "partial" => request.allow_partial = flag(k, v)?,
                 "project" => request.project_goal = flag(k, v)?,
+                "filter" => {
+                    request.filter = Some(
+                        self.world
+                            .nav_definitions()
+                            .filter(v)
+                            .ok_or_else(|| format!("filter: no navigation filter '{v}'"))?,
+                    )
+                }
                 // Strafing only changes where the pawn faces; it is not modelled.
                 "strafe" => {
                     flag(k, v)?;

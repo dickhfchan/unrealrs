@@ -265,6 +265,8 @@ pub struct World {
     /// Text game code shows the player (the stand-in for an `AHUD`'s text):
     /// listed in the frame JSON as `"hud"` when not empty.
     pub hud: String,
+    /// Navigation area classes and query filters (`navarea`, `navfilter`).
+    pub(crate) nav_defs: crate::nav_areas::NavDefinitions,
 }
 
 impl Default for World {
@@ -292,6 +294,7 @@ impl World {
             navigation: None,
             input_assets: crate::input::InputAssets::default(),
             hud: String::new(),
+            nav_defs: crate::nav_areas::NavDefinitions::default(),
         };
         gameplay::register_builtins(&mut world);
         world

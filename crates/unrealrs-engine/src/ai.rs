@@ -84,6 +84,9 @@ pub struct MoveRequest {
     pub project_goal: bool,
     /// Accept a path that ends short of an unreachable goal (`bAllowPartialPath`).
     pub allow_partial: bool,
+    /// The query filter (`FilterClass`), by its index in the world's
+    /// navigation definitions; `None` for the default.
+    pub filter: Option<usize>,
 }
 
 impl MoveRequest {
@@ -95,6 +98,7 @@ impl MoveRequest {
             use_pathfinding: true,
             project_goal: false,
             allow_partial: true,
+            filter: None,
         }
     }
 }
@@ -143,6 +147,7 @@ struct ActiveMove {
     /// The acceptance radius at the end of a partial path.
     end_acceptance: f64,
     allow_partial: bool,
+    filter: Option<usize>,
     samples: Vec<Vector>,
     since_sample: f64,
     since_observe: f64,
@@ -323,9 +328,10 @@ pub fn move_to(
     }
     let from = nav_location(world, pawn);
     let path = if request.use_pathfinding {
+        let costs = world.nav_costs(request.filter);
         match navmesh
             .as_ref()
-            .and_then(|m| m.find_path(from, goal, request.allow_partial))
+            .and_then(|m| m.find_path_with(from, goal, request.allow_partial, &costs))
         {
             Some(path) => path,
             None => return fail(world),
@@ -351,6 +357,7 @@ pub fn move_to(
         acceptance,
         end_acceptance,
         allow_partial: request.allow_partial,
+        filter: request.filter,
         samples: Vec::new(),
         since_sample: 0.0,
         since_observe: 0.0,
@@ -471,9 +478,10 @@ impl AIControllerComponent {
                 // `nav_actor.ues`, `Runner` at 200 cm/s.
                 if flat_distance(goal, end) > REPATH_DISTANCE - 1e-3 {
                     let from = nav_location(world, owner);
+                    let costs = world.nav_costs(mv.filter);
                     if let Some(path) = world
                         .navmesh()
-                        .and_then(|m| m.find_path(from, goal, mv.allow_partial))
+                        .and_then(|m| m.find_path_with(from, goal, mv.allow_partial, &costs))
                     {
                         mv.path = path.points;
                         mv.partial = path.partial;
@@ -505,9 +513,10 @@ impl AIControllerComponent {
             mv.repath_wait = None;
             let from = nav_location(world, owner);
             let goal = goal_location(world, mv.goal)?;
+            let costs = world.nav_costs(mv.filter);
             if let Some(path) = world
                 .navmesh()
-                .and_then(|m| m.find_path(from, goal, mv.allow_partial))
+                .and_then(|m| m.find_path_with(from, goal, mv.allow_partial, &costs))
             {
                 mv.path = path.points;
                 mv.partial = path.partial;

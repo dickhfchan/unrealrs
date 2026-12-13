@@ -111,6 +111,19 @@ private:
 	static bool IsTriangleMeshSpawn(const TArray<FString>& Tokens);
 	/** `spawn Actor <Name> mesh=<file.obj>|tris=...`: a procedural mesh with collision (SceneRecorderMesh.cpp). */
 	bool SpawnTriangleMesh(const TArray<FString>& Tokens);
+	/** Navigation areas, filters, modifiers and links (SceneRecorderNav.cpp): `navarea`, `navfilter`. */
+	bool NavDefinition(const TArray<FString>& Tokens);
+	/** `spawn NavModifierVolume|NavLinkProxy <Name> ...`. */
+	bool SpawnNavActor(const FString& Class, const FString& Name, const TArray<FString>& Tokens);
+	/** bDynamicObstacle= / AreaClassOverride= on a spawned shape. */
+	bool ApplyNavShape(class UPrimitiveComponent* Shape, const TArray<TPair<FString, FString>>& Props);
+	/** A scene's area or filter class by its script name (nullptr if none). */
+	UClass* FindNavArea(const FString& Name) const;
+	UClass* FindNavFilter(const FString& Name) const;
+	/** " area <Name>" for a polygon not of the default area, for the navmesh dump. */
+	FString NavPolySuffix(const class ARecastNavMesh* NavMesh, uint64 PolyRef) const;
+	/** The off-mesh links of the navmesh, as dump lines. */
+	void DumpNavLinks(const class ARecastNavMesh* NavMesh, TArray<FString>& Out) const;
 	/** `spawn PhysicsConstraint <Name> ...` (SceneRecorderJoints.cpp). */
 	bool SpawnConstraint(const FString& Name, const TArray<FString>& Tokens);
 	/** Adds a ConstraintBroken event for each joint broken since the last frame. */
@@ -205,4 +218,7 @@ private:
 	int32 NavWaitTicks = 0;
 	/** moveto/stopmove lines given before the navmesh was built, run once it is. */
 	TArray<FString> DeferredLines;
+	/** Area and filter classes defined by the scene, by script name. */
+	TMap<FString, UClass*> NavAreas;
+	TMap<FString, UClass*> NavFilters;
 };

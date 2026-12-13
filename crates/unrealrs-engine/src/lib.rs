@@ -17,6 +17,7 @@ mod gameplay;
 pub mod input;
 mod mass;
 pub mod nav;
+pub mod nav_areas;
 mod physics;
 pub mod realtime;
 pub mod script;
@@ -37,6 +38,7 @@ pub use input::{
     KeyMapping, PawnCommand, PlayerInput, TriggerEvent, TriggerKind,
 };
 pub use nav::{NavMesh, NavMeshSettings, NavPath};
+pub use nav_areas::{LinkDirection, NavArea, NavLinkDef, NavModifier, NavQueryFilter};
 pub use physics::RigidBodyComponent;
 pub use realtime::FixedStepClock;
 pub use trimesh::TriMesh;
