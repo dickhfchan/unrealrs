@@ -194,8 +194,8 @@ whole level can be compared. `export/level_check.sh <map> <frames> <dir>` does t
 (`UNREALRS_MAP` in `record.sh` replays a scene in a given map): it plays the map in Unreal, runs its
 export in unrealrs for as long, and compares. On `/Engine/Maps/Templates/VR-Basic` (a room of 13
 convex walls, 13 simulated cubes, a convex pyramid and a ball, 180 frames) the events all match
-and positions stay within 0.11 cm (re-recorded after the friction budget and sleep; it was 0.88 cm;
-0.086 cm while a lone hull could not turn). What is left is the cubes settling onto the floor and
+and positions stay within 0.098 cm (re-recorded after the friction budget and sleep; it was 0.88 cm;
+0.086 cm while a lone hull could not turn, 0.107 cm before the sliding friction hold). What is left is the cubes settling onto the floor and
 each other in the first frames, and the pyramid creeping 0.1 cm on the cube under it as it settles
 (open difference 5).
 
@@ -531,8 +531,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/compound_offset.ues` | 62.3 cm (was 62.1) | `Box`, `Ball`, `Turned` 1.1 cm or less, `Edge` 2.0; `Free` 0.0001 in free flight, 62 after landing spinning (open difference 5) |
 | `probes/compound_hammer.ues` | 87.6 cm (was 159; `Cap` 20.9, was 139) | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 139: it tips a little slower in its first frame here and falls asleep standing, where Unreal's tips over |
 | `probes/compound_stack.ues` | 14.6 cm (was 21.9) | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
-| `probes/single_capsule.ues` | 132 cm | `Roll` 0.22, `Drop` 0.98, `Push` 4.6, `Tip20` 5.1, `Tip5` 8.5, `Hit` 9.3 (`HitBall` 21 after); `Side` 132: shot near one end it rolls about its axis faster and yaws less here (was: `Tip5` 66, `Roll` 286, `Side` 192, `Push` 47, `Hit` 66, none of them turning) |
-| `probes/single_convex.ues` | 31.6 cm | `Lean` 1.4, `Pyramid` 6.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 17.8 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 31.6 once it tumbles on landing (open difference 5) |
+| `probes/single_capsule.ues` | 54.6 cm | `Roll` 0.21, `Drop` 0.97, `Push` 4.3, `Tip20` 5.5, `Tip5` 8.6, `Hit` 8.6 (`HitBall` 22 after); `Side` 54.6 (132 before the sliding friction hold): shot near one end it rolls about its axis faster and yaws less here (was: `Tip5` 66, `Roll` 286, `Side` 192, `Push` 47, `Hit` 66, none of them turning) |
+| `probes/single_convex.ues` | 25.8 cm | `Lean` 1.5, `Pyramid` 8.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 15.2 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 25.8 once it tumbles on landing (open difference 5) |
 | `probes/push_drop.ues` | 51.2 cm (was 50.7) | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
