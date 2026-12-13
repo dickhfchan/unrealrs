@@ -561,6 +561,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	TArray<TPair<FString, FString>> PawnProps;
 	TArray<TPair<FString, FString>> VolumeProps;
 	TArray<TPair<FString, FString>> NavShapeProps;
+	TArray<TPair<FString, FString>> ProjectileProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
 		FString Key, Value;
@@ -569,7 +570,8 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			return false;
 		}
 		bool bOk = true;
-		if (Key == TEXT("loc")) { bOk = ParseNumbers(Value, 3, Location); }
+		if (IsProjectileProperty(Key)) { ProjectileProps.Emplace(Key, Value); }
+		else if (Key == TEXT("loc")) { bOk = ParseNumbers(Value, 3, Location); }
 		else if (Key == TEXT("rot")) { bOk = ParseNumbers(Value, 3, Rotation); }
 		else if (Key == TEXT("scale"))
 		{
@@ -650,6 +652,11 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		(ShapeCount != 1 && !bCompound)))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: physics=true needs one blocking shape (or none, for a compound body of added shapes), and takes no gravity=, bounce= or walk="));
+		return false;
+	}
+	if (ProjectileProps.Num() > 0 && !bProjectile)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("spawn: projectile movement properties need vel=, gravity= or bounce="));
 		return false;
 	}
 	if (bBodySettings && !bPhysics)
@@ -906,6 +913,13 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			if (bHasBounce)
 			{
 				Movement->Bounciness = Bounciness;
+			}
+			for (const TPair<FString, FString>& Prop : ProjectileProps)
+			{
+				if (!SetProjectileProperty(Movement, Prop.Key, Prop.Value))
+				{
+					return false;
+				}
 			}
 			Movement->SetUpdatedComponent(Root);
 			Movement->RegisterComponent();

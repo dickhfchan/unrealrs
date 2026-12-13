@@ -160,6 +160,11 @@ private:
 	/** Input and cameras (SceneRecorderInput.cpp): pawn flags on spawn, `input ... move= look=`
 	 * held each frame for a player=true character, `camera <Actor> [Name] ...`, and the
 	 * players' views logged each frame. */
+	/** Projectile settings on spawn (SceneRecorderProjectile.cpp): a key naming a
+	 * UProjectileMovementComponent bool or float property exactly, set by reflection. */
+	static bool IsProjectileProperty(const FString& Key);
+	static bool SetProjectileProperty(class UProjectileMovementComponent* Movement, const FString& Key,
+		const FString& Value);
 	static bool IsPawnProperty(const FString& Key);
 	static bool SetPawnProperty(class APawn* Pawn, const FString& Key, const FString& Value);
 	bool HoldInput(const FString& Name, const FString& Key, const FString& Value);
