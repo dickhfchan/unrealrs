@@ -181,7 +181,11 @@ macro. The release binary is about 0.5 MB.
   does not bounce stops with a hit (UE 5.8.4, `conformance/unreal/probes/penetration.ues`).
 - A sort-and-sweep broad phase on bounding boxes, so only nearby actors are tested shape by shape.
 - `ProjectileMovementComponent` sweeps its owner's blocking shape: it stops at the first blocking shape or
-  bounces (bounciness, friction), raises a hit event on both actors, and comes to rest when slow enough.
+  bounces (bounciness, friction, `bBounceAngleAffectsFriction`, `MinFrictionFraction`), raises a hit
+  event on both actors, and comes to rest when slow enough (`BounceVelocityStopSimulatingThreshold`).
+  A ball whose bounces die out slides: down slopes of any angle under gravity less friction, across
+  them turning downhill, over a slope's end into free flight, and off its foot into a bounce, as UE
+  5.8.4 does (`conformance/unreal/probes/projectile_slope*.ues`).
 - `CharacterMovementComponent` (much reduced): walking at a set speed, sliding along walls, climbing and
   descending walkable slopes, falling off ledges, landing, jumping, and crouching (`input crouch=true`:
   a shorter capsule, `MaxWalkSpeedCrouched`, no walking off ledges, standing up only where it fits),
@@ -452,8 +456,10 @@ not "a drop-in replacement for Unreal".
   of triangles along the same normal; a ball rolls down a mesh slope 8% faster than in UE
   5.8.4 (open difference 12 in `conformance/unreal/README.md`). OBJ files give positions and
   faces only (no groups, materials, or axis or unit conversion).
-- Bounces use one restitution and one friction factor, and a ball whose bounces die out slides to a stop;
-  there is no rolling or angular motion.
+- Bounces use one restitution and one friction factor; a sliding projectile does not roll or turn.
+  Rolling off a slope's side edge differs from UE 5.8.4 after the first few frames, and with
+  `MinFrictionFraction` a slide on a slope brakes every frame where Unreal brakes in only some
+  (open difference 2 in `conformance/unreal/README.md`).
 - Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`. An actor's
   components tick with it, so a tick prerequisite moves them too, and
   `AddTickPrerequisiteComponent` waits for the component's whole owner. Within a group actors tick
@@ -518,8 +524,8 @@ not "a drop-in replacement for Unreal".
 6. Swimming at a wall: which moves step up rather than slide for a few swimmers swimming up, and
    leaving the water at a ledge from deep water (open difference 8).
 7. Triangle meshes: bodies' contacts with meshes (a ball rolling down a mesh slope, boxes
-   landing on terrain), and projectiles sliding down slopes after their bounces die out
-   (open difference 12).
+   landing on terrain; open difference 12), and projectiles rolling off a slope's side edge
+   (open difference 2).
 8. Navigation: one watershed tie in a corner of `nav_regions` (open difference 9), and Unreal's
    time-sliced tile rebuilds. With a ridge the mesh crosses, Unreal walks straight over rather
    than take a link a little longer that unrealrs's A* prefers, and starts a path at a tile corner

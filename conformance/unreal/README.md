@@ -45,7 +45,11 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   `UBoxComponent`, `UCapsuleComponent` or `USphereComponent` (a `USceneComponent` without a shape);
   `vel=`, `gravity=`, `bounce=` add a stock `UProjectileMovementComponent`; `lifespan=` and `attach`
   map to `SetLifeSpan` and `AttachToActor`; `scale=` sets the actor's scale; `spin=pitch,yaw,roll`
-  (deg/s) adds a stock `URotatingMovementComponent` with that `RotationRate`.
+  (deg/s) adds a stock `URotatingMovementComponent` with that `RotationRate`. Any other key that
+  names a `UProjectileMovementComponent` bool or float property exactly (case-sensitive:
+  `Friction=`, `bBounceAngleAffectsFriction=`, `MinFrictionFraction=`,
+  `BounceVelocityStopSimulatingThreshold=`) sets it on that component by reflection and logs the
+  settings it then has (`SceneRecorderProjectile.cpp`); unrealrs reads the same names.
 - `physics=true` on such an actor with one blocking shape calls `SetSimulatePhysics` on it; `vel=` and
   `angvel=` (deg/s) then set `SetPhysicsLinearVelocity` and `SetPhysicsAngularVelocityInDegrees`,
   `mass=` `SetMassOverrideInKg`, `damping=`/`angdamping=` linear/angular damping, and `friction=`/
@@ -312,7 +316,10 @@ matches; cones landing on their base or resting stay within 1.3 cm (`Upright`), 
 | `overspeed_cap.ues` | characters at 600 cm/s switched to input whose cap lies 0.1–8 cm/s below the speed one frame of braking leaves, at 0°, 45° and 80° to their motion | braking keeps its speed only while it stays more than √1.01 times the cap (squared speed over 1.01 × cap²): 2 cm/s above a 404 cm/s cap is held to the cap, 2.1 keeps its speed; `overspeed_cap_fine.ues`, at 4344 cm/s, puts the ratio between 1.004985 (held) and 1.004988 (kept) |
 | `braking_stop.ues` | slow, steady braking from 600 cm/s | a character stops once braking would leave it at 10 cm/s or less; by friction alone, below about 0.023 cm/s |
 | `braking_friction.ues` | `bUseSeparateBrakingFriction`, `BrakingFriction`, `BrakingFrictionFactor` and `BrakingSubStepTime` (0.005, 0.01) walking (released, turning, over speed at half input) and falling (coasting, steering, over speed) | braking uses `BrakingFriction` × `BrakingFrictionFactor` in place of `GroundFriction` or `FallingLateralFriction` when separate (also over speed with input); turning with input keeps the ordinary friction; `BrakingSubStepTime` below the frame brakes a 1/60 s frame in two half steps (0.005 too, so it is held to some minimum; unrealrs takes 1/75 s; anything from 1/120 s up fits), 1/33 in one; a step that would reverse the velocity stops it |
-| `projectile_slide.ues` | balls moving at 100 cm/s dropped from 0.05–5 cm | when the bounces die out the ball slides as above; the switch from bouncing to sliding is fitted in unrealrs (`SLIDE_SPEED`) |
+| `projectile_slide.ues` | balls moving at 100 cm/s dropped from 0.05–5 cm | when the bounces die out the ball slides as above; the switch from bouncing to sliding is fitted in unrealrs (`SLIDE_RATIO`) |
+| `projectile_slope.ues` | bouncing balls on box slopes of 10–60°: dropped from 10–40 cm, left at rest 0.05 cm above the face, moving 200 cm/s up it or 150 across it; `Friction` 0, 0.5, 1; bounce 0 | once its bounces die out a ball slides on any of these slopes: each frame it moves at its velocity along the surface, then gravity along the surface is added and the sum loses `Friction` × the gravity pressing into it (g cos θ dt) along its own direction, so it gains g sin θ − μ g cos θ (320.26 cm/s² at 30°), turns down the slope when moving across it, and stops below 5 cm/s only where friction wins (10° with `Friction` 1). A bounce slides when the speed it leaves along the normal is under about 0.011 of its speed along the surface (1.10 cm/s at 111 cm/s slides, where 1.06 at 64 bounces on a floor) |
+| `projectile_slope_edges.ues` | balls sliding down a 30° slope onto a level floor (`Friction` 0.2, 0.5, 0) or into a wall at its foot, down a 10° slope onto a floor, across a 100 cm wide slope off its side edge, from 30° onto 10°, along a floor into a 20° ramp up, down into a valley of two 20° slopes | a slide lasts while the frame's free move (with gravity) would meet the surface it slides on; it then follows that surface's normal as it turns (rolling over an edge). Past a slope's end the ball flies on freely from that frame. Anything else it meets (the floor at the foot, a wall, the other side of a valley) is a hit at its velocity along the surface whose friction takes `Friction` × the speed into the surface off the speed along it (462 cm/s along x and 267 down onto the floor leave 408.8 along x), not 1 − `Friction` of it |
+| `projectile_slope_opts.ues` | on a floor and 10° and 30° slopes: `bBounceAngleAffectsFriction` with `Friction` 0.2 and 0.6, `MinFrictionFraction` 0 and 0.5; `BounceVelocityStopSimulatingThreshold` 20 and 100; bounce 0 and 0.8; `ProjectileGravityScale` 0.5 | with `bBounceAngleAffectsFriction` every bounce takes `Friction` × the speed into the surface off the speed along it, at most `Friction` of it and at least `Friction` × `MinFrictionFraction` of it; with `MinFrictionFraction` 0.5 a slide on a floor also keeps 1 − 0.2 × 0.5 of its speed each frame (on slopes only in some frames). The recorder logs the defaults: `Friction` 0.2, `MinFrictionFraction` 0, `BounceVelocityStopSimulatingThreshold` 5 |
 | `blocked_projectile.ues` | balls without `bounce=` moving 0.5–100 cm a frame into a wall, head-on and at 30–80°, as spheres, boxes and capsules, and falling onto a floor | a blocked move stops short of the contact, back along the move, by a tenth of the move's length (at least 0.1, at most 1 cm) plus a thousandth of it: 1.01 cm for 10 cm a frame, whatever the angle or shape; nearer than that, it does not move |
 | `blocked_pullback.ues` | that pull-back for moves of 0.3–1000 cm, and the smallest advance still made | 0.1003 cm at 0.3, 0.1515 at 1.5, 0.707 at 7, 1.015 at 15, 2.0 at 1000; 0.000399 cm of advance is not made, 0.0005 is |
 | `blocked_walk.ues` | characters at full speed (0.5–20 cm a frame) walking into a wall from 0.02–9.9 cm away, at 30–60° to it, and into a 60 cm step and a 60° ramp | each blocked move stops short as above; the rest of the move is then made again (lifted, as a step-up) and stops short again, sliding along the wall if at an angle; the velocity becomes the ground covered, so the character creeps up to about 0.1006 cm from the wall |
@@ -631,6 +638,9 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `examples/lob.ues` | 0.0001 cm | none |
 | `probes/projectile_settle.ues` | 0.0001 cm | none |
 | `probes/projectile_slide.ues` | 0.0001 cm | none |
+| `probes/projectile_slope.ues` | 0.127 cm | none; `A60_F0` 0.13 cm, `A*_B0` (bounce 0) up to 0.08 cm, every other lane 0.07 cm or less |
+| `probes/projectile_slope_edges.ues` | 162 cm | 3 (`Side150`, rolling off the slope's side edge: 0.02 cm when it reaches the edge, 162 cm after it falls off differently); `Wall` 0.86 cm wedged at the foot; every other lane 0.03 cm or less |
+| `probes/projectile_slope_opts.ues` | 44.4 cm | 40 (`O10_AM5`, `O30_AM5`: `MinFrictionFraction` on slopes, 12.6 and 44.4 cm); `O30_AFS` 8.7 cm rolling across the 30° slope; every other lane 0.05 cm or less |
 | `probes/nav_open.ues` | 0.0002 cm | none; every path and event in its frame |
 | `probes/nav_box.ues` | 0.0038 cm | none; paths match; one frame of `Hit L Floor` sliding along the block (open difference 6) |
 | `probes/nav_actor.ues` | 0.0001 cm | none; paths and repaths match |
@@ -676,9 +686,9 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
 | `probes/mesh_walk.ues` | 0.33 cm | the terrain lanes `T1`–`T3`, 0.12 cm from their first floor check on the slope (started 8 cm above it) and up to 0.33 by the end; every other lane within 0.07 cm (`S2`, slow on the stairs), most within 0.001; events differ in 3 frames (when two hikers brush) |
-| `probes/mesh_bounce.ues` | 1207 cm | `B3` and `B1`, projectiles whose bounces die out on the 30° slope: unrealrs slows them to a stop on the slope, Unreal lets them slide down it (open difference 12, not particular to meshes); `K1` 242 cm, a ball rolling down the slope 8% slower in Unreal than on a box slope (`rigid_spheres.ues` `SlopeBall` matches); `K4` 42, a box landing on terrain; `K6` 2.4, a box landing flat across the seam; every other lane within 0.1 cm |
+| `probes/mesh_bounce.ues` | 358 cm (was 1207) | none (was 57); `B1`, `B3`, projectiles whose bounces die out on the 30° slope, slide down it and off its end as in Unreal (0.005 cm; were 1207 cm, stopping on the slope); `K1` 358 cm, a ball rolling down the slope 8% slower in Unreal than on a box slope (`rigid_spheres.ues` `SlopeBall` matches), so `B3` sliding down meets it at another time; `K4` 42, a box landing on terrain; `K6` 2.4, a box landing flat across the seam; every other lane within 0.1 cm |
 | `probes/mesh_back_walk.ues` | 1061 cm | the terrain lanes, whose walkers stall and slide on faces turned over; `R1`/`R3` 4.7 and 9.9 cm pressed against the ramp; every other lane within 0.05 cm |
-| `probes/mesh_back_bounce.ues` | 1207 cm | as `mesh_bounce.ues` for the projectiles; the bodies fall through as in Unreal (`K3` 45 cm, `K7` 77 cm on the way, turned by the contacts they still meet) |
+| `probes/mesh_back_bounce.ues` | 76.5 cm (was 1207) | none (was 57); the projectiles as in `mesh_bounce.ues` (`B4`, crossing terrain triangles, too); the bodies fall through as in Unreal (`K3` 45 cm, `K7` 77 cm on the way, turned by the contacts they still meet) |
 | `probes/framework_auto.ues`, `probes/framework_match.ues` | 0 | none; every event in its frame (the game mode, game state, controller and player state are not recorded) |
 | `probes/gameplay_tags.ues`, `probes/tick_prereq.ues`, `probes/tick_spawn.ues` | 0 | none; every event (each answer, each tick in its place) in its frame |
 | `probes/swim_jump.ues` | 174 cm | `Adeep` 174 (leaves the water at 420 cm/s in Unreal) and `Aupm20` 155 (steps out onto the ledge below the surface), open difference 8; `Aup03` 19.4 (steps while rising at the surface); every other lane 0.0004 cm or less; events differ in 52 frames (hits at the ledges) |
@@ -725,8 +735,13 @@ Open differences:
    - a falling character makes the rest at the frame's final velocity instead of its average;
    - a projectile's bounce uses the velocity and the time left at where it stopped, not at the contact.
      A hit costs `Friction` of the speed along the surface even with no speed into it; a bounce leaving
-     less than about 1 cm/s along the normal (0.68 slides, 1.06 bounces), or a hit on a floor it was
-     moving away from, becomes a slide; a slide moves first and brakes after.
+     less speed along the normal than about 0.011 of its speed along the surface (fitted: 0.010–0.012
+     all match), or a hit on a surface it was moving away from, becomes a slide, on a floor or a slope
+     of any angle up to 60° at least; a slide moves first and brakes after, and gains gravity along
+     the slope (`projectile_slope*.ues`). Left open: a ball rolling off a slope's side edge falls off
+     it differently after the first frames (`projectile_slope_edges.ues` `Side150`), and with
+     `MinFrictionFraction` a slide on a slope brakes by it in only some frames in Unreal, every frame
+     in unrealrs (`projectile_slope_opts.ues` `O10_AM5`, `O30_AM5`).
    Characters falling past an edge's corner (`edges.ues`, `edge_limit_fine.ues`) slide off it at a
    speed that varies erratically from lane to lane in Unreal, and in some lanes jump 0.27–0.29 cm
    outward along the contact normal on the frame of contact. That too depends on where the lane is,
@@ -980,8 +995,6 @@ Open differences:
      landing on terrain or across a seam turn differently (`mesh_bounce.ues` `K1`, `K4`, `K6`);
      a body's contacts with a mesh are the deepest triangle's merged with those of triangles
      touched along nearly the same normal, which is not measured;
-   - a bouncing projectile whose bounces die out on a slope slides down it in Unreal and stops
-     in unrealrs (`B1`, `B3`); this is the projectile slide, not the mesh;
    - which triangle's face is reported at an edge two triangles share is fitted from one stair
      edge; walking on terrain facing down, which way characters stall and slide differs.
 13. **Tick order of actors spawned mid-frame.** Where an actor spawned while the frame ticked joins
