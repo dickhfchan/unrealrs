@@ -1,0 +1,12 @@
+# Exported from Entry by the UnrealRsConformance level exporter.
+set kill_z=-100000
+set gravity_z=-980
+spawn PlayerStart PlayerStart0 loc=54.656277,79.012604,208 rot=0,0,0
+spawn PhysicsVolume Pool loc=0,0,-500.5 rot=0,30,0 box=800,600,500.5 bWaterVolume=true FluidFriction=0.5 TerminalVelocity=4000 Priority=0
+spawn PhysicsVolume Dry loc=0,400,-500 box=200,100,200 bWaterVolume=false FluidFriction=0.3 TerminalVelocity=4000 Priority=1
+spawn Actor Floor loc=0,0,-1050 box=3000,3000,50 collision=block
+spawn Pawn Sinker loc=0,-200,-500 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=600 MaxAcceleration=2048 GroundFriction=8 BrakingDecelerationWalking=2048 BrakingFrictionFactor=2 MaxStepHeight=45 JumpZVelocity=420 AirControl=0.05 GravityScale=1 MaxWalkSpeedCrouched=300 CrouchedHalfHeight=40 MaxSwimSpeed=300 Buoyancy=0.5 BrakingDecelerationSwimming=0 JumpOutOfWaterPitch=11.25 OutofWaterZ=420
+spawn Pawn Swimmer loc=-300,0,-500 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=600 MaxAcceleration=2048 GroundFriction=8 BrakingDecelerationWalking=2048 BrakingFrictionFactor=2 MaxStepHeight=45 JumpZVelocity=420 AirControl=0.05 GravityScale=1 MaxWalkSpeedCrouched=300 CrouchedHalfHeight=40 MaxSwimSpeed=300 Buoyancy=1 BrakingDecelerationSwimming=0 JumpOutOfWaterPitch=11.25 OutofWaterZ=420
+spawn Pawn Faller loc=0,400,-500 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=600 MaxAcceleration=2048 GroundFriction=8 BrakingDecelerationWalking=2048 BrakingFrictionFactor=2 MaxStepHeight=45 JumpZVelocity=420 AirControl=0.05 GravityScale=1 MaxWalkSpeedCrouched=300 CrouchedHalfHeight=40 MaxSwimSpeed=300 Buoyancy=1 BrakingDecelerationSwimming=0 JumpOutOfWaterPitch=11.25 OutofWaterZ=420
+input Swimmer walk=1,0,0.2
+run 150

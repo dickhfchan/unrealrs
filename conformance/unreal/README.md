@@ -19,6 +19,24 @@ selected with `xcode-select`. The script builds the project's C++ module on firs
 a recording then takes about 15 s plus engine startup. It runs with `-nullrhi`, so no shaders are
 compiled and the Metal Toolchain is not needed.
 
+### Checking against the stored recordings
+
+`recordings/` keeps every scene's UE 5.8.4 recording, gzipped: the probes and the two examples in
+`recordings/probes/` (with the navmesh polygon dumps, `.nav.gz`), and the exported levels in
+`recordings/levels/` (each exported scene as recorded, `<map>.ues`, beside its recording). So no
+Unreal is needed to check unrealrs against them:
+
+```sh
+conformance/unreal/check_recordings.sh            # every scene; exits 1 if any got worse
+conformance/unreal/check_recordings.sh --update   # take the current errors as the new baseline
+```
+
+It runs each scene in unrealrs, compares it with its recording, and checks the largest location
+error and the number of frames whose events differ against `recordings/baseline.tsv`. A scene is
+worse if its error grows by more than 0.0001 cm or more of its frames' events differ; it lists the
+scenes that got better, so the baseline can be updated with them. When a scene is recorded again,
+copy the new recording in (`gzip -9n`) and update the baseline.
+
 `UnrealRsConformance/` is a minimal C++ project: `AConformanceGameMode` spawns `ASceneRecorder`, which
 parses the script, spawns the scene, feeds input with `AddMovementInput` / `Jump` ahead of the movement
 components each frame, and writes the recording. `-benchmark -fps=60` fixes the step at 1/60 s.

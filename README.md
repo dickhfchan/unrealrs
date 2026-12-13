@@ -33,6 +33,9 @@ unrealrs compare a.jsonl b.jsonl 0.01             # tolerance in cm and degrees;
 or frames present in only one recording. It is the checking half of a conformance harness: the other half is
 a recording of the same scene from real Unreal, in the same one-JSON-object-per-line format
 (`{"frame":1,"time":0.0167,"actors":{"Hero":{"loc":[x,y,z],"rot":[pitch,yaw,roll]}}}`).
+Every scene's Unreal recording is stored in `conformance/unreal/recordings/`, and
+`conformance/unreal/check_recordings.sh` replays them all and fails if any scene drifts further from
+Unreal than its recorded baseline.
 
 ### As an MCP server
 

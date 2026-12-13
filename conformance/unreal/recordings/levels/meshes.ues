@@ -1,0 +1,14 @@
+# Exported from Entry by the UnrealRsConformance level exporter.
+set kill_z=-1000
+set gravity_z=-980
+spawn PlayerStart PlayerStart0 loc=54.656277,79.012604,208 rot=0,0,0
+spawn Actor Floor loc=0,0,-50 scale=40,40,1 box=50,50,50 collision=block
+spawn Actor Ramp loc=600,0,0 rot=15,0,0 scale=4,4,0.5 box=50,50,50 collision=block
+spawn Actor Pillar loc=0,600,50 convex=50,0,-50;49.039261,-9.754517,-50;46.193974,-19.134172,-50;41.573479,-27.778513,-50;35.355339,-35.355339,-50;27.778509,-41.573483,-50;19.134171,-46.193974,-50;9.754518,-49.039261,-50;0.000004,-50,-50;-9.75451,-49.039265,-50;-19.134163,-46.193977,-50;-27.778509,-41.573483,-50;-35.355339,-35.355339,-50;-41.573483,-27.778509,-50;-46.193981,-19.134163,-50;-49.039265,-9.754504,-50;-50,0.000016,-50;-49.039261,9.754537,-50;-46.193966,19.134193,-50;-41.573463,27.778536,-50;-35.355316,35.355362,-50;-27.778482,41.573502,-50;-19.134134,46.193993,-50;-9.754473,49.039272,-50;0.000048,50,-50;9.754567,49.039253,-50;19.134224,46.193954,-50;27.778563,41.573448,-50;35.355385,35.355293,-50;41.573517,27.778456,-50;46.194004,19.134104,-50;49.039276,9.754441,-50;50,0,50;49.039261,-9.754517,50;46.193974,-19.134172,50;41.573479,-27.778513,50;35.355339,-35.355339,50;27.778509,-41.573483,50;19.134171,-46.193974,50;9.754518,-49.039261,50;0.000004,-50,50;-9.75451,-49.039265,50;-19.134163,-46.193977,50;-27.778509,-41.573483,50;-35.355339,-35.355339,50;-41.573483,-27.778509,50;-46.193981,-19.134163,50;-49.039265,-9.754504,50;-50,0.000016,50;-49.039261,9.754537,50;-46.193966,19.134193,50;-41.573463,27.778536,50;-35.355316,35.355362,50;-27.778482,41.573502,50;-19.134134,46.193993,50;-9.754473,49.039272,50;0.000048,50,50;9.754567,49.039253,50;19.134224,46.193954,50;27.778563,41.573448,50;35.355385,35.355293,50;41.573517,27.778456,50;46.194004,19.134104,50;49.039276,9.754441,50 collision=block
+spawn Actor Ball loc=-600,0,300 radius=50.000004 collision=block physics=true vel=0,0,0 angvel=0,0,0 damping=0.01 angdamping=0
+spawn Actor Trigger loc=200,0,50 box=50,50,50 collision=overlap
+spawn Pawn Hero loc=-200,0,150 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=600 MaxAcceleration=2048 GroundFriction=8 BrakingDecelerationWalking=2048 BrakingFrictionFactor=2 MaxStepHeight=45 JumpZVelocity=420 AirControl=0.05 GravityScale=1 MaxWalkSpeedCrouched=300 CrouchedHalfHeight=40 MaxSwimSpeed=300 Buoyancy=1 BrakingDecelerationSwimming=0 JumpOutOfWaterPitch=11.25 OutofWaterZ=420
+spawn Pawn Leaner loc=0,300,150 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=300 MaxAcceleration=2048 GroundFriction=8 BrakingDecelerationWalking=2048 BrakingFrictionFactor=2 MaxStepHeight=45 JumpZVelocity=420 AirControl=0.05 GravityScale=1 MaxWalkSpeedCrouched=300 CrouchedHalfHeight=40 MaxSwimSpeed=300 Buoyancy=1 BrakingDecelerationSwimming=0 JumpOutOfWaterPitch=11.25 OutofWaterZ=420
+input Hero walk=1,0
+input Leaner walk=0,1
+run 150
