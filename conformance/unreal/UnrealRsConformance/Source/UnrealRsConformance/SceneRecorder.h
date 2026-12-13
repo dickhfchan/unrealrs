@@ -70,6 +70,8 @@ private:
 	UFUNCTION()
 	void OnHit(AActor* Self, AActor* Other, FVector NormalImpulse, const FHitResult& Hit);
 	void AddEvent(const TCHAR* Kind, const AActor* A, const AActor* B);
+	/** Logs characters' and simulated bodies' velocities (LogUnrealRsMotion). */
+	void LogMotion();
 
 	/** Runs commands until the next `run`. Returns false at the end of the script. */
 	bool RunCommandsUntilFrames();

@@ -1,0 +1,47 @@
+# Characters (capsule 20,50) walking into simulated bodies resting on the floor
+# (physics=true, 0.01 cm above it), from 200 cm away along +x: Box*: a 50 cm cube
+# of default mass (37.4 kg), 5, 50, 200 or 1000 kg; Ball*: a 25 cm sphere
+# (23.0 kg) or 200 kg; Slow/Fast: MaxWalkSpeed 200 or 1200 (MaxAcceleration
+# 4000); Tall: a 50 x 50 x 120 box; Off35: the character 35 cm off the box's
+# centre line, so it meets its edge; Angle30: walking 30 degrees off +x into
+# its face.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor BoxD_B loc=0,-6000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn BoxD loc=-200,-6000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor BoxM5_B loc=0,-5500,25.01 box=25,25,25 mass=5 collision=block physics=true
+spawn Pawn BoxM5 loc=-200,-5500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor BoxM50_B loc=0,-5000,25.01 box=25,25,25 mass=50 collision=block physics=true
+spawn Pawn BoxM50 loc=-200,-5000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor BoxM200_B loc=0,-4500,25.01 box=25,25,25 mass=200 collision=block physics=true
+spawn Pawn BoxM200 loc=-200,-4500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor BoxM1000_B loc=0,-4000,25.01 box=25,25,25 mass=1000 collision=block physics=true
+spawn Pawn BoxM1000 loc=-200,-4000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Ball_B loc=0,-3500,25.01 radius=25 collision=block physics=true
+spawn Pawn Ball loc=-200,-3500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor BallM200_B loc=0,-3000,25.01 radius=25 mass=200 collision=block physics=true
+spawn Pawn BallM200 loc=-200,-3000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Slow_B loc=0,-2500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Slow loc=-200,-2500,52.15 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=200
+spawn Actor Fast_B loc=0,-2000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Fast loc=-200,-2000,52.15 capsule=20,50 collision=block walk=0,0 MaxWalkSpeed=1200 MaxAcceleration=4000
+spawn Actor Tall_B loc=0,-1500,60.01 box=25,25,60 collision=block physics=true
+spawn Pawn Tall loc=-200,-1500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Off35_B loc=0,-1000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Off35 loc=-200,-965,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Angle30_B loc=0,-500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Angle30 loc=-200,-600,52.15 capsule=20,50 collision=block walk=0,0
+run 5
+input BoxD walk=1,0
+input BoxM5 walk=1,0
+input BoxM50 walk=1,0
+input BoxM200 walk=1,0
+input BoxM1000 walk=1,0
+input Ball walk=1,0
+input BallM200 walk=1,0
+input Slow walk=1,0
+input Fast walk=1,0
+input Tall walk=1,0
+input Off35 walk=1,0
+input Angle30 walk=0.8660,0.5
+run 150

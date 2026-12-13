@@ -1,0 +1,52 @@
+# Characters (capsule 20,50) on simulated bodies. Fall*: dropped from 150 cm
+# above the top of a 50 cm box of default mass (FallBox), of 5 kg (FallBoxM5),
+# a 25 cm ball (FallBall), onto the box's edge (FallEdge, 15 cm off its side),
+# and falling at 400 cm/s sideways into a 50 x 50 x 200 box (FallSide). On*:
+# standing still on a box of default mass, with StandingDownwardForceScale 0
+# or 10, or bEnablePhysicsInteraction=false, and on a 50 cm ball. Saw*: a
+# 200 x 40 x 10 plank hinged at its middle about y 100 cm above the floor
+# (twist free), the character landing 70 cm off its middle, with
+# StandingDownwardForceScale 1, 0, 3 or bEnablePhysicsInteraction=false.
+# Ride: on a 100 x 100 x 20 box sliding at 300 cm/s. WalkOn: walking along a
+# 200 x 100 x 10 plank of 5 kg lying on the floor.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor FallBox_B loc=0,-6000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn FallBox loc=0,-6000,250 capsule=20,50 collision=block walk=0,0
+spawn Actor FallBoxM5_B loc=0,-5500,25.01 box=25,25,25 mass=5 collision=block physics=true
+spawn Pawn FallBoxM5 loc=0,-5500,250 capsule=20,50 collision=block walk=0,0
+spawn Actor FallBall_B loc=0,-5000,25.01 radius=25 collision=block physics=true
+spawn Pawn FallBall loc=0,-5000,250 capsule=20,50 collision=block walk=0,0
+spawn Actor FallEdge_B loc=0,-4500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn FallEdge loc=-15,-4500,250 capsule=20,50 collision=block walk=0,0
+spawn Actor FallSide_B loc=0,-4000,100.01 box=25,25,100 collision=block physics=true
+spawn Pawn FallSide loc=-200,-4000,150 capsule=20,50 collision=block walk=0,0 Velocity=400,0,0
+spawn Actor OnBox_B loc=0,-3500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn OnBox loc=0,-3500,102.16 capsule=20,50 collision=block walk=0,0
+spawn Actor OnBoxS0_B loc=0,-3000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn OnBoxS0 loc=0,-3000,102.16 capsule=20,50 collision=block walk=0,0 StandingDownwardForceScale=0
+spawn Actor OnBoxS10_B loc=0,-2500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn OnBoxS10 loc=0,-2500,102.16 capsule=20,50 collision=block walk=0,0 StandingDownwardForceScale=10
+spawn Actor OnBoxOff_B loc=0,-2000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn OnBoxOff loc=0,-2000,102.16 capsule=20,50 collision=block walk=0,0 bEnablePhysicsInteraction=false
+spawn Actor OnBall_B loc=0,-1500,50.01 radius=50 collision=block physics=true
+spawn Pawn OnBall loc=0,-1500,152.16 capsule=20,50 collision=block walk=0,0
+spawn Actor Saw_B loc=0,-1000,100 box=100,20,5 collision=block physics=true
+spawn PhysicsConstraint Saw_J loc=0,-1000,100 rot=0,90,0 actor1=Saw_B swing1=locked swing2=locked twist=free
+spawn Pawn Saw loc=70,-1000,200 capsule=20,50 collision=block walk=0,0
+spawn Actor SawS0_B loc=0,-500,100 box=100,20,5 collision=block physics=true
+spawn PhysicsConstraint SawS0_J loc=0,-500,100 rot=0,90,0 actor1=SawS0_B swing1=locked swing2=locked twist=free
+spawn Pawn SawS0 loc=70,-500,200 capsule=20,50 collision=block walk=0,0 StandingDownwardForceScale=0
+spawn Actor SawS3_B loc=0,0,100 box=100,20,5 collision=block physics=true
+spawn PhysicsConstraint SawS3_J loc=0,0,100 rot=0,90,0 actor1=SawS3_B swing1=locked swing2=locked twist=free
+spawn Pawn SawS3 loc=70,0,200 capsule=20,50 collision=block walk=0,0 StandingDownwardForceScale=3
+spawn Actor SawOff_B loc=0,500,100 box=100,20,5 collision=block physics=true
+spawn PhysicsConstraint SawOff_J loc=0,500,100 rot=0,90,0 actor1=SawOff_B swing1=locked swing2=locked twist=free
+spawn Pawn SawOff loc=70,500,200 capsule=20,50 collision=block walk=0,0 bEnablePhysicsInteraction=false
+spawn Actor Ride_B loc=0,1000,10.01 box=50,50,10 collision=block physics=true vel=300,0,0
+spawn Pawn Ride loc=0,1000,72.16 capsule=20,50 collision=block walk=0,0
+spawn Actor WalkOn_B loc=0,1500,5.01 box=100,50,5 mass=5 collision=block physics=true
+spawn Pawn WalkOn loc=-60,1500,62.16 capsule=20,50 collision=block walk=0,0
+run 5
+input WalkOn walk=1,0
+run 115

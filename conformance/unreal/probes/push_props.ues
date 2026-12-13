@@ -1,0 +1,57 @@
+# Characters walking into a 50 cm box of default mass, as push_walk.ues BoxD,
+# with one CharacterMovementComponent physics setting changed per lane.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Default_B loc=0,-6000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Default loc=-200,-6000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor NoPhys_B loc=0,-5500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn NoPhys loc=-200,-5500,52.15 capsule=20,50 collision=block walk=0,0 bEnablePhysicsInteraction=false
+spawn Actor Push1e5_B loc=0,-5000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Push1e5 loc=-200,-5000,52.15 capsule=20,50 collision=block walk=0,0 PushForceFactor=100000
+spawn Actor Push0_B loc=0,-4500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Push0 loc=-200,-4500,52.15 capsule=20,50 collision=block walk=0,0 PushForceFactor=0
+spawn Actor PerKg_B loc=0,-4000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn PerKg loc=-200,-4000,52.15 capsule=20,50 collision=block walk=0,0 bPushForceScaledToMass=true
+spawn Actor NoVelScale_B loc=0,-3500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn NoVelScale loc=-200,-3500,52.15 capsule=20,50 collision=block walk=0,0 bScalePushForceToVelocity=false
+spawn Actor Init0_B loc=0,-3000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Init0 loc=-200,-3000,52.15 capsule=20,50 collision=block walk=0,0 InitialPushForceFactor=0
+spawn Actor Init5000_B loc=0,-2500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Init5000 loc=-200,-2500,52.15 capsule=20,50 collision=block walk=0,0 InitialPushForceFactor=5000
+spawn Actor ZOff_B loc=0,-2000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn ZOff loc=-200,-2000,52.15 capsule=20,50 collision=block walk=0,0 bPushForceUsingZOffset=true
+spawn Actor ZOffTop_B loc=0,-1500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn ZOffTop loc=-200,-1500,52.15 capsule=20,50 collision=block walk=0,0 bPushForceUsingZOffset=true PushForcePointZOffsetFactor=1
+spawn Actor Touch0_B loc=0,-1000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Touch0 loc=-200,-1000,52.15 capsule=20,50 collision=block walk=0,0 TouchForceFactor=0
+spawn Actor Touch100_B loc=0,-500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Touch100 loc=-200,-500,52.15 capsule=20,50 collision=block walk=0,0 TouchForceFactor=100
+spawn Actor MaxTouch0_B loc=0,0,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn MaxTouch0 loc=-200,0,52.15 capsule=20,50 collision=block walk=0,0 MaxTouchForce=0
+spawn Actor MinTouch1e4_B loc=0,500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn MinTouch1e4 loc=-200,500,52.15 capsule=20,50 collision=block walk=0,0 MinTouchForce=10000 MaxTouchForce=-1
+spawn Actor TouchPerKg0_B loc=0,1000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn TouchPerKg0 loc=-200,1000,52.15 capsule=20,50 collision=block walk=0,0 bTouchForceScaledToMass=false
+spawn Actor Mass1000_B loc=0,1500,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Mass1000 loc=-200,1500,52.15 capsule=20,50 collision=block walk=0,0 Mass=1000
+spawn Actor Mass1_B loc=0,2000,25.01 box=25,25,25 collision=block physics=true
+spawn Pawn Mass1 loc=-200,2000,52.15 capsule=20,50 collision=block walk=0,0 Mass=1
+run 5
+input Default walk=1,0
+input NoPhys walk=1,0
+input Push1e5 walk=1,0
+input Push0 walk=1,0
+input PerKg walk=1,0
+input NoVelScale walk=1,0
+input Init0 walk=1,0
+input Init5000 walk=1,0
+input ZOff walk=1,0
+input ZOffTop walk=1,0
+input Touch0 walk=1,0
+input Touch100 walk=1,0
+input MaxTouch0 walk=1,0
+input MinTouch1e4 walk=1,0
+input TouchPerKg0 walk=1,0
+input Mass1000 walk=1,0
+input Mass1 walk=1,0
+run 150

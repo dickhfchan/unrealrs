@@ -30,6 +30,9 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogUnrealRs, Log, All);
+// Per-frame velocities of characters and simulated bodies, and characters' hits,
+// in scenes that have both (kept out of LogUnrealRs, which record.sh prints).
+DEFINE_LOG_CATEGORY_STATIC(LogUnrealRsMotion, Log, All);
 
 namespace
 {
@@ -167,6 +170,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 	{
 		PollConstraints();
 		RecordFrame();
+		LogMotion();
 	}
 	if (FramesLeft == 0 && !RunCommandsUntilFrames())
 	{
@@ -473,7 +477,8 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("physics")) { bPhysics = Value == TEXT("true"); bOk = bPhysics || Value == TEXT("false"); }
 		else if (Key == TEXT("angvel")) { bOk = bHasAngVel = ParseNumbers(Value, 3, AngVel); }
 		else if (Key == TEXT("spin")) { bOk = bHasSpin = ParseNumbers(Value, 3, Spin); }
-		else if (Key == TEXT("mass")) { bOk = bHasMass = ParseNumber(Value, Mass); }
+		// Case-sensitive: a character's `Mass=` is its movement component's.
+		else if (Key.Equals(TEXT("mass"), ESearchCase::CaseSensitive)) { bOk = bHasMass = ParseNumber(Value, Mass); }
 		else if (Key == TEXT("friction")) { bOk = bHasFriction = ParseNumber(Value, Friction); }
 		else if (Key == TEXT("restitution")) { bOk = bHasRestitution = ParseNumber(Value, Restitution); }
 		else if (Key == TEXT("damping")) { bOk = bHasDamping = ParseNumber(Value, Damping); }
@@ -580,6 +585,25 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			}
 		}
 		Character->FinishSpawning(Transform);
+		{
+			// The physics interaction settings it ends up with, defaults included.
+			static const TCHAR* const Names[] = {TEXT("bEnablePhysicsInteraction"), TEXT("PushForceFactor"),
+				TEXT("InitialPushForceFactor"), TEXT("bPushForceScaledToMass"), TEXT("bPushForceUsingZOffset"),
+				TEXT("PushForcePointZOffsetFactor"), TEXT("bScalePushForceToVelocity"), TEXT("TouchForceFactor"),
+				TEXT("bTouchForceScaledToMass"), TEXT("MinTouchForce"), TEXT("MaxTouchForce"),
+				TEXT("RepulsionForce"), TEXT("StandingDownwardForceScale"), TEXT("Mass")};
+			FString Line;
+			for (const TCHAR* PropName : Names)
+			{
+				FString Text;
+				if (FProperty* P = FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), PropName))
+				{
+					P->ExportTextItem_Direct(Text, P->ContainerPtrToValuePtr<void>(Movement), nullptr, nullptr, PPF_None);
+				}
+				Line += FString::Printf(TEXT(" %s=%s"), PropName, *Text);
+			}
+			UE_LOG(LogUnrealRs, Display, TEXT("physics %s%s"), *Name, *Line);
+		}
 		if (Movement->MovementMode == MOVE_None)
 		{
 			UE_LOG(LogUnrealRs, Error, TEXT("spawn: '%s' has no movement mode, so it would never move"), *Name);
@@ -870,6 +894,42 @@ void ASceneRecorder::OnEndOverlap(AActor* Overlapped, AActor* Other)
 void ASceneRecorder::OnHit(AActor* Self, AActor* Other, FVector NormalImpulse, const FHitResult& Hit)
 {
 	AddEvent(TEXT("Hit"), Self, Other);
+	if (Cast<ACharacter>(Self) || Cast<ACharacter>(Other))
+	{
+		UE_LOG(LogUnrealRsMotion, Display, TEXT("hit %lld %s %s point %s normal %s impactnormal %s impulse %s"), Frame,
+			*Self->GetName(), Other ? *Other->GetName() : TEXT("-"), *Hit.ImpactPoint.ToString(),
+			*Hit.Normal.ToString(), *Hit.ImpactNormal.ToString(), *NormalImpulse.ToString());
+	}
+}
+
+void ASceneRecorder::LogMotion()
+{
+	if (Walkers.Num() == 0)
+	{
+		return;
+	}
+	for (const TPair<FString, FWalker>& Pair : Walkers)
+	{
+		if (const ACharacter* Character = Pair.Value.Character.Get())
+		{
+			const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+			const UPrimitiveComponent* Base = Character->GetBasedMovement().MovementBase;
+			UE_LOG(LogUnrealRsMotion, Display, TEXT("vel %lld %s %s mode %d base %s"), Frame, *Pair.Key,
+				*Movement->Velocity.ToString(), int32(Movement->MovementMode.GetValue()),
+				Base && Base->GetOwner() ? *Base->GetOwner()->GetName() : TEXT("-"));
+		}
+	}
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Actors)
+	{
+		const AActor* Actor = Pair.Value.Get();
+		UPrimitiveComponent* Body = Actor ? Cast<UPrimitiveComponent>(Actor->GetRootComponent()) : nullptr;
+		if (Body && Body->IsSimulatingPhysics())
+		{
+			UE_LOG(LogUnrealRsMotion, Display, TEXT("body %lld %s v %s w %s awake %d"), Frame, *Pair.Key,
+				*Body->GetPhysicsLinearVelocity().ToString(), *Body->GetPhysicsAngularVelocityInDegrees().ToString(),
+				int32(Body->IsAnyRigidBodyAwake()));
+		}
+	}
 }
 
 bool ASceneRecorder::Attach(const TArray<FString>& Tokens)

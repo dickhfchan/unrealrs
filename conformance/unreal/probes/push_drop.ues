@@ -1,0 +1,37 @@
+# Simulated bodies hitting standing characters (capsule 20,50). Drop*: a 50 cm
+# box of default mass (37.4 kg), 5 kg or 500 kg, or a 20 cm ball, dropped from
+# 100 cm above the character's head; DropOff: the box with
+# bEnablePhysicsInteraction=false; DropEdge: the box 30 cm off the
+# character's axis. Throw*: a 20 cm ball (default mass, 200 kg) or a 50 cm
+# box thrown at 600 cm/s level at the character's middle from 150 cm away;
+# Roll: a 20 cm ball rolling at 400 cm/s into its feet. Rep*: a 20 cm ball
+# spawned overlapping the capsule by 10 cm, RepulsionForce 2.5 (default) or 0.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Pawn DropBox loc=0,-6000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor DropBox_B loc=0,-6000,227.15 box=25,25,25 collision=block physics=true
+spawn Pawn DropBoxM5 loc=0,-5500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor DropBoxM5_B loc=0,-5500,227.15 box=25,25,25 mass=5 collision=block physics=true
+spawn Pawn DropBoxM500 loc=0,-5000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor DropBoxM500_B loc=0,-5000,227.15 box=25,25,25 mass=500 collision=block physics=true
+spawn Pawn DropBall loc=0,-4500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor DropBall_B loc=0,-4500,222.15 radius=20 collision=block physics=true
+spawn Pawn DropOff loc=0,-4000,52.15 capsule=20,50 collision=block walk=0,0 bEnablePhysicsInteraction=false
+spawn Actor DropOff_B loc=0,-4000,227.15 box=25,25,25 collision=block physics=true
+spawn Pawn DropEdge loc=0,-3500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor DropEdge_B loc=30,-3500,227.15 box=25,25,25 collision=block physics=true
+spawn Pawn ThrowBall loc=0,-3000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor ThrowBall_B loc=-150,-3000,52.15 radius=20 collision=block physics=true vel=600,0,0
+spawn Pawn ThrowBallM200 loc=0,-2500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor ThrowBallM200_B loc=-150,-2500,52.15 radius=20 mass=200 collision=block physics=true vel=600,0,0
+spawn Pawn ThrowBox loc=0,-2000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor ThrowBox_B loc=-150,-2000,52.15 box=25,25,25 collision=block physics=true vel=600,0,0
+spawn Pawn ThrowOff loc=0,-1500,52.15 capsule=20,50 collision=block walk=0,0 bEnablePhysicsInteraction=false
+spawn Actor ThrowOff_B loc=-150,-1500,52.15 radius=20 collision=block physics=true vel=600,0,0
+spawn Pawn Roll loc=0,-1000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Roll_B loc=-200,-1000,20.01 radius=20 collision=block physics=true vel=400,0,0
+spawn Pawn Rep loc=0,-500,52.15 capsule=20,50 collision=block walk=0,0
+spawn Actor Rep_B loc=-30,-500,52.15 radius=20 collision=block physics=true
+spawn Pawn Rep0 loc=0,0,52.15 capsule=20,50 collision=block walk=0,0 RepulsionForce=0
+spawn Actor Rep0_B loc=-30,0,52.15 radius=20 collision=block physics=true
+run 120
