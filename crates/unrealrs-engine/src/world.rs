@@ -292,6 +292,9 @@ struct Timer {
     rate: f64,
     looping: bool,
     callback: Option<TimerFn>,
+    /// Set outside the timer phase by `set_timer_from_frame_end`: the frame's
+    /// timer phase passes it by once.
+    skip_once: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -359,6 +362,8 @@ pub struct World {
     pub ai: crate::bt::AILibrary,
     /// The tick group running now, while the frame ticks.
     ticking: Option<TickGroup>,
+    /// Timers are being run (`tick_timers`).
+    running_timers: bool,
     /// Actors spawned so far.
     spawn_count: u64,
     /// Replication state: roles, owners and settings (see `crate::net`).
@@ -394,6 +399,7 @@ impl World {
             gameplay_tag_registry: GameplayTagRegistry::default(),
             ai: crate::bt::AILibrary::default(),
             ticking: None,
+            running_timers: false,
             spawn_count: 0,
             net: crate::net::WorldNet::default(),
         };
@@ -1800,7 +1806,30 @@ impl World {
             rate,
             looping,
             callback: Some(Box::new(callback)),
+            skip_once: false,
         });
+        handle
+    }
+
+    /// Like `set_timer`, but the time counts from the end of the frame it is
+    /// set in, as for the timers of UE 5.8.4's ability system (effect
+    /// durations and periods, `WaitDelay`): a timer of k frames set in frame F,
+    /// or by a script command before frame F, fires in frame F + k
+    /// (`conformance/unreal/probes/gas_*.ues`). One set by another timer's
+    /// callback already counts from the end of its frame.
+    pub fn set_timer_from_frame_end(
+        &mut self,
+        owner: Option<ActorId>,
+        rate: f64,
+        looping: bool,
+        callback: impl FnMut(&mut World) + 'static,
+    ) -> TimerHandle {
+        let handle = self.set_timer(owner, rate, looping, callback);
+        if !self.running_timers {
+            if let Some(t) = self.timers.iter_mut().find(|t| t.handle == handle) {
+                t.skip_once = true;
+            }
+        }
         handle
     }
 
@@ -1813,11 +1842,21 @@ impl World {
     }
 
     fn tick_timers(&mut self, dt: f64) {
+        self.running_timers = true;
+        self.run_timers(dt);
+        self.running_timers = false;
+    }
+
+    fn run_timers(&mut self, dt: f64) {
         let handles: Vec<TimerHandle> = self.timers.iter().map(|t| t.handle).collect();
         for handle in handles {
             let Some(timer) = self.timers.iter_mut().find(|t| t.handle == handle) else {
                 continue;
             };
+            if timer.skip_once {
+                timer.skip_once = false;
+                continue;
+            }
             timer.remaining -= dt;
             // A looping timer fires once per elapsed period, even several times in one frame.
             let mut fires = 0;
@@ -2253,6 +2292,14 @@ impl World {
                             | "OnRep"
                             | "RPC"
                             | "RPCDropped"
+                            | "Attr"
+                            | "GASTags"
+                            | "EffectApplied"
+                            | "EffectRemoved"
+                            | "AbilityActivated"
+                            | "AbilityEnded"
+                            | "AbilityFailed"
+                            | "GameplayEvent"
                     )
                 })
                 .map(|e| json_str(&e.message))
