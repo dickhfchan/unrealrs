@@ -132,7 +132,10 @@ pub trait GameModeRules: 'static {
         choose_player_start(world, controller)
     }
     /// `FindPlayerStart`: the player start tagged `incoming_name` if there is
-    /// one, otherwise `ChoosePlayerStart`.
+    /// one; otherwise the controller's `StartSpot` (the start found when it
+    /// logged in) while it exists, else `ChoosePlayerStart`. (UE 5.8.4,
+    /// `framework_match.ues`: a player restarted after a restart at another
+    /// start goes back to the start found at login.)
     fn find_player_start(
         &mut self,
         mode: &mut GameModeBase,
@@ -146,7 +149,11 @@ pub trait GameModeRules: 'static {
                 return Some(start);
             }
         }
-        self.choose_player_start(mode, me, world, controller)
+        let saved = world
+            .behavior::<PlayerController>(controller)
+            .and_then(|c| c.start_spot)
+            .filter(|&s| world.is_valid(s));
+        saved.or_else(|| self.choose_player_start(mode, me, world, controller))
     }
     /// At the end of a restart (`OnRestartPlayer`), with the pawn possessed.
     fn on_restart_player(
@@ -256,7 +263,7 @@ impl GameModeBase {
     }
 
     /// Spawns a player controller and its player state.
-    fn login(&mut self, _me: ActorId, world: &mut World) -> Option<ActorId> {
+    fn login(&mut self, me: ActorId, world: &mut World) -> Option<ActorId> {
         let pc = match world.spawn(&self.player_controller_class, Transform::IDENTITY, None) {
             Ok(pc) => pc,
             Err(e) => {
@@ -288,6 +295,11 @@ impl GameModeBase {
         }
         self.players.push(pc);
         self.num_players += 1;
+        // InitNewPlayer: the start is found, and kept, as the player logs in.
+        let start = self.find_player_start(me, world, pc, "");
+        if let Some(c) = world.behavior_mut::<PlayerController>(pc) {
+            c.start_spot = start;
+        }
         Some(pc)
     }
 
@@ -438,9 +450,6 @@ impl GameModeBase {
                 }
             }
         };
-        if let Some(c) = world.behavior_mut::<PlayerController>(controller) {
-            c.start_spot = start;
-        }
         possess(world, controller, pawn);
         self.rules(|r, m| r.on_restart_player(m, me, world, controller));
     }
@@ -599,7 +608,7 @@ pub struct PlayerController {
     pub pawn: Option<ActorId>,
     /// `PlayerState`.
     pub player_state: Option<ActorId>,
-    /// `StartSpot`: where it was last restarted.
+    /// `StartSpot`: the start found for it when it logged in.
     pub start_spot: Option<ActorId>,
     pawn_name: String,
     /// `GetControlRotation`.
@@ -797,12 +806,15 @@ pub fn with_game_mode<R>(
 /// A conformance probe: logs `BeginPlay <Name>` and, each time it ticks,
 /// `Tick <Name> <Group> <n>`, n counting the probes that ticked before it in
 /// the frame. On its `SpawnOn`-th tick it spawns a probe named `SpawnName`
-/// ticking in `SpawnGroup` (the recorder's `AConformanceTickProbe`).
+/// ticking in `SpawnGroup`, and on its `PrereqOn`-th tick it makes itself
+/// tick after the actor named `PrereqName` (the recorder's `AConformanceTickProbe`).
 #[derive(Default)]
 pub struct TickProbe {
     pub spawn_on: i64,
     pub spawn_name: String,
     pub spawn_group: String,
+    pub prereq_on: i64,
+    pub prereq_name: String,
     ticks: i64,
 }
 
@@ -838,6 +850,14 @@ impl Behavior for TickProbe {
                 }
             }
         }
+        if self.prereq_on > 0 && self.ticks == self.prereq_on {
+            if let Some(other) = world.find_actor(&self.prereq_name) {
+                world.add_tick_prerequisite_actor(me, other);
+            }
+        }
     }
-    crate::properties! { "SpawnOn" => spawn_on, "SpawnName" => spawn_name, "SpawnGroup" => spawn_group }
+    crate::properties! {
+        "SpawnOn" => spawn_on, "SpawnName" => spawn_name, "SpawnGroup" => spawn_group,
+        "PrereqOn" => prereq_on, "PrereqName" => prereq_name
+    }
 }

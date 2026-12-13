@@ -209,6 +209,9 @@ pub struct Actor {
     pub gameplay_tags: GameplayTagContainer,
     /// Actors whose tick this one's waits for (`AddTickPrerequisiteActor`).
     tick_prerequisites: Vec<ActorId>,
+    /// The tick group running when it was spawned, if it was spawned while the
+    /// frame ticked, and the last group it has ticked in since.
+    spawned_during: Option<(TickGroup, Option<TickGroup>)>,
     components: Vec<Option<Box<dyn Component>>>,
     behavior: Option<Box<dyn Behavior>>,
     begun: bool,
@@ -305,6 +308,8 @@ pub struct World {
     pub(crate) nav_defs: crate::nav_areas::NavDefinitions,
     /// The valid gameplay tags (`UGameplayTagsManager`).
     pub gameplay_tag_registry: GameplayTagRegistry,
+    /// The tick group running now, while the frame ticks.
+    ticking: Option<TickGroup>,
 }
 
 impl Default for World {
@@ -334,6 +339,7 @@ impl World {
             hud: String::new(),
             nav_defs: crate::nav_areas::NavDefinitions::default(),
             gameplay_tag_registry: GameplayTagRegistry::default(),
+            ticking: None,
         };
         gameplay::register_builtins(&mut world);
         world
@@ -563,6 +569,7 @@ impl World {
             can_be_damaged: true,
             gameplay_tags: GameplayTagContainer::new(),
             tick_prerequisites: Vec::new(),
+            spawned_during: self.ticking.map(|g| (g, None)),
             components: Vec::new(),
             behavior: Some(behavior),
             begun: false,
@@ -608,11 +615,12 @@ impl World {
         actor.pending_kill = true;
         let begun = actor.begun;
         let name = actor.name.clone();
+        // A possessed pawn leaves its controller before its EndPlay (UE 5.8.4).
+        crate::framework::on_destroyed(self, id);
         if begun {
             self.with_behavior(id, |b, w| b.end_play(id, w, reason));
         }
         self.log(format!("EndPlay {name} ({why})"));
-        crate::framework::on_destroyed(self, id);
         // Attached children are detached in place, keeping their world transform.
         let children: Vec<ActorId> = self
             .actor_ids()
@@ -738,9 +746,11 @@ impl World {
         false
     }
 
-    /// The order actors tick in, prerequisites first and otherwise in spawn
-    /// order, and the group each actor's own tick runs in, delayed to its
-    /// prerequisites' groups.
+    /// The order actors tick in and the group each actor's own tick runs in,
+    /// delayed to its prerequisites' groups. Actors without prerequisites tick
+    /// first, in spawn order; those with prerequisites after them, each after
+    /// its prerequisites (UE 5.8.4, `tick_prereq.ues`: an actor made to wait for
+    /// another in its group moves to the end of the group, not just after it).
     fn tick_schedule(&self, ids: &[ActorId]) -> (Vec<ActorId>, HashMap<ActorId, TickGroup>) {
         let mut groups: HashMap<ActorId, TickGroup> = ids
             .iter()
@@ -762,7 +772,9 @@ impl World {
             })
         };
         let mut order = Vec::with_capacity(ids.len());
-        let mut left: Vec<ActorId> = ids.to_vec();
+        let (mut left, dependents): (Vec<ActorId>, Vec<ActorId>) =
+            ids.iter().partition(|&&id| prereqs(id).is_empty());
+        left.extend(dependents);
         while !left.is_empty() {
             let next = left
                 .iter()
@@ -1804,6 +1816,67 @@ impl World {
         }
     }
 
+    /// Actors spawned while the frame ticks tick in that frame, at the end of
+    /// their own group or of the group after the one that spawned them,
+    /// whichever is later (UE 5.8.4, `tick_spawn.ues`: spawned during
+    /// PrePhysics, a PrePhysics actor ticks after the DuringPhysics ones and a
+    /// PostPhysics actor after the other PostPhysics ones; spawned during
+    /// PostPhysics, both tick after PostUpdateWork). Their components tick
+    /// with them, and in their own groups after that.
+    fn run_spawned_this_frame(&mut self, group: TickGroup, dt: f64) {
+        let next = |g: TickGroup| match g {
+            TickGroup::PrePhysics => TickGroup::DuringPhysics,
+            TickGroup::DuringPhysics => TickGroup::PostPhysics,
+            TickGroup::PostPhysics | TickGroup::PostUpdateWork => TickGroup::PostUpdateWork,
+        };
+        // Actors these spawn in the last group also tick; the bound stops runaway chains.
+        for _ in 0..64 {
+            let due: Vec<(ActorId, Option<TickGroup>)> = self
+                .actor_ids()
+                .into_iter()
+                .filter_map(|id| {
+                    let a = self.raw(id)?;
+                    let (spawned, last) = a.spawned_during?;
+                    let ready = a.tick_group.max(next(spawned)) <= group;
+                    (a.begun && ready && last.is_none_or(|l| l < group)).then_some((id, last))
+                })
+                .collect();
+            if due.is_empty() {
+                return;
+            }
+            for (id, last) in due {
+                if let Some(actor) = self.raw_mut(id) {
+                    actor.spawned_during = actor.spawned_during.map(|(s, _)| (s, Some(group)));
+                }
+                let first = last.is_none();
+                if first && self.actor(id).is_some_and(|a| a.can_tick) {
+                    self.with_behavior(id, |b, w| b.tick(id, w, dt));
+                }
+                self.tick_components(id, dt, |g| if first { g <= group } else { g == group });
+            }
+        }
+    }
+
+    /// Ticks the actor's components whose group passes `which`.
+    fn tick_components(&mut self, id: ActorId, dt: f64, which: impl Fn(TickGroup) -> bool) {
+        let count = self.actor(id).map_or(0, |a| a.components.len());
+        for index in 0..count {
+            let Some(slot) = self.actor_mut(id).and_then(|a| a.components.get_mut(index)) else {
+                break;
+            };
+            if !slot.as_ref().is_some_and(|c| which(c.tick_group())) {
+                continue;
+            }
+            let Some(mut component) = slot.take() else {
+                continue;
+            };
+            component.tick(id, self, dt);
+            if let Some(slot) = self.raw_mut(id).and_then(|a| a.components.get_mut(index)) {
+                *slot = Some(component);
+            }
+        }
+    }
+
     fn update_overlaps(&mut self) {
         let shapes: Vec<(ActorId, Vec<(Solid, CollisionResponse)>)> = self
             .actor_ids()
@@ -1867,7 +1940,8 @@ impl World {
         self.overlaps.contains(&(a.min(b), a.max(b)))
     }
 
-    /// Advances one frame. Actors spawned during a frame start ticking on the next one.
+    /// Advances one frame. Actors spawned while it ticks tick in it too, late
+    /// (see `run_spawned_this_frame`).
     pub fn tick(&mut self, dt: f64) {
         if !self.begun {
             self.begin_play();
@@ -1883,14 +1957,27 @@ impl World {
         }
         crate::input::process_players(self, dt);
         let (order, groups) = self.tick_schedule(&ids);
+        self.ticking = Some(TickGroup::PrePhysics);
         self.run_tick_group(&order, &groups, TickGroup::PrePhysics, dt);
+        self.run_spawned_this_frame(TickGroup::PrePhysics, dt);
         crate::physics::step_bodies(self, dt);
         self.run_after_physics(&ids, dt);
         self.update_overlaps();
-        self.run_tick_group(&order, &groups, TickGroup::DuringPhysics, dt);
-        self.run_tick_group(&order, &groups, TickGroup::PostPhysics, dt);
+        for group in [TickGroup::DuringPhysics, TickGroup::PostPhysics] {
+            self.ticking = Some(group);
+            self.run_tick_group(&order, &groups, group, dt);
+            self.run_spawned_this_frame(group, dt);
+        }
         self.tick_timers(dt);
+        self.ticking = Some(TickGroup::PostUpdateWork);
         self.run_tick_group(&order, &groups, TickGroup::PostUpdateWork, dt);
+        self.run_spawned_this_frame(TickGroup::PostUpdateWork, dt);
+        self.ticking = None;
+        for id in self.actor_ids() {
+            if let Some(actor) = self.raw_mut(id) {
+                actor.spawned_during = None;
+            }
+        }
         for &id in &ids {
             let expired = match self.actor_mut(id) {
                 Some(a) if a.life_span > 0.0 => {
@@ -2074,6 +2161,20 @@ impl World {
                     a.gameplay_tags.iter().map(|t| json_str(t.name())).collect();
                 format!(",\"gameplay_tags\":[{}]", names.join(","))
             };
+            let prerequisites: Vec<String> = self
+                .tick_prerequisites(id)
+                .into_iter()
+                .filter_map(|p| self.raw(p).filter(|p| saved(p)))
+                .map(|p| json_str(&p.name))
+                .collect();
+            let gameplay_tags = if prerequisites.is_empty() {
+                gameplay_tags
+            } else {
+                format!(
+                    "{gameplay_tags},\"tick_prerequisites\":[{}]",
+                    prerequisites.join(",")
+                )
+            };
             actors.push(format!(
                 "    {{\"name\":{},\"class\":{},\"location\":{},\"rotation\":[{},{},{}],\"scale\":{},\"parent\":{},\"tags\":[{}]{},\"life_span\":{},\"properties\":{},\"components\":[{}]}}",
                 json_str(&a.name),
@@ -2199,6 +2300,7 @@ impl World {
         };
         let mut by_name: HashMap<&str, ActorId> = HashMap::new();
         let mut parents: Vec<(ActorId, &str)> = Vec::new();
+        let mut prerequisites: Vec<(ActorId, &str)> = Vec::new();
         for json in actors {
             let class = json
                 .get("class")
@@ -2222,6 +2324,13 @@ impl World {
             }
             if let Some(parent) = json.get("parent").and_then(Json::as_str) {
                 parents.push((id, parent));
+            }
+            for p in json
+                .get("tick_prerequisites")
+                .and_then(Json::as_array)
+                .unwrap_or(&[])
+            {
+                prerequisites.push((id, p.as_str().ok_or("tick prerequisites must be names")?));
             }
             let components = self.load_components(json)?;
             let label = self.actor_name(id);
@@ -2269,6 +2378,15 @@ impl World {
                 .ok_or_else(|| format!("parent '{parent}' is not in the scene"))?;
             if !self.attach(child, parent_id) {
                 return Err(format!("attaching to '{parent}' would create a cycle"));
+            }
+        }
+        for (id, name) in prerequisites {
+            let p = by_name
+                .get(name)
+                .copied()
+                .ok_or_else(|| format!("tick prerequisite '{name}' is not in the scene"))?;
+            if !self.add_tick_prerequisite_actor(id, p) {
+                return Err(format!("tick prerequisite '{name}' would create a cycle"));
             }
         }
         Ok(())
