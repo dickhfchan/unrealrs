@@ -73,6 +73,31 @@ pub trait Behavior: Any {
     /// A blocking collision with `hit.actor`. For the actor that was struck,
     /// `hit.actor` is the one that moved into it.
     fn hit(&mut self, _me: ActorId, _hit: &Hit, _world: &mut World) {}
+    /// Damage was taken (`AActor::TakeDamage`, the `OnTakeAnyDamage` event):
+    /// called by [`crate::damage::take_damage`] once its events are logged,
+    /// with the damage taken and the kind of damage (generic, point, radial).
+    /// Not called while this actor's own behaviour is running (it is checked
+    /// out then), so an actor that damages itself does not hear of it.
+    fn take_damage(
+        &mut self,
+        _me: ActorId,
+        _damage: f64,
+        _event: &crate::DamageEvent,
+        _instigator: Option<ActorId>,
+        _causer: Option<ActorId>,
+        _world: &mut World,
+    ) {
+    }
+    /// An AI pawn's perception sensed or lost a target
+    /// (`UAIPerceptionComponent::OnTargetPerceptionUpdated`), as the
+    /// `TargetPerceptionUpdated` event is logged.
+    fn target_perception_updated(
+        &mut self,
+        _me: ActorId,
+        _stimulus: &crate::perception::Stimulus,
+        _world: &mut World,
+    ) {
+    }
     /// Reflected properties, for inspection and serialization.
     fn properties(&self) -> Vec<(&'static str, Value)> {
         Vec::new()
@@ -311,6 +336,12 @@ pub struct World {
     pub(crate) nav_defs: crate::nav_areas::NavDefinitions,
     /// The valid gameplay tags (`UGameplayTagsManager`).
     pub gameplay_tag_registry: GameplayTagRegistry,
+    /// Blackboard assets and behaviour trees defined so far (`blackboard`,
+    /// `tree`), and the Rust tasks and services trees may use. Kept by the
+    /// world, not the script session, so game code can run a scene's trees on
+    /// pawns it spawns and a world factory can register Rust tasks for every
+    /// way a scene is run (`run`, `mcp`, `play`).
+    pub ai: crate::bt::AILibrary,
     /// The tick group running now, while the frame ticks.
     ticking: Option<TickGroup>,
     /// Actors spawned so far.
@@ -344,6 +375,7 @@ impl World {
             hud: String::new(),
             nav_defs: crate::nav_areas::NavDefinitions::default(),
             gameplay_tag_registry: GameplayTagRegistry::default(),
+            ai: crate::bt::AILibrary::default(),
             ticking: None,
             spawn_count: 0,
         };
@@ -555,6 +587,22 @@ impl World {
         transform: Transform,
         name: Option<&str>,
     ) -> Result<ActorId, String> {
+        self.spawn_deferred(class, transform, name, |_, _| {})
+    }
+
+    /// `UWorld::SpawnActorDeferred` and `FinishSpawning` in one: `init` runs on
+    /// the new actor before its construction and BeginPlay, so game code can
+    /// set its properties (`World::set_property`, `behavior_mut`) first, as
+    /// a scene's `spawn` line does for actors spawned before play begins.
+    /// With [`World::spawn`], an actor spawned during play has begun play
+    /// before the caller can touch it.
+    pub fn spawn_deferred(
+        &mut self,
+        class: &str,
+        transform: Transform,
+        name: Option<&str>,
+        init: impl FnOnce(&mut World, ActorId),
+    ) -> Result<ActorId, String> {
         let info = self
             .classes
             .get(&class.to_ascii_lowercase())
@@ -604,6 +652,7 @@ impl World {
                 }
             }
         };
+        init(self, id);
         self.with_behavior(id, |b, w| b.construct(id, w));
         if self.begun {
             self.begin_play_actor(id);
@@ -662,7 +711,11 @@ impl World {
     // ---- behaviours and components -------------------------------------
 
     /// Runs `f` with the actor's behaviour checked out, so it can freely mutate the world.
-    fn with_behavior(&mut self, id: ActorId, f: impl FnOnce(&mut dyn Behavior, &mut World)) {
+    pub(crate) fn with_behavior(
+        &mut self,
+        id: ActorId,
+        f: impl FnOnce(&mut dyn Behavior, &mut World),
+    ) {
         let Some(mut behavior) = self.raw_mut(id).and_then(|a| a.behavior.take()) else {
             return;
         };

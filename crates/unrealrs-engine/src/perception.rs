@@ -178,15 +178,15 @@ impl AIPerceptionComponent {
                     s.sensed = false;
                 }
                 // Hearing reports every noise heard, sight only changes.
-                changed || (sensed && sense == Sense::Hearing)
+                (changed || (sensed && sense == Sense::Hearing)).then(|| s.clone())
             }
             None if sensed => {
-                self.known.push(new);
-                true
+                self.known.push(new.clone());
+                Some(new)
             }
-            None => false,
+            None => None,
         };
-        if changed {
+        if let Some(stimulus) = changed {
             world.log(format!(
                 "TargetPerceptionUpdated {} {} {} {}",
                 world.actor_name(owner),
@@ -194,6 +194,11 @@ impl AIPerceptionComponent {
                 sense.name(),
                 if sensed { "Sensed" } else { "Lost" }
             ));
+            // The pawn's OnTargetPerceptionUpdated handler (the controller's,
+            // in Unreal): game code reacts to what is seen and heard there.
+            world.with_behavior(owner, |b, w| {
+                b.target_perception_updated(owner, &stimulus, w)
+            });
         }
     }
 }
@@ -342,16 +347,22 @@ impl AIPerceptionComponent {
                 };
                 let keep = max <= 0.0 || s.age < max - 1e-9;
                 if !keep && s.sensed {
-                    lost.push(s.target);
+                    lost.push(Stimulus {
+                        sensed: false,
+                        ..s.clone()
+                    });
                 }
                 keep
             });
-            for target in lost {
+            for stimulus in lost {
                 world.log(format!(
                     "TargetPerceptionUpdated {} {} Hearing Lost",
                     world.actor_name(owner),
-                    world.actor_name(target)
+                    world.actor_name(stimulus.target)
                 ));
+                world.with_behavior(owner, |b, w| {
+                    b.target_perception_updated(owner, &stimulus, w)
+                });
             }
         }
     }
@@ -365,6 +376,10 @@ impl Component for AIPerceptionComponent {
         TickGroup::PostUpdateWork
     }
     fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        // What has been destroyed is forgotten, without an event (a choice of
+        // this runtime: no recording destroys a perceived actor yet). Without
+        // this a destroyed target stayed "sensed" for ever.
+        self.known.retain(|s| world.is_valid(s.target));
         self.age(owner, world, dt);
         if let Some(config) = self.sight {
             self.update_sight(owner, world, config);

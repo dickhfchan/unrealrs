@@ -199,9 +199,6 @@ pub struct Session {
     pub frame_log: Option<Vec<String>>,
     /// How many of the world's events earlier frames of `frame_log` listed.
     events_logged: usize,
-    /// Blackboards and behaviour trees defined so far, and the Rust tasks and
-    /// services trees may use (register them here before running a script).
-    pub ai: crate::bt::AILibrary,
     /// A `tree` being read: its name, blackboard and lines so far.
     tree_block: Option<(
         String,
@@ -367,7 +364,6 @@ impl Session {
             base_dir: None,
             frame_log: None,
             events_logged: 0,
-            ai: crate::bt::AILibrary::default(),
             tree_block: None,
         }
     }
@@ -499,7 +495,8 @@ impl Session {
                     match k {
                         "blackboard" => {
                             bb = Some(
-                                self.ai
+                                self.world
+                                    .ai
                                     .blackboard(v)
                                     .ok_or_else(|| format!("no blackboard '{v}'"))?,
                             )
@@ -512,6 +509,7 @@ impl Session {
             ("runtree", [name, tree]) => {
                 let id = self.find(name)?;
                 let tree = self
+                    .world
                     .ai
                     .tree(tree)
                     .ok_or_else(|| format!("no tree '{tree}'"))?;
@@ -623,8 +621,6 @@ impl Session {
                 args.no_pairs()?;
                 self.world = (self.make_world)();
                 self.events_reported = 0;
-                self.ai.trees.clear();
-                self.ai.blackboards.clear();
             }
             _ => return Err(format!("bad command: '{line}'")),
         }
@@ -948,8 +944,7 @@ impl Session {
                 crate::framework::possess_quietly(world, pc, id);
             }
             if ai {
-                // After the movement, whose move it follows up each frame.
-                world.add_component(id, AIControllerComponent::default());
+                crate::ai::possess(world, id)?;
             }
         }
         if let Err(e) = crate::nav_areas::obstacle_props(world, id, dynamic_obstacle, obstacle_area)
@@ -1225,8 +1220,8 @@ impl Session {
         let Some((name, bb, lines)) = self.tree_block.take() else {
             return Ok(Vec::new());
         };
-        let tree = crate::bt::BehaviorTree::parse(&name, bb, &lines, &self.ai)?;
-        self.ai.add_tree(tree);
+        let tree = crate::bt::BehaviorTree::parse(&name, bb, &lines, &self.world.ai)?;
+        self.world.ai.add_tree(tree);
         Ok(Vec::new())
     }
 
@@ -1237,7 +1232,8 @@ impl Session {
             match k {
                 "parent" => {
                     parent = Some(
-                        self.ai
+                        self.world
+                            .ai
                             .blackboard(v)
                             .ok_or_else(|| format!("no blackboard '{v}'"))?,
                     )
@@ -1247,7 +1243,7 @@ impl Session {
         }
         let keys = crate::blackboard::BlackboardData::parse_keys(keys)?;
         let data = crate::blackboard::BlackboardData::new(name, parent.as_deref(), keys)?;
-        self.ai.add_blackboard(data);
+        self.world.ai.add_blackboard(data);
         Ok(())
     }
 

@@ -223,6 +223,23 @@ pub struct AIControllerComponent {
     logged_path: Vec<Vector>,
 }
 
+/// An AI controller possesses a character (`SpawnDefaultController`, what
+/// `spawn ... ai=true` does): the pawn gets an [`AIControllerComponent`] after
+/// its movement, whose move it follows up each frame, and its movement counts
+/// as controlled. For game code spawning AI pawns at run time; fails without a
+/// `CharacterMovementComponent` (give the pawn one, and a blocking shape, first).
+pub fn possess(world: &mut World, pawn: ActorId) -> Result<(), String> {
+    let name = world.actor_name(pawn);
+    let movement = world
+        .component_mut::<CharacterMovementComponent>(pawn)
+        .ok_or_else(|| format!("'{name}' is not a character (no character movement)"))?;
+    movement.controlled = true;
+    if world.component::<AIControllerComponent>(pawn).is_none() {
+        world.add_component(pawn, AIControllerComponent::default());
+    }
+    Ok(())
+}
+
 impl AIControllerComponent {
     /// The path being followed (empty when idle).
     pub fn path(&self) -> &[Vector] {

@@ -272,6 +272,11 @@ pub fn take_damage(
         "TakeAnyDamage {name} {amount} {causer_name} {instigator_name}"
     ));
     apply_momentum(world, target, event, damage_type);
+    // The actor's own TakeDamage override / OnTakeAnyDamage handlers: game
+    // code keeps its health there.
+    world.with_behavior(target, |b, w| {
+        b.take_damage(target, damage, event, instigator, causer, w)
+    });
     damage
 }
 

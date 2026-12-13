@@ -268,7 +268,7 @@ impl bt::BTTask for Latent {
 fn rust_tasks_finish_later_and_service_deviation_is_seeded() {
     let run = |seed: u64| {
         let mut s = Session::new(World::new);
-        s.ai.register_task("Latent", || Box::new(Latent));
+        s.world.ai.register_task("Latent", || Box::new(Latent));
         let (out, err) = s.run_script(&format!(
             "{FLOOR}{BOT}tree T blackboard=BB\n\
              sequence\n\
