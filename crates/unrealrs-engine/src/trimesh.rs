@@ -8,6 +8,12 @@
 //! Meshes come from Wavefront OBJ text (`v` and `f` lines; polygons are cut
 //! into fans of triangles) or from a list of triangles. Coordinates are taken
 //! as they are, in Unreal's frame and units: x forward, y right, z up, cm.
+//!
+//! A triangle `a, b, c` faces along `(c - a) x (b - a)`: the face normal UE
+//! 5.8.4 reports for it as a hit's `ImpactNormal` when a
+//! `UProceduralMeshComponent` is given those corners in that order
+//! (`conformance/unreal/probes/mesh_back_walk.ues`). Traces and sweeps meet
+//! a triangle from either side; rigid bodies touch only its front.
 
 use std::sync::{Arc, Mutex};
 
@@ -206,7 +212,7 @@ impl TriMesh {
 #[derive(Debug)]
 pub(crate) struct PlacedMesh {
     pub(crate) tris: Vec<[Vector; 3]>,
-    /// Unit normals, `(b - a) x (c - a)`.
+    /// Unit face normals, `(c - a) x (b - a)` (see the module's notes).
     pub(crate) normals: Vec<Vector>,
     bvh: Bvh,
 }
@@ -216,7 +222,7 @@ impl PlacedMesh {
         let normals = tris
             .iter()
             .map(|t| {
-                let n = (t[1] - t[0]).cross(t[2] - t[0]);
+                let n = (t[2] - t[0]).cross(t[1] - t[0]);
                 n / n.size().max(1e-300)
             })
             .collect();
@@ -532,7 +538,7 @@ mod tests {
 
     #[test]
     fn mirrored_placement_keeps_faces_outward() {
-        let mesh = TriMesh::from_soup("0,0,0;100,0,0;0,100,0").unwrap();
+        let mesh = TriMesh::from_soup("0,0,0;0,100,0;100,0,0").unwrap();
         let up = mesh.placed(&Transform::IDENTITY).normals[0];
         let flipped = Transform {
             scale: Vector::new(-1.0, 1.0, 1.0),

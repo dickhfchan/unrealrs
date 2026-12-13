@@ -927,10 +927,16 @@ impl CharacterMovementComponent {
     /// character can stand on: far enough inside its rim, with walkable ground
     /// just past the contact at the contact's height.
     fn stands_on_edge(owner: ActorId, world: &World, hit: &Hit, reach: f64) -> Option<Vector> {
+        // The back of a mesh triangle is no edge to stand on (UE 5.8.4,
+        // `mesh_back_walk.ues` `R*`: a step-up onto a ramp of triangles facing
+        // down finds no floor).
+        if hit.walk_normal() != hit.normal {
+            return None;
+        }
         let (inset, contact_z, surface) = world.surface_past_contact(owner, hit, reach)?;
         let surface = surface?;
         (inset >= Self::EDGE_INSET
-            && surface.normal.z >= Self::WALKABLE_FLOOR_Z
+            && surface.walk_normal().z >= Self::WALKABLE_FLOOR_Z
             && (surface.location.z - contact_z).abs() <= Self::EDGE_SURFACE_TOLERANCE)
             .then_some(surface.normal)
     }
@@ -974,7 +980,9 @@ impl CharacterMovementComponent {
         let reach = world.location(owner).z - lowest;
         world
             .sweep_floor_narrowed(owner, threshold, reach.max(0.0))
-            .is_some_and(|(floor, z)| floor.normal.z >= Self::WALKABLE_FLOOR_Z && z >= lowest)
+            .is_some_and(|(floor, z)| {
+                floor.walk_normal().z >= Self::WALKABLE_FLOOR_Z && z >= lowest
+            })
     }
 
     /// The gap down to the walkable floor within `FLOOR_REACH`, if any. A steep
@@ -999,7 +1007,7 @@ impl CharacterMovementComponent {
         reach: f64,
         stepped_up: bool,
     ) -> Option<Floor> {
-        let walkable = |hit: &Hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z;
+        let walkable = |hit: &Hit| hit.walk_normal().z >= Self::WALKABLE_FLOOR_Z;
         let walkable_normal = |n: &Vector| n.z >= Self::WALKABLE_FLOOR_Z;
         let reach = reach + Self::ROUNDING_SLACK;
         let swept = |hit: Hit, plane: Vector| Floor {
@@ -1045,7 +1053,7 @@ impl CharacterMovementComponent {
     /// Whether a walking move's `hit` is the walkable surface the last floor check
     /// stood the character on: the same actor, with the same normal.
     fn walks_along_floor(&self, hit: &Hit) -> bool {
-        hit.normal.z >= Self::WALKABLE_FLOOR_Z
+        hit.walk_normal().z >= Self::WALKABLE_FLOOR_Z
             && self.floor_surface.is_some_and(|(actor, normal)| {
                 actor == hit.actor && normal.dot(hit.normal) > 1.0 - 1e-6
             })
@@ -1398,7 +1406,7 @@ impl CharacterMovementComponent {
             // 5.8.4, `swim_shore.ues` `RampUp`: swimming up a ramp out of the
             // water, it falls at 100 cm/s up and lands on the ramp next frame).
             if self.falling
-                && hit.normal.z >= Self::WALKABLE_FLOOR_Z
+                && hit.walk_normal().z >= Self::WALKABLE_FLOOR_Z
                 && Self::touches_within_radius(owner, world, &hit)
                 && self.perch_allows(owner, world, &hit, false)
             {
@@ -1408,7 +1416,7 @@ impl CharacterMovementComponent {
             // A walker treats anything too steep to stand on as a vertical wall, so that
             // sliding along it cannot carry the character up the slope.
             let mut normal = hit.normal;
-            if !self.falling && normal.z < Self::WALKABLE_FLOOR_Z {
+            if !self.falling && hit.walk_normal().z < Self::WALKABLE_FLOOR_Z {
                 let flat = Vector::new(normal.x, normal.y, 0.0);
                 if flat.size() < 1e-6 {
                     break;
@@ -1426,7 +1434,7 @@ impl CharacterMovementComponent {
             // into a standing character stops one pull-back short, where a static
             // capsule (`C*`) is pressed up to again; `ledge_settings.ues` `NLdiag`).
             if !self.falling
-                && hit.normal.z < Self::WALKABLE_FLOOR_Z
+                && hit.walk_normal().z < Self::WALKABLE_FLOOR_Z
                 && world
                     .component::<CharacterMovementComponent>(hit.actor)
                     .is_none()
@@ -1552,7 +1560,7 @@ impl CharacterMovementComponent {
             let down = self.max_step_height + 2.0 * Self::MAX_FLOOR_DIST;
             let found = world
                 .sweep_actor(owner, Vector::new(0.0, 0.0, -down))
-                .filter(|hit| hit.normal.z >= Self::WALKABLE_FLOOR_Z);
+                .filter(|hit| hit.walk_normal().z >= Self::WALKABLE_FLOOR_Z);
             match (found, world.shape_bottom(owner)) {
                 (Some(hit), Some(bottom)) => {
                     let rise = bottom - hit.distance - old.height;
@@ -2288,7 +2296,7 @@ impl CharacterMovementComponent {
             }
             let left = remaining * (1.0 - hit.time);
             if attempt == 0
-                && (hit.normal.z < Self::WALKABLE_FLOOR_Z || world.hit_on_edge(&hit))
+                && (hit.walk_normal().z < Self::WALKABLE_FLOOR_Z || world.hit_on_edge(&hit))
                 && !(swimming_up && remaining.z > 0.0)
             {
                 let from = world.location(owner).z;

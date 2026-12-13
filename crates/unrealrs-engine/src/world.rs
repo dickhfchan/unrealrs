@@ -4,7 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 use unrealrs_core::{json_str, num, Json, Rotator, Transform, Value, Vector};
 
 use crate::collision::{
-    mesh_hit_better, overlapping_pairs, Aabb, CollisionResponse, Manifold, Shape, Solid,
+    mesh_hit_better, overlapping_pairs, Aabb, CollisionResponse, Manifold, MeshContact, Shape,
+    Solid,
 };
 use crate::gameplay::{self, ShapeComponent};
 
@@ -135,12 +136,28 @@ pub struct Hit {
     pub face: Option<MeshFace>,
 }
 
+impl Hit {
+    /// The normal a character judges whether it can walk on what it hit by:
+    /// `normal`, except on the back of a mesh triangle, where it is the
+    /// triangle's own face normal, pointing away. UE 5.8.4 judges a walkable
+    /// surface by the hit's `ImpactNormal`, the face normal as wound: a
+    /// character walking into a 20 degree ramp whose triangles face down is
+    /// blocked by it as by a wall (`conformance/unreal/probes/mesh_back_walk.ues` `R*`).
+    pub fn walk_normal(&self) -> Vector {
+        match self.face {
+            Some(face) if face.normal.dot(self.normal) < 0.0 => face.normal,
+            _ => self.normal,
+        }
+    }
+}
+
 /// The triangle of a mesh a cast hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshFace {
     /// Its index among the mesh's triangles (`TriMesh::triangles`).
     pub index: usize,
-    /// Its unit face normal, on the side the cast came from.
+    /// Its unit face normal as wound (`TriMesh`), whichever side the cast
+    /// came from: Unreal's `ImpactNormal` for a triangle mesh hit.
     pub normal: Vector,
 }
 
@@ -778,7 +795,7 @@ impl World {
                     Some(tris) => tris.into_iter().map(|(i, t)| (Some(i), t)).collect(),
                     None => vec![(None, whole.clone())],
                 };
-                let mut mesh_best: Option<(f64, bool)> = None;
+                let mut mesh_best: Option<(f64, MeshContact)> = None;
                 for (face, solid) in parts {
                     let Some((time, normal)) = solid.sweep(mover, delta) else {
                         continue;
@@ -807,16 +824,21 @@ impl World {
                     }
                     let face = match face {
                         Some(index) => {
-                            let on_edge = solid.contact_on_edge(normal);
-                            if !mesh_hit_better(time, on_edge, mesh_best) {
+                            let n = whole.mesh_face_normal(index).unwrap_or(normal);
+                            let contact = MeshContact::of(&solid, normal, n);
+                            if !mesh_hit_better(time, contact, mesh_best) {
                                 continue;
                             }
-                            mesh_best = Some((time, on_edge));
-                            let n = whole.mesh_face_normal(index).unwrap_or(normal);
-                            Some(MeshFace {
-                                index,
-                                normal: if n.dot(normal) < 0.0 { -n } else { n },
-                            })
+                            mesh_best = Some((time, contact));
+                            // A line trace's face normal is turned toward the
+                            // tracer; a swept shape's is the face's as wound
+                            // (UE 5.8.4, `mesh_back_walk.ues`: characters walk on
+                            // a floor of triangles facing down, which their floor
+                            // checks' line traces find, but are blocked by a ramp
+                            // of them as by a wall).
+                            let point = matches!(mover, Solid::Round { a, b, radius } if a == b && *radius == 0.0);
+                            let n = if point && n.dot(normal) < 0.0 { -n } else { n };
+                            Some(MeshFace { index, normal: n })
                         }
                         None => None,
                     };
@@ -1036,7 +1058,7 @@ impl World {
     /// none of the hit shape's face normals), rather than a flat face or a round shape.
     pub fn hit_on_edge(&self, hit: &Hit) -> bool {
         if let Some(face) = hit.face {
-            return face.normal.dot(hit.normal) <= 1.0 - 1e-6;
+            return face.normal.dot(hit.normal).abs() <= 1.0 - 1e-6;
         }
         self.solids(hit.actor).iter().any(|(solid, response)| {
             *response == CollisionResponse::Block && solid.contact_on_edge(hit.normal)

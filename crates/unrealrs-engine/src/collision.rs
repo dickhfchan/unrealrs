@@ -1608,7 +1608,7 @@ impl Solid {
         )
     }
 
-    /// A mesh triangle's unit face normal, `(b - a) x (c - a)`, if this is a mesh.
+    /// A mesh triangle's unit face normal, `(c - a) x (b - a)`, if this is a mesh.
     pub(crate) fn mesh_face_normal(&self, index: usize) -> Option<Vector> {
         match self {
             Solid::Mesh(mesh) => mesh.normals.get(index).copied(),
@@ -1621,21 +1621,21 @@ impl Solid {
     /// triangles touched together (within `MESH_TIE`), one touched on its face
     /// is taken over one touched on an edge or corner.
     pub(crate) fn sweep_mesh(&self, mover: &Solid, d: Vector) -> Option<(f64, Vector, usize)> {
-        let mut best: Option<(f64, Vector, usize, bool)> = None;
+        let mut best: Option<(f64, Vector, usize, MeshContact)> = None;
         for (i, tri) in self.mesh_parts_along(mover, d)? {
             let Some((t, n)) = tri.sweep(mover, d) else {
                 continue;
             };
-            let on_edge = tri.contact_on_edge(n);
-            if mesh_hit_better(t, on_edge, best.map(|b| (b.0, b.3))) {
-                best = Some((t, n, i, on_edge));
+            let contact = MeshContact::of(&tri, n, self.mesh_face_normal(i).unwrap_or(n));
+            if mesh_hit_better(t, contact, best.map(|b| (b.0, b.3))) {
+                best = Some((t, n, i, contact));
             }
         }
         best.map(|(t, n, i, _)| (t, n, i))
     }
 
-    /// The contacts of `self` with a mesh within `reach`: the deepest
-    /// triangle's, with the points of every other triangle touched along
+    /// The contacts of `self` with a mesh within `reach`, on the front of its
+    /// triangles: the deepest triangle's, with the points of every other triangle touched along
     /// nearly the same normal (a box resting across two triangles of a
     /// flat floor rests on all its corners), the points merged and only
     /// the corners of their outline kept.
@@ -1645,10 +1645,16 @@ impl Solid {
             min: b.min - Vector::ONE * reach,
             max: b.max + Vector::ONE * reach,
         };
+        // Bodies touch a triangle only from its front: a body on its back
+        // falls through it (UE 5.8.4, `mesh_back_bounce.ues` `K*`).
         let found: Vec<Manifold> = mesh
             .mesh_parts(&bounds)?
             .iter()
-            .filter_map(|(_, tri)| self.manifold(tri, reach))
+            .filter_map(|(i, tri)| {
+                let face = mesh.mesh_face_normal(*i)?;
+                self.manifold(tri, reach)
+                    .filter(|m| m.normal.dot(face) > 0.0)
+            })
             .collect();
         let deepest = |m: &Manifold| m.points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
         let first = found
@@ -1687,13 +1693,43 @@ impl Solid {
     }
 }
 
-/// Whether a mesh triangle's hit at `time`, on an edge or not, is a better
-/// contact than `best` (its time and whether on an edge).
-pub(crate) fn mesh_hit_better(time: f64, on_edge: bool, best: Option<(f64, bool)>) -> bool {
+/// How a cast met a mesh triangle: on its face or on an edge or corner, and
+/// how nearly its face normal (as wound) points along the hit's normal.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MeshContact {
+    pub(crate) on_edge: bool,
+    pub(crate) alignment: f64,
+}
+
+impl MeshContact {
+    pub(crate) fn of(tri: &Solid, normal: Vector, face_normal: Vector) -> MeshContact {
+        MeshContact {
+            on_edge: tri.contact_on_edge(normal),
+            alignment: face_normal.dot(normal),
+        }
+    }
+}
+
+/// Whether a mesh triangle's hit at `time` is a better contact than `best`
+/// (its time and contact). The first wins; of those met together (within
+/// `MESH_TIE`), one met on its face over one met on an edge, and of two met
+/// on an edge, the one whose face normal points most nearly along the hit's
+/// normal. UE 5.8.4 reports so: a capsule against a stair's top edge has the
+/// tread's face normal as its `ImpactNormal`, not the riser's
+/// (`conformance/unreal/probes/mesh_back_walk.ues` `S1`, fitted from that one case).
+pub(crate) fn mesh_hit_better(
+    time: f64,
+    contact: MeshContact,
+    best: Option<(f64, MeshContact)>,
+) -> bool {
     match best {
         None => true,
-        Some((t, best_on_edge)) => {
-            time < t - MESH_TIE || (time <= t + MESH_TIE && best_on_edge && !on_edge)
+        Some((t, b)) => {
+            time < t - MESH_TIE
+                || (time <= t + MESH_TIE
+                    && ((b.on_edge && !contact.on_edge)
+                        || (b.on_edge == contact.on_edge
+                            && contact.alignment > b.alignment + 1e-9)))
         }
     }
 }

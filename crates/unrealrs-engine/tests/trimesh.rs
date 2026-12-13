@@ -251,10 +251,11 @@ fn a_mesh_answers_as_its_triangles_do_one_by_one() {
     assert!(hits > 40, "only {hits} hits");
 }
 
-/// A scene with a floor at z = 0 made either of a box or of two triangles.
+/// A scene with a floor at z = 0 made either of a box or of two triangles
+/// facing up (`(c - a) x (b - a)`).
 fn floor_scene(mesh: bool, rest: &str) -> World {
     let floor = if mesh {
-        "spawn Actor Floor tris=-2000,-2000,0;2000,-2000,0;2000,2000,0;-2000,-2000,0;2000,2000,0;-2000,2000,0 collision=block"
+        "spawn Actor Floor tris=2000,2000,0;2000,-2000,0;-2000,-2000,0;-2000,2000,0;2000,2000,0;-2000,-2000,0 collision=block"
     } else {
         "spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block"
     };
@@ -289,8 +290,8 @@ fn characters_climb_mesh_ramps_and_steps_and_walk_off_their_edges() {
     let rise = 100.0;
     let run = rise / 20.0_f64.to_radians().tan();
     let tris = format!(
-        "spawn Actor Floor tris=-3000,-3000,0;3000,-3000,0;3000,3000,0;-3000,-3000,0;3000,3000,0;-3000,3000,0 collision=block\n\
-         spawn Actor Ramp tris=0,-300,0;{run},-300,{rise};{run},300,{rise};0,-300,0;{run},300,{rise};0,300,0 collision=block\n\
+        "spawn Actor Floor tris=3000,3000,0;3000,-3000,0;-3000,-3000,0;-3000,3000,0;3000,3000,0;-3000,-3000,0 collision=block\n\
+         spawn Actor Ramp tris={run},300,{rise};{run},-300,{rise};0,-300,0;0,300,0;{run},300,{rise};0,-300,0 collision=block\n\
          spawn Actor Top loc={},0,{} box=200,300,{} collision=block\n",
         run + 200.0,
         rise / 2.0,
@@ -320,8 +321,9 @@ fn projectiles_bounce_off_mesh_slopes_as_off_box_faces() {
         -20.0 * c.cos()
     );
     let mesh = format!(
-        "spawn Actor Slope tris={},-500,{};{},-500,{};{},500,{};{},-500,{};{},500,{};{},500,{} collision=block\n{shot}",
-        -dx, -dz, dx, dz, dx, dz, -dx, -dz, dx, dz, -dx, -dz
+        "spawn Actor Slope tris={dx},500,{dz};{dx},-500,{dz};{lx},-500,{lz};{lx},500,{lz};{dx},500,{dz};{lx},-500,{lz} collision=block\n{shot}",
+        lx = -dx,
+        lz = -dz,
     );
     let run = |script: &str| {
         let mut s = Session::new(World::new);
@@ -342,7 +344,10 @@ fn a_box_rests_flat_across_two_triangles_of_a_mesh_floor() {
     // Both come to rest flat on the floor; the order the corners land in
     // differs (the mesh's contact points are merged from two triangles), so
     // where the landing nudges them differs by a cm or two.
-    assert!(close(pa.z, pb.z, 1e-3) && (pa - pb).size() < 3.0, "{pa:?} vs {pb:?}");
+    assert!(
+        close(pa.z, pb.z, 1e-3) && (pa - pb).size() < 3.0,
+        "{pa:?} vs {pb:?}"
+    );
     let (ra, rb) = (
         a.world_transform(id(&a)).rotation.rotator(),
         b.world_transform(id(&b)).rotation.rotator(),
@@ -354,7 +359,7 @@ fn a_box_rests_flat_across_two_triangles_of_a_mesh_floor() {
 fn meshes_are_static_and_need_file_access() {
     let mut s = Session::new(World::new);
     let (_, err) =
-        s.run_script("spawn Actor M tris=0,0,0;1,0,0;0,1,0 collision=block physics=true");
+        s.run_script("spawn Actor M tris=0,1,0;1,0,0;0,0,0 collision=block physics=true");
     assert!(err.unwrap().contains("static"));
     let mut s = Session::new(World::new);
     s.allow_fs = false;
@@ -382,4 +387,52 @@ fn obj_files_load_relative_to_the_script() {
     let ball = s.world.location(s.world.find_actor("Ball").unwrap());
     // Scaled 2, the quad reaches 200 cm out: the ball stopped on it.
     assert!(ball.z > 59.0 && ball.z < 62.0, "{ball:?}");
+}
+
+#[test]
+fn back_faces_block_casts_but_not_bodies_or_walking() {
+    // TRI faces down: (c - a) x (b - a) = -z.
+    let mut w = World::new();
+    mesh_actor(&mut w, "Tri", Transform::IDENTITY, TRI);
+    let swept = w
+        .sweep_sphere(
+            Vector::new(50.0, 50.0, 100.0),
+            Vector::new(50.0, 50.0, -100.0),
+            10.0,
+            &[],
+        )
+        .unwrap();
+    // A swept shape is blocked from behind, the face normal as wound...
+    assert!(swept.normal.equals(Vector::UP, 1e-6));
+    assert!(swept.face.unwrap().normal.equals(-Vector::UP, 1e-9));
+    assert!(swept.walk_normal().equals(-Vector::UP, 1e-9));
+    assert!(!w.hit_on_edge(&swept));
+    // ...while a line trace's face normal turns toward the tracer.
+    let traced = w
+        .line_trace(
+            Vector::new(50.0, 50.0, 100.0),
+            Vector::new(50.0, 50.0, -100.0),
+            &[],
+        )
+        .unwrap();
+    assert!(traced.walk_normal().equals(Vector::UP, 1e-9));
+
+    // A body falls through a floor of back faces; a character walks on it
+    // (its floor checks' line traces find it).
+    let back = "-2000,-2000,0;2000,-2000,0;2000,2000,0;-2000,-2000,0;2000,2000,0;-2000,2000,0";
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(&format!(
+        "set kill_z=-500\n\
+         spawn Actor Floor tris={back} collision=block\n\
+         spawn Actor Crate loc=-500,500,40 box=20,20,20 collision=block physics=true\n\
+         spawn Pawn P loc=-300,0,52.15 capsule=20,50 collision=block walk=1,0\n\
+         run 120"
+    ));
+    assert_eq!(err, None);
+    assert!(
+        s.world.find_actor("Crate").is_none(),
+        "the crate fell out of the world"
+    );
+    let p = s.world.location(s.world.find_actor("P").unwrap());
+    assert!(close(p.z, 52.15, 1e-3) && p.x > 500.0, "{p:?}");
 }
