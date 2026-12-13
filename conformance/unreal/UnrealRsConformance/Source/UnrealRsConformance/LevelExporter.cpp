@@ -157,6 +157,20 @@ namespace
 		return Shapes;
 	}
 
+	/** physics=true and a simulated body's velocities, damping, and its mass if it is not worked out from its shapes. */
+	FString BodyArgs(const UPrimitiveComponent* Body)
+	{
+		FString Out = FString::Printf(TEXT(" physics=true vel=%s angvel=%s damping=%s angdamping=%s"),
+			*Vec(Body->GetPhysicsLinearVelocity()), *Vec(Body->GetPhysicsAngularVelocityInDegrees()),
+			*Num(Body->GetLinearDamping()), *Num(Body->GetAngularDamping()));
+		const FBodyInstance* Instance = Body->GetBodyInstance();
+		if (Instance && (Instance->bOverrideMass || Instance->MassScale != 1.0f))
+		{
+			Out += FString::Printf(TEXT(" mass=%s"), *Num(Body->GetMass()));
+		}
+		return Out;
+	}
+
 	void AddMovement(FString& Line, const UCharacterMovementComponent* M)
 	{
 		auto Add = [&Line](const TCHAR* Name, double V) { Line += FString::Printf(TEXT(" %s=%s"), Name, *Num(V)); };
@@ -348,10 +362,7 @@ FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& 
 				*TransformArgs(ActorTransform), *First.Shape.Arg, *First.Collision);
 			if (Root == First.Component && First.Component->IsSimulatingPhysics() && First.Collision == TEXT("block"))
 			{
-				const UPrimitiveComponent* Body = First.Component;
-				Line += FString::Printf(TEXT(" physics=true vel=%s angvel=%s damping=%s angdamping=%s"),
-					*Vec(Body->GetPhysicsLinearVelocity()), *Vec(Body->GetPhysicsAngularVelocityInDegrees()),
-					*Num(Body->GetLinearDamping()), *Num(Body->GetAngularDamping()));
+				Line += BodyArgs(First.Component);
 			}
 			if (First.Shape.bApproximated)
 			{
@@ -360,10 +371,28 @@ FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& 
 			Lines.Add(Line);
 			continue;
 		}
-		Lines.Add(FString::Printf(TEXT("spawn Actor %s%s"), *Name, *TransformArgs(ActorTransform)));
-		if (Root->IsSimulatingPhysics())
+		// A simulated root of several shapes, or of one off its centre, is one
+		// body of all its blocking shapes: a bare `spawn ... physics=true` and an
+		// `add` per shape. Shapes of other components would join that body in
+		// unrealrs but are bodies of their own in Unreal, so such an actor is
+		// left static.
+		const UPrimitiveComponent* RootBody = Cast<UPrimitiveComponent>(Root);
+		bool bBody = RootBody && RootBody->IsSimulatingPhysics() && CollisionOf(RootBody) == TEXT("block");
+		for (const FPlaced& P : Placed)
 		{
-			Left.Add(FString::Printf(TEXT("%s: simulates physics on a shape that is not one shape at its centre; exported as static"), *Name));
+			bBody &= P.Component == Root || P.Collision != TEXT("block");
+		}
+		if (bBody)
+		{
+			Lines.Add(FString::Printf(TEXT("spawn Actor %s%s%s"), *Name, *TransformArgs(ActorTransform), *BodyArgs(RootBody)));
+		}
+		else
+		{
+			Lines.Add(FString::Printf(TEXT("spawn Actor %s%s"), *Name, *TransformArgs(ActorTransform)));
+		}
+		if (Root->IsSimulatingPhysics() && !bBody)
+		{
+			Left.Add(FString::Printf(TEXT("%s: simulates physics with blocking shapes on other components than its root; exported as static"), *Name));
 		}
 		for (int32 i = 0; i < Placed.Num(); ++i)
 		{

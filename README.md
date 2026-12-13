@@ -71,6 +71,13 @@ macro. The release binary is about 0.5 MB.
   contact's friction a step is capped by friction × its normal impulse, shared between the push and
   the velocity solve; settled bodies fall asleep until something touches them. Measured in UE 5.8.4
   (`conformance/unreal/probes/rigid_*.ues`).
+- Compound bodies: a body of several shapes (boxes, spheres, capsules, convex hulls), or of one off
+  its actor's origin, is one body of all its blocking shapes (`spawn ... physics=true` and an `add`
+  per shape). Its mass is (total volume / 1000 cm³)^0.75 kg, its centre of mass the volumes'
+  centroid, and its inertia the shapes' summed with the parallel-axis rule and kept as principal
+  moments about principal axes, as UE 5.8.4 works them out from a body setup; it turns about its
+  centre of mass and has a contact for each pair of touching shapes
+  (`conformance/unreal/probes/compound_*.ues`).
 - Physics constraints between bodies or a body and the world (`spawn PhysicsConstraint <Name>
   actor1= [actor2=] ...`, `PhysicsConstraintComponent`): each linear axis and the twist and two
   swings free, limited or locked (fixed joints, hinges, ball-and-sockets with swing and twist
@@ -228,8 +235,10 @@ not "a drop-in replacement for Unreal".
 3. Characters pushing boxes: the boxes tip and tumble differently once pushed (open difference 11
    in `conformance/unreal/README.md`), and a light plank under a heavy character is not held by
    the floor.
-4. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
-   as static.
+4. Compound bodies landing on an edge or rim while turning, and rolling on a rim (the engine's
+   cone), differ by up to tens of cm once they tumble, as boxes do (open difference 5); a capsule
+   handle tips slower in its first frame than in Unreal (`compound_hammer.ues` `Cap`). A single
+   convex or capsule shape at its actor's origin still does not turn.
 5. Swimming along into a wall from deep water: Unreal's swimmer ends each blocked frame at rest and
    creeps up by one frame of buoyancy, unrealrs's keeps its rise (open difference 8).
 6. Navigation: the watershed's ties in tiles with several holes (open difference 9), and Unreal's

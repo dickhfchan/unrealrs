@@ -32,7 +32,15 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   `angvel=` (deg/s) then set `SetPhysicsLinearVelocity` and `SetPhysicsAngularVelocityInDegrees`,
   `mass=` `SetMassOverrideInKg`, `damping=`/`angdamping=` linear/angular damping, and `friction=`/
   `restitution=` a physical material override. unrealrs reads the same keys.
-- `add <Actor> <Name> box=|capsule=|radius= [loc=] [rot=] [scale=] [collision=] [parent=<Name>]`
+- `spawn Actor <Name> physics=true` with no shape is a compound body: its root is a
+  `UCompoundBodyComponent` (`CompoundBodyComponent.h`), a primitive component whose body setup gets
+  one simple element (`FKBoxElem`, `FKSphereElem`, `FKSphylElem`, `FKConvexElem`) per blocking `add`
+  on it, at the shape's place relative to the root; it starts simulating at the first `run` (or
+  `export`), once its shapes are all added, as a static mesh with several collision elements does.
+  The `add`ed shapes are recorded as `Actor.Name` from a scene component at each shape's place. The
+  recorder logs every body's mass properties as Unreal worked them out (`body <Name>: mass ... com
+  ... massrot ... inertia ...`, from `GetMass`, `GetMassSpaceLocal` and `GetBodyInertiaTensor`).
+- `add <Actor> <Name> box=|capsule=|radius=|convex= [loc=] [rot=] [scale=] [collision=] [parent=<Name>]`
   registers another shape component on the actor, attached to its root or to the shape `parent=`
   names, with that relative transform. Each such shape is recorded every frame as `Actor.Name`,
   after the actors, from its world transform.
@@ -137,7 +145,10 @@ see `docs/uasset.md`). The map must be loadable by the conformance project: an e
   `convex=` hulls of their points; one without vertex data as its bounding box, marked
   `# convex collision as its bounding box`). One shape at the actor's root is
   one `spawn`; anything else is a bare `spawn` plus an `add` per shape, placed relative to the root.
-- Simulated bodies with one shape at the root get `physics=true` and their velocities and damping.
+- Simulated bodies get `physics=true` and their velocities and damping (and `mass=` if the body
+  overrides its mass or scales it): one shape at the root on its `spawn`, several shapes (or one off
+  the root's centre) as a bare `spawn ... physics=true` with an `add` per shape, which unrealrs
+  simulates as one compound body.
 - Plain `APhysicsVolume`s (not the world's default one, nor kill or pain volumes) as
   `spawn PhysicsVolume ... box=` with `bWaterVolume`, `FluidFriction`, `TerminalVelocity` and
   `Priority`: the box is the bounding box of the brush's collision in the volume's own space, which
@@ -146,8 +157,8 @@ see `docs/uasset.md`). The map must be loadable by the conformance project: an e
   volume turned 30° with its own `FluidFriction`, a dry one of higher `Priority` inside it and three
   swimmers match to 0.0001 cm for 150 frames, every event in its frame.
 - The collision of each shape is its response to the Pawn channel. What cannot be exported (meshes
-  with complex collision only, BSP brushes, landscapes, simulated bodies of several shapes) is
-  listed in comments at the end.
+  with complex collision only, BSP brushes, landscapes, simulated actors with blocking shapes on
+  components other than their root) is listed in comments at the end.
 
 The recorder's `export` command writes the scene being replayed the same way, to the path given as
 `UNREALRS_EXPORT` (`record.sh`), and `spawn StaticMeshActor <Name> mesh=<asset>` (recorder only)
@@ -167,6 +178,16 @@ export in unrealrs for as long, and compares. On `/Engine/Maps/Templates/VR-Basi
 convex walls, 13 simulated cubes and a ball, 180 frames) the events all match and positions stay
 within 0.088 cm (re-recorded after the friction budget and sleep; it was 0.88 cm). What is left is
 the cubes settling onto the floor and each other in the first frames (open difference 5).
+
+`export/check.sh export/cones.ues <dir>` checks compound bodies end to end: the engine's cone
+(`/Engine/BasicShapes/Cone`, whose simple collision is four overlapping convex hulls; of the stock
+`/Engine` meshes only it and `VREditor/BasicMeshes/SM_Room_01`, 13 hulls, have more than one simple
+element) dropped upright, tilted, on its side, scaled 0.5, leaning, onto a crate and the crate
+itself, all simulated. The exporter writes each cone as a bare `spawn ... physics=true` and four
+`add ... convex=`; unrealrs simulates it as one body with Unreal's mass properties. Every event
+matches; cones landing on their base or resting stay within 1.3 cm (`Upright`), `Tilted` 3.4 cm,
+`Small` 4.6 cm, and cones that land on their rim or side and roll differ by 11-36 cm once they roll
+(`Thrown`, `Side`, `Rolled`, `Leaning`: rolling on a rim, open difference 5).
 
 ## Probe scenes
 
@@ -326,6 +347,21 @@ Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` 
 | `joint_inertia.ues` | boxes of 20×10×10, 10×10×20, 20 cm cubes, 10 cm balls, a 100×100×10 plate and a 30 cm ball, hung level 6–120 cm from a joint | a body with every moment below 0.4 m 20² is given at least 0.4 m max(d, e) max(d, 20) about each axis (d the joint's distance, e its largest half extent); larger bodies keep their own |
 | `joint_drive.ues` | a box on a vertical hinge driven to 0.5 rev/s with damping 1, 10, 100; driven to 90° of twist with spring 100 and 1000, damping 10 | in acceleration mode the drive is a soft constraint in the position iterations, 1.5 times as strong as on a unit angular mass; with only an orientation target the damping has no effect |
 
+### Compound bodies
+
+Bodies of several shapes, or of one shape off their actor's origin: `spawn Actor <Name>
+physics=true` with no shape, and a blocking `add` per shape (in Unreal, one `UCompoundBodyComponent`
+body setup of that many elements).
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `compound_mass.ues` | 13 bodies without gravity: one box, two cubes side by side and in one place, an L of two boxes (also with each box turned, and with `mass=10`), a dumbbell of two balls and a capsule, a cube 30 cm off the origin, a cube scaled 2, a convex cube, a ball, a capsule, a shape attached to another | the mass is (total volume / 1000 cm³)^0.75: two 40 cm cubes 38.05 kg, not 2 × 22.63; overlapping shapes count twice; scale counts; the centre of mass is the volumes' centroid; the inertia is the mass times the volume-weighted inertia of a unit mass, the shapes' summed by the parallel-axis rule, kept as principal moments about principal axes (`GetMassSpaceLocal` turns with them); `mass=` scales the inertia with it |
+| `compound_l.ues` | an L of an 80 × 20 × 20 bar and a 20 × 20 × 60 post: dropped flat and turned, thrown up spinning, stood on its post, spinning in free flight | free flight turns about the centre of mass at the angular velocity given, with no gyroscopic torque: `Free` matches to 0.0001 cm until it lands |
+| `compound_dumbbell.ues` | two 20 cm balls joined by a capsule: dropped level and tilted, rolled across and slid along its bar, stood on one ball | it lands, rolls and tips over like the bodies of one shape |
+| `compound_offset.ues` | a cube 30 cm off its actor's origin: dropped, turned, spinning in free flight, tilted on its edge; a ball 40 cm above its origin, rolled | the body turns about the cube's centre, the origin circling round it; `GetMassSpaceLocal` is the cube's centre |
+| `compound_hammer.ues` | a 60 cm handle with a heavy head on top stood tilted 5° on its handle's edge (about either axis), on a capsule handle, dropped turned, and lying on the floor hit by a ball | the hammers on a box handle fall asleep in frame 13 standing tilted, their centre of mass still moving 2.46 cm/s: bodies sleep below 2.5 cm/s (the default material's `SleepLinearVelocityThreshold` is 1) |
+| `compound_stack.ues` | tables of a top on four legs stacked two high, a cube on a table, two Ls crossed, a table dropped onto a table | stacks of compound bodies rest, each leg a contact of its own |
+
 ### Characters and simulated bodies
 
 Stock `ACharacter`s (capsule 20×50, 100 kg) and simulated boxes and balls on a floor. Every lane
@@ -455,6 +491,12 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/push_walk.ues` | 1224 cm | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 6.1); boxes, once pushed hard, tip and tumble differently (open difference 11): `BoxM5` 0.31 (`_B` 1053), `BoxM50` 12.1 (`_B` 74.7), `BoxD` 74.9 (`_B` 334), `BoxM200` 102 (`_B` 398), `BoxM1000` 122, `Slow` 17.7 (`_B` 119), `Tall` 22.8 (`_B` 365), `Fast` 85.2 (`_B` 1224) |
 | `probes/push_props.ues` | 1360 cm | `NoPhys`, `Init0` match; `Push0` 0.24; `ZOffTop` 0.85, `ZOff` 7.7; the others are `BoxD` with another push and tumble alike (open difference 11): characters 20–75, boxes 83–1360 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
+| `probes/compound_mass.ues` | 0 | none |
+| `probes/compound_l.ues` | 317 cm | `Free` 0.0001 cm in free flight, 317 cm after it lands spinning at 120 deg/s; `Flat` 0.13, `Post` 1.7; `Tilt` 26, `Spin` 35 (landing on an edge or corner while turning: open difference 5) |
+| `probes/compound_dumbbell.ues` | 3.84 cm | every lane 2.1 cm or less (`Slide`; `Drop` 0.0004), a ball of `Tilt` 3.8 |
+| `probes/compound_offset.ues` | 62.1 cm | `Box`, `Ball`, `Turned` 1.1 cm or less, `Edge` 2.0; `Free` 0.0001 in free flight, 62 after landing spinning (open difference 5) |
+| `probes/compound_hammer.ues` | 159 cm | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 139: it tips a little slower in its first frame here and falls asleep standing, where Unreal's tips over |
+| `probes/compound_stack.ues` | 21.9 cm | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
 | `probes/push_drop.ues` | 46.4 cm | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |

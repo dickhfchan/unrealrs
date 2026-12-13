@@ -1,0 +1,17 @@
+# Recorder only (unrealrs has no meshes): the engine's cone (/Engine/BasicShapes/Cone),
+# whose simple collision is four convex hulls, as simulated bodies, exported with
+# `export` as compound bodies (a bare `spawn ... physics=true` and an `add` per hull).
+# conformance/unreal/export/check.sh runs the exported scene in unrealrs and compares.
+set kill_z=-1000
+spawn StaticMeshActor Floor mesh=/Engine/BasicShapes/Cube.Cube loc=0,0,-50 scale=40,40,1 collision=block
+spawn StaticMeshActor Upright mesh=/Engine/BasicShapes/Cone.Cone loc=-600,-600,80 collision=block physics=true
+spawn StaticMeshActor Tilted mesh=/Engine/BasicShapes/Cone.Cone loc=-200,-600,120 rot=30,0,20 collision=block physics=true
+spawn StaticMeshActor Side mesh=/Engine/BasicShapes/Cone.Cone loc=200,-600,60 rot=90,0,0 collision=block physics=true
+spawn StaticMeshActor Small mesh=/Engine/BasicShapes/Cone.Cone loc=600,-600,100 scale=0.5 collision=block physics=true
+spawn StaticMeshActor Rolled mesh=/Engine/BasicShapes/Cone.Cone loc=-200,200,50 rot=90,0,0 collision=block physics=true
+spawn StaticMeshActor Leaning mesh=/Engine/BasicShapes/Cone.Cone loc=-600,200,200 rot=0,0,60 collision=block physics=true
+spawn StaticMeshActor Thrown mesh=/Engine/BasicShapes/Cone.Cone loc=0,200,150 rot=0,0,45 collision=block physics=true
+spawn StaticMeshActor Crate mesh=/Engine/BasicShapes/Cube.Cube loc=400,200,50.01 collision=block physics=true
+spawn StaticMeshActor OnCrate mesh=/Engine/BasicShapes/Cone.Cone loc=400,200,150.02 collision=block physics=true
+export
+run 180
