@@ -1454,6 +1454,7 @@ impl NetSession {
         for line in logs {
             server.log(line);
         }
+        prune(server);
         for a in server.net.actors.values_mut() {
             a.flush = false;
         }
@@ -1489,6 +1490,8 @@ impl NetSession {
                 );
             }
         }
+        prune(&mut client.world);
+        client.actors.retain(|_, id| client.world.is_valid(*id));
         client.up.resolve(now, self.conditions.latency);
         client.up.flush(now, &self.conditions, &mut self.rng);
     }
@@ -1620,6 +1623,20 @@ fn receive_movement(world: &mut World, id: ActorId, m: Movement, smoothing: f64)
             offset,
             received,
         });
+    }
+}
+
+/// Forgets the replication state of destroyed actors.
+fn prune(world: &mut World) {
+    let stale: Vec<ActorId> = world
+        .net
+        .actors
+        .keys()
+        .copied()
+        .filter(|&id| !world.is_valid(id))
+        .collect();
+    for id in stale {
+        world.net.actors.remove(&id);
     }
 }
 
