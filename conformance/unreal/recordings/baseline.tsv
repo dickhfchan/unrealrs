@@ -11,6 +11,7 @@ probe/blocked_repeat	0.8070	2
 probe/blocked_walk	0.8070	25
 probe/braking_friction	0.0021	0
 probe/braking_stop	0.0001	0
+probe/camera_arm	0.0000	0
 probe/character_block	0.0140	1
 probe/compound_dumbbell	4.4621	0
 probe/compound_hammer	87.5849	0
@@ -31,6 +32,8 @@ probe/floor_band_top	0.2500	0
 probe/floor_band_walk	0.0000	0
 probe/floor_band	0.0000	0
 probe/floor_reach	0.0000	0
+probe/input_controller	0.0001	0
+probe/input_look	0.0001	0
 probe/joint_break	6.8686	0
 probe/joint_chain	2.4119	0
 probe/joint_door	35.6978	0

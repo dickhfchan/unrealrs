@@ -1,0 +1,15 @@
+# Look input on player-controlled characters (one local player each). Look:
+# look=2,1 each frame (AddControllerYawInput, AddControllerPitchInput), then
+# none; LookMove: looking and moving forward at once. NoYaw: control yaw 60
+# with bUseControllerRotationYaw off, so the pawn keeps its yaw.
+set kill_z=-100000
+spawn Actor Floor loc=0,0,-50 box=6000,6000,50 collision=block
+spawn Pawn Look loc=0,2000,90.15 capsule=34,88 collision=block walk=0,0 player=true
+spawn Pawn LookMove loc=0,3000,90.15 capsule=34,88 collision=block walk=0,0 player=true
+spawn Pawn NoYaw loc=0,4000,90.15 capsule=34,88 collision=block walk=0,0 player=true bUseControllerRotationYaw=false
+input Look look=2,1
+input LookMove look=1.5,0 move=0,1
+input NoYaw control=0,60,0
+run 60
+input Look look=0,0
+run 30

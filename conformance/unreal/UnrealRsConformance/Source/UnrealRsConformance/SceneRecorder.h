@@ -132,6 +132,21 @@ private:
 	bool Impulse(const TArray<FString>& Tokens);
 	/** Logs each controlled character's control rotation (LogUnrealRsMotion). */
 	void LogControllers();
+	/** Input and cameras (SceneRecorderInput.cpp): pawn flags on spawn, `input ... move= look=`
+	 * held each frame for a player=true character, `camera <Actor> [Name] ...`, and the
+	 * players' views logged each frame. */
+	static bool IsPawnProperty(const FString& Key);
+	static bool SetPawnProperty(class APawn* Pawn, const FString& Key, const FString& Value);
+	bool HoldInput(const FString& Name, const FString& Key, const FString& Value);
+	void ApplyHeldInput(const FString& Name, ACharacter* Character);
+	bool Camera(const TArray<FString>& Tokens);
+	void LogViews();
+	struct FHeldInput
+	{
+		FVector2D Move = FVector2D::ZeroVector;
+		FVector2D Look = FVector2D::ZeroVector;
+	};
+	TMap<FString, FHeldInput> HeldInputs;
 	UFUNCTION()
 	void OnTakeAnyDamage(AActor* DamagedActor, float Damage, const class UDamageType* DamageType,
 		class AController* InstigatedBy, AActor* DamageCauser);

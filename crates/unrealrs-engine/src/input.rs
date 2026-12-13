@@ -259,7 +259,9 @@ pub enum PawnCommand {
     /// `AddMovementInput` along the control rotation's yaw: the value's Y
     /// forward, its X right (the templates' `IA_Move`).
     Move,
-    /// `AddControllerYawInput(X)` and `AddControllerPitchInput(Y)`, degrees.
+    /// `AddControllerYawInput(X)` and `AddControllerPitchInput(Y)`: X turns
+    /// right 2.5 degrees a unit, Y turns down 2.5 degrees a unit (see
+    /// `INPUT_YAW_SCALE`).
     Look,
     /// `ACharacter::Jump`: jumps from the ground while held.
     Jump,
@@ -580,6 +582,14 @@ fn mapping_state(
     best
 }
 
+/// Degrees of yaw per unit of `AddControllerYawInput`, and of pitch per
+/// unit of `AddControllerPitchInput` (observed in UE 5.8.4,
+/// `input_look.ues`: look=2,1 turns the control rotation 5 degrees right and
+/// 2.5 down a frame; the deprecated `InputYawScale` and `InputPitchScale`
+/// defaults, still applied).
+pub const INPUT_YAW_SCALE: f64 = 2.5;
+pub const INPUT_PITCH_SCALE: f64 = -2.5;
+
 /// `ViewPitchMin` and `ViewPitchMax` of `APlayerCameraManager` (documented defaults).
 pub const VIEW_PITCH_LIMIT: f64 = 89.9;
 
@@ -634,10 +644,15 @@ impl PlayerController {
         moves = moves + self.held_move;
         look.0 += self.held_look.x;
         look.1 += self.held_look.y;
-        // AddYawInput / AddPitchInput, then the camera manager's pitch limits.
+        // Movement goes along the control yaw as it was before this frame's
+        // look input turns it (UE 5.8.4, `input_look.ues` `LookMove`).
+        let move_yaw = self.control_rotation.yaw;
+        // AddYawInput / AddPitchInput, scaled by InputYawScale and
+        // InputPitchScale (2.5 and -2.5 in UE 5.8.4, `input_look.ues`), then
+        // the camera manager's pitch limits.
         let mut control = self.control_rotation;
-        control.yaw = Rotator::normalize_axis(control.yaw + look.0);
-        control.pitch = (Rotator::normalize_axis(control.pitch) + look.1)
+        control.yaw = Rotator::normalize_axis(control.yaw + look.0 * INPUT_YAW_SCALE);
+        control.pitch = (Rotator::normalize_axis(control.pitch) + look.1 * INPUT_PITCH_SCALE)
             .clamp(-VIEW_PITCH_LIMIT, VIEW_PITCH_LIMIT);
         self.control_rotation = control;
         self.blend_elapsed += dt;
@@ -646,7 +661,7 @@ impl PlayerController {
         };
         let crouch = self.crouch.take();
         let jump = self.jump_held;
-        let (forward, right) = yaw_axes(control.yaw);
+        let (forward, right) = yaw_axes(move_yaw);
         let world_move = forward * moves.y + right * moves.x;
         let mut face = None;
         if let Some(movement) = world.component_mut::<CharacterMovementComponent>(pawn) {
@@ -775,9 +790,15 @@ pub fn install_defaults(world: &mut World, pc: ActorId) {
             modifiers,
             triggers: Vec::new(),
         };
-        // Arrow keys turn at 120 deg/s, the mouse at 0.2 deg per pixel.
-        let turn = InputModifier::Scalar(Vector::new(2.0, 2.0, 2.0));
-        let mouse = InputModifier::Scalar(Vector::new(0.2, 0.2, 0.2));
+        // Arrow keys turn 2 degrees a frame (0.8 * 2.5), the mouse 0.2 degrees
+        // per unit; up (Y) is negated, as pitch input turns down.
+        let turn = InputModifier::Scalar(Vector::new(0.8, 0.8, 0.8));
+        let mouse = InputModifier::Scalar(Vector::new(0.08, 0.08, 0.08));
+        let negate_y = InputModifier::Negate {
+            x: false,
+            y: true,
+            z: false,
+        };
         for mapping in [
             map("W", "IA_Move", vec![InputModifier::SwizzleYXZ]),
             map("S", "IA_Move", vec![InputModifier::SwizzleYXZ, negate]),
@@ -785,13 +806,13 @@ pub fn install_defaults(world: &mut World, pc: ActorId) {
             map("A", "IA_Move", vec![negate]),
             map("Right", "IA_Look", vec![turn]),
             map("Left", "IA_Look", vec![negate, turn]),
-            map("Up", "IA_Look", vec![InputModifier::SwizzleYXZ, turn]),
             map(
-                "Down",
+                "Up",
                 "IA_Look",
                 vec![InputModifier::SwizzleYXZ, negate, turn],
             ),
-            map("Mouse2D", "IA_Look", vec![mouse]),
+            map("Down", "IA_Look", vec![InputModifier::SwizzleYXZ, turn]),
+            map("Mouse2D", "IA_Look", vec![negate_y, mouse]),
             map("SpaceBar", "IA_Jump", vec![]),
             map("C", "IA_Crouch", vec![]),
         ] {

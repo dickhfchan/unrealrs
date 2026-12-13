@@ -1,0 +1,23 @@
+# Player controllers driving characters (one local player each), as the UE
+# templates' Move and Look actions do. Y90: control yaw 90 turns the pawn
+# (bUseControllerRotationYaw, on by default). MoveF: control yaw 30 and
+# move=0,1 (AddMovementInput forward along the control yaw); Walk: the same
+# direction by the scripted walk (AddMovementInput with bForce, no
+# controller). Orient: move right with bOrientRotationToMovement and the
+# controller's yaw not used; Both: both flags on. (Unreal makes at most four
+# local players: input_look.ues has the rest.)
+set kill_z=-100000
+spawn Actor Floor loc=0,0,-50 box=6000,6000,50 collision=block
+spawn Pawn Y90 loc=0,-3000,90.15 capsule=34,88 collision=block walk=0,0 player=true
+spawn Pawn MoveF loc=0,-2000,90.15 capsule=34,88 collision=block walk=0,0 player=true
+spawn Pawn Walk loc=0,-1000,90.15 capsule=34,88 collision=block walk=0.8660254,0.5
+spawn Pawn Orient loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 player=true bUseControllerRotationYaw=false bOrientRotationToMovement=true
+spawn Pawn Both loc=0,1000,90.15 capsule=34,88 collision=block walk=0,0 player=true bOrientRotationToMovement=true
+input Y90 control=0,90,0
+input MoveF control=0,30,0 move=0,1
+input Orient move=1,0
+input Both control=0,45,0 move=1,0
+run 60
+input MoveF move=0,0
+input Orient move=0,0
+run 30

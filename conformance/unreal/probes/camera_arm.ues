@@ -1,0 +1,30 @@
+# Spring arms and cameras on characters (Ctl player-controlled). Near: a 300 cm arm
+# 50 cm up, held back along the pawn's facing into a wall 200 cm behind it
+# (pulled in by the probe). Free: no wall, socket and target offsets. Ctl:
+# the arm turned by the control rotation (pitch -30, yaw 45) over a low wall.
+# Mover: walking away from a wall with its arm reaching back into it, so the
+# arm lengthens as it goes. Thin: probe 4 cm, collision test off on Off. Fixed:
+# a camera on a plain actor, no arm, with its own offset, rotation and FOV.
+set kill_z=-100000
+spawn Actor Floor loc=0,0,-50 box=6000,6000,50 collision=block
+spawn Actor WallNear loc=-200,-3000,150 box=10,500,150 collision=block
+spawn Pawn Near loc=0,-3000,90.15 capsule=34,88 collision=block walk=0,0
+camera Near arm=300 loc=0,0,50
+spawn Pawn Free loc=0,-2000,90.15 capsule=34,88 collision=block walk=0,0
+camera Free arm=300 loc=0,0,50 socket=0,50,30 target=0,0,20
+spawn Actor WallCtl loc=-120,-1000,100 box=10,400,100 collision=block
+spawn Pawn Ctl loc=0,-1000,90.15 capsule=34,88 collision=block walk=0,0 player=true
+camera Ctl arm=250 pawncontrol=true
+input Ctl control=-30,45,0
+spawn Actor WallMover loc=-150,0,150 box=10,500,150 collision=block
+spawn Pawn Mover loc=0,0,90.15 capsule=34,88 collision=block walk=1,0
+camera Mover arm=400 loc=0,0,40
+spawn Actor WallThin loc=-150,1000,150 box=10,500,150 collision=block
+spawn Pawn Thin loc=0,1000,90.15 capsule=34,88 collision=block walk=0,0
+camera Thin arm=300 probe=4
+spawn Pawn Off loc=0,2000,90.15 capsule=34,88 collision=block walk=0,0
+camera Off arm=300 collision=false
+spawn Actor WallOff loc=-150,2000,150 box=10,500,150 collision=block
+spawn Actor Fixed loc=500,3000,300 box=20,20,20 collision=block
+camera Fixed Cam loc=10,20,30 rot=-10,90,0 fov=60
+run 60

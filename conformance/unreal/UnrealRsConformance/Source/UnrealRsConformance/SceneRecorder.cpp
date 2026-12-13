@@ -186,6 +186,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 			}
 		}
 		LogControllers();
+		LogViews();
 	}
 	if (FramesLeft == 0 && !RunCommandsUntilFrames())
 	{
@@ -209,6 +210,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 			continue;
 		}
 		Character->AddMovementInput(Walker.WalkInput, 1.0f, true);
+		ApplyHeldInput(Pair.Key, Character);
 		if (Walker.bCrouch)
 		{
 			Character->Crouch();
@@ -360,7 +362,12 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 		StartPendingBodies();
 		return ExportWorld();
 	}
-	if (Command == TEXT("gamemode") || Command == TEXT("trace") || Command == TEXT("dump"))
+	if (Command == TEXT("camera"))
+	{
+		return Camera(Tokens);
+	}
+	if (Command == TEXT("gamemode") || Command == TEXT("trace") || Command == TEXT("dump") ||
+		Command == TEXT("hud") || Command == TEXT("view"))
 	{
 		// These move nothing; `gamemode` would add framework actors the recorder does not
 		// model, so leave them out of comparisons (`unrealrs compare --ignore`).
@@ -517,6 +524,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	// (SetCollisionObjectType), its responses kept.
 	FString ObjectType;
 	TArray<TPair<FString, FString>> MovementProps;
+	TArray<TPair<FString, FString>> PawnProps;
 	TArray<TPair<FString, FString>> VolumeProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
@@ -561,6 +569,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("player")) { bPlayer = Value == TEXT("true"); bOk = bPlayer || Value == TEXT("false"); }
 		else if (Key == TEXT("object")) { ObjectType = Value; }
 		else if (Key == TEXT("bCanBeDamaged")) { bDamageable = Value == TEXT("true"); bOk = bDamageable || Value == TEXT("false"); }
+		else if (IsPawnProperty(Key)) { PawnProps.Emplace(Key, Value); }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
 		{
 			// A character movement property by its Unreal name, such as MaxAcceleration.
@@ -611,7 +620,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: angvel=, mass=, friction=, restitution=, damping= and angdamping= need physics=true"));
 		return false;
 	}
-	if ((MovementProps.Num() > 0 || bAI || bPlayer) && !(Class == TEXT("Pawn") && bHasWalk))
+	if ((MovementProps.Num() > 0 || PawnProps.Num() > 0 || bAI || bPlayer) && !(Class == TEXT("Pawn") && bHasWalk))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: movement properties need a walking Pawn"));
 		return false;
@@ -655,6 +664,13 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			if (!SetMovementProperty(Movement, Prop.Key, Prop.Value))
 			{
 				UE_LOG(LogUnrealRs, Error, TEXT("spawn: cannot set %s=%s"), *Prop.Key, *Prop.Value);
+				return false;
+			}
+		}
+		for (const TPair<FString, FString>& Prop : PawnProps)
+		{
+			if (!SetPawnProperty(Character, Prop.Key, Prop.Value))
+			{
 				return false;
 			}
 		}
@@ -1332,7 +1348,7 @@ bool ASceneRecorder::Input(const TArray<FString>& Tokens)
 			}
 			Controller->SetControlRotation(FRotator(R.X, R.Y, R.Z));
 		}
-		else
+		else if (!HoldInput(Tokens[1], Key, Value))
 		{
 			return false;
 		}
