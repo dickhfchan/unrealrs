@@ -35,11 +35,11 @@ probe/floor_band_top	0.2500	0
 probe/floor_band_walk	0.0000	0
 probe/floor_band	0.0000	0
 probe/floor_reach	0.0000	0
-probe/input_controller	0.0001	0
-probe/input_look	0.0001	0
 probe/framework_auto	0	0
 probe/framework_match	0	0
 probe/gameplay_tags	0	0
+probe/input_controller	0.0001	0
+probe/input_look	0.0001	0
 probe/joint_break	6.8686	0
 probe/joint_chain	2.4119	0
 probe/joint_door	35.6978	0
@@ -111,7 +111,7 @@ probe/rigid_land_air2	3.2916	0
 probe/rigid_land_air3	0.0279	0
 probe/rigid_land_air4	0.0007	0
 probe/rigid_land_flat	1.7737	0
-probe/rigid_ledge	18.2029	0
+probe/rigid_ledge	13.5738	0
 probe/rigid_pairs	1.3483	0
 probe/rigid_spheres	0.6631	0
 probe/rigid_spin_land	4.8870	0

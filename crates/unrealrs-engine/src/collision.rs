@@ -1204,13 +1204,21 @@ impl Solid {
         let mine_dot = -mine_normal.dot(n);
         let theirs_dot = theirs_normal.dot(n);
         const FACE: f64 = 1.0 - 1e-9;
+        const NEAR_FACE: f64 = 1.0 - 1e-6;
         let mut points: Vec<(Vector, f64)> = Vec::new();
         // Face to face, the larger face is the reference and the smaller
         // one's corners the points, in that face's own order, whichever body
         // is which (UE 5.8.4, `rigid_fric_flat.ues` `F0`: a box landing flat
         // on a slab spawned before it turns as it does landing on the floor).
         let mine_larger = mine_dot >= FACE && area(&mine_poly) > area(&theirs_poly) * (1.0 + 1e-9);
-        if theirs_dot >= FACE && theirs_dot + 1e-6 >= mine_dot && !mine_larger {
+        // An edge resting across a face, the edge's own faces turned off it
+        // by a hair, touches the face along the edge's length: the face is
+        // the reference (UE 5.8.4, `rigid_ledge.ues` `O35`: a box tipping
+        // over a ledge, rolled 0.01 degrees, pivots on both ends of the
+        // ledge's edge and falls straight off).
+        let theirs_ref = theirs_dot >= FACE && theirs_dot + 1e-6 >= mine_dot && !mine_larger
+            || mine_dot < NEAR_FACE && theirs_dot >= NEAR_FACE;
+        if theirs_ref {
             // Their face is the reference: my face clipped to it.
             // Depth measured square to their face: a huge floor's far corner
             // is no reference along a normal tilted by a hair.
@@ -1218,7 +1226,7 @@ impl Solid {
             for p in clip_to_face(&mine_poly, &theirs_poly, n) {
                 points.push((p, (plane - p.dot(theirs_normal)) / theirs_dot));
             }
-        } else if mine_dot >= FACE {
+        } else if mine_dot >= NEAR_FACE {
             // My face is the reference: their face clipped to mine, each
             // point then on my face.
             let plane = plane_of(&mine_poly, mine_normal);
@@ -1227,9 +1235,18 @@ impl Solid {
                 points.push((q - n * d, d));
             }
         } else {
-            // Edge on edge: the closest points of my edge nearest to theirs.
-            let (p, _) = closest_between(&mine_poly, &theirs_poly, n);
-            return single(p);
+            // Edge on edge: the closest points of my edge nearest to theirs;
+            // two edges lying along each other touch at both ends of their
+            // overlap.
+            let ends = edge_contacts(&mine_poly, &theirs_poly);
+            let p = ends[0];
+            return Some(Manifold {
+                normal: n,
+                points: ends
+                    .into_iter()
+                    .map(|q| (q, depth - (q - p).dot(n)))
+                    .collect(),
+            });
         }
         // A hull's face nearest square to the normal can be one small facet
         // of many nearly flat ones (the engine's cone, whose base is split in
@@ -1508,22 +1525,52 @@ fn clip_to_face(poly: &[Vector], face: &[Vector], n: Vector) -> Vec<Vector> {
     out
 }
 
-/// The closest points of two faces' boundaries, the first on `a`: for two
-/// crossing edges, where they cross.
-fn closest_between(a: &[Vector], b: &[Vector], _n: Vector) -> (Vector, Vector) {
-    let mut best = (a[0], b[0], f64::MAX);
+/// How nearly parallel (the sine of the angle between them) two edges must
+/// lie to touch along their overlap rather than at one point.
+const PARALLEL_EDGES: f64 = 1e-3;
+
+/// Where my face's boundary touches theirs: the point of my edge closest to
+/// theirs, or, where the two closest edges lie along each other, the two
+/// ends of their overlap on my edge (the closest first).
+///
+/// UE 5.8.4 (`rigid_ledge.ues` `O35`): a box tipping over a ledge's edge,
+/// its own bottom edge along the ledge's, pivots on both ends of that edge
+/// and falls straight off, never turning in yaw.
+fn edge_contacts(a: &[Vector], b: &[Vector]) -> Vec<Vector> {
+    let mut best = (0, 0, a[0], f64::MAX);
     for i in 0..a.len() {
         let (a0, a1) = (a[i], a[(i + 1) % a.len()]);
         for j in 0..b.len() {
             let (b0, b1) = (b[j], b[(j + 1) % b.len()]);
             let (p, q) = segment_closest(a0, a1, b0, b1);
             let d = (p - q).size();
-            if d < best.2 {
-                best = (p, q, d);
+            if d < best.3 {
+                best = (i, j, p, d);
             }
         }
     }
-    (best.0, best.1)
+    let (i, j, p, _) = best;
+    let (a0, a1) = (a[i], a[(i + 1) % a.len()]);
+    let (b0, b1) = (b[j], b[(j + 1) % b.len()]);
+    let (da, db) = (a1 - a0, b1 - b0);
+    let (la, lb) = (da.size(), db.size());
+    if la < 1e-9 || lb < 1e-9 || da.cross(db).size() > PARALLEL_EDGES * la * lb {
+        return vec![p];
+    }
+    // The overlap along my edge: their ends projected onto it.
+    let u = da * (1.0 / la);
+    let (s0, s1) = ((b0 - a0).dot(u), (b1 - a0).dot(u));
+    let lo = s0.min(s1).max(0.0);
+    let hi = s0.max(s1).min(la);
+    if hi - lo < 1e-6 {
+        return vec![p];
+    }
+    let (e0, e1) = (a0 + u * lo, a0 + u * hi);
+    if (e1 - p).size() < (e0 - p).size() {
+        vec![e1, e0]
+    } else {
+        vec![e0, e1]
+    }
 }
 
 fn segment_closest(p1: Vector, q1: Vector, p2: Vector, q2: Vector) -> (Vector, Vector) {
@@ -2149,6 +2196,11 @@ mod tests {
 #[cfg(test)]
 mod hull_tests {
     use super::*;
+    use unrealrs_core::Rotator;
+
+    fn at(shape: Shape, loc: Vector, rot: Rotator) -> Solid {
+        Solid::new(&shape, &Transform::new(rot, loc, Vector::ONE))
+    }
 
     #[test]
     fn a_hull_keeps_only_its_corners_and_measures_its_volume() {
@@ -2280,5 +2332,50 @@ mod hull_tests {
             .translated(Vector::new(0.0, 0.0, 3.5))
             .manifold(&floor(), 3.0)
             .is_none());
+    }
+
+    #[test]
+    fn a_box_tipping_over_an_edge_rests_on_both_ends_of_it() {
+        // `rigid_ledge.ues` `O35` in its third frame: a ledge whose top edge
+        // runs along y, and a 40 cm box overhanging it by 15, pitched
+        // forward 1.35 degrees and rolled by a hair, so the nearest axis is
+        // the two edges' cross product: it touches the edge at both its
+        // sides, not at one corner.
+        let ledge = at(
+            Shape::Box {
+                half_extent: Vector::new(200.0, 4000.0, 50.0),
+            },
+            Vector::new(-6000.0, -3000.0, 50.0),
+            Rotator::ZERO,
+        );
+        let cube = at(
+            Shape::Box {
+                half_extent: Vector::new(20.0, 20.0, 20.0),
+            },
+            Vector::new(-5785.0, -4800.0, 119.68),
+            Rotator::new(-1.35, 0.003, 0.0107),
+        );
+        let m = cube.manifold(&ledge, 3.0).unwrap();
+        let ys: Vec<f64> = m.points.iter().map(|p| p.0.y).collect();
+        assert!(ys.iter().any(|y| *y < -4819.9), "{m:?}");
+        assert!(ys.iter().any(|y| *y > -4780.1), "{m:?}");
+    }
+
+    #[test]
+    fn parallel_edges_touch_along_their_overlap() {
+        let a = [
+            Vector::new(0.0, -20.0, 0.0),
+            Vector::new(0.0, 20.0, 0.0),
+            Vector::new(-5.0, 20.0, 5.0),
+        ];
+        let b = [
+            Vector::new(0.0, -100.0, 0.0),
+            Vector::new(0.0, 10.0, 0.0),
+            Vector::new(5.0, 10.0, -5.0),
+        ];
+        let ends = edge_contacts(&a, &b);
+        assert_eq!(ends.len(), 2, "{ends:?}");
+        assert!(ends.iter().any(|p| (p.y + 20.0).abs() < 1e-9), "{ends:?}");
+        assert!(ends.iter().any(|p| (p.y - 10.0).abs() < 1e-9), "{ends:?}");
     }
 }
