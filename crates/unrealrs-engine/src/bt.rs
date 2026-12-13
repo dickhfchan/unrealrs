@@ -145,6 +145,21 @@ pub enum DecoratorKind {
     ForceSuccess,
     /// `BTDecorator_IsAtLocation`: within `radius` cm of a blackboard location or actor.
     IsAtLocation { key: String, radius: f64 },
+    /// `BTDecorator_CompareBBEntries`: whether two keys hold the same value
+    /// (`equal`, Is Equal To) or not (Is Not Equal To). Keys of different
+    /// types never hold the same value.
+    CompareKeys { a: String, b: String, equal: bool },
+}
+
+impl DecoratorKind {
+    /// The blackboard keys an observer abort on this decorator watches.
+    fn observed_keys(&self) -> Vec<&str> {
+        match self {
+            DecoratorKind::Blackboard { key, .. } => vec![key.as_str()],
+            DecoratorKind::CompareKeys { a, b, .. } => vec![a.as_str(), b.as_str()],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// A decorator on a node.
@@ -365,6 +380,7 @@ macro_rules! tree_help {
             [abort=none|self|lower|both] [notify=result|value] [inverse=true]
         @cooldown <s> [abort=..]   @loop <n>|forever [timeout=<s>]   @timelimit <s>
         @forcesuccess              @atlocation <Key> [radius=<cm>] [inverse=true]
+        @compare <KeyA> ==|!= <KeyB> [abort=..] [inverse=true]   Compare BBEntries
       +<service> likewise, [interval=<s>] [deviation=<s>] [onstart=true] [name=]:
         +focus <Key>     +log     +service <RustService>
 "
@@ -534,6 +550,14 @@ fn parse_decorator(text: &str) -> Result<Decorator, String> {
         }
         "timelimit" => DecoratorKind::TimeLimit(num("@timelimit", one("a time")?)?),
         "forcesuccess" if rest.is_empty() => DecoratorKind::ForceSuccess,
+        "compare" => match rest {
+            [a, op @ ("==" | "!="), b] => DecoratorKind::CompareKeys {
+                a: a.to_string(),
+                b: b.to_string(),
+                equal: *op == "==",
+            },
+            _ => return Err("@compare: expected <KeyA> ==|!= <KeyB>".into()),
+        },
         "atlocation" => DecoratorKind::IsAtLocation {
             key: one("a key")?.to_string(),
             radius,
@@ -995,6 +1019,13 @@ impl Exec<'_> {
                     Some(goal) => Vector::dist(self.world.location(self.pawn), goal) <= *radius,
                     None => false,
                 }
+            }
+            DecoratorKind::CompareKeys { a, b, equal } => {
+                let same = match (self.value(a), self.value(b)) {
+                    (Some(x), Some(y)) => x == y,
+                    _ => false,
+                };
+                same == *equal
             }
             DecoratorKind::Loop { .. }
             | DecoratorKind::TimeLimit(_)
@@ -1485,7 +1516,7 @@ impl Exec<'_> {
                     let sibling = self.tree.nodes[frame_node].children[i];
                     let watched = self.tree.nodes[sibling].decorators.iter().any(|d| {
                         d.abort.aborts_lower()
-                            && matches!(&d.kind, DecoratorKind::Blackboard { key, .. } if key_changed(self, key))
+                            && d.kind.observed_keys().iter().any(|k| key_changed(self, k))
                     });
                     if watched && self.condition(sibling) {
                         flow.pending = None;
@@ -1505,20 +1536,21 @@ impl Exec<'_> {
             let mut fails = false;
             let mut restarts = false;
             for (i, d) in decorators.iter().enumerate() {
-                let DecoratorKind::Blackboard {
-                    key,
-                    on_value_change,
-                    ..
-                } = &d.kind
-                else {
-                    continue;
-                };
-                if !d.abort.aborts_self() || !key_changed(self, key) {
+                if !d.abort.aborts_self()
+                    || !d.kind.observed_keys().iter().any(|k| key_changed(self, k))
+                {
                     continue;
                 }
+                let on_value_change = matches!(
+                    d.kind,
+                    DecoratorKind::Blackboard {
+                        on_value_change: true,
+                        ..
+                    }
+                );
                 if !self.decorator_ok(frame_node, i) {
                     fails = true;
-                } else if *on_value_change {
+                } else if on_value_change {
                     restarts = true;
                 }
             }
@@ -1636,6 +1668,7 @@ impl Exec<'_> {
     /// Ticks the running task, and the background branches' tasks; what
     /// finishes is carried on with on the next tick.
     fn tick_tasks(&mut self, flow: &mut Flow, dt: f64, finish: &mut Option<bool>) {
+        let mut parallel_done = None;
         for depth in 0..flow.stack.len() {
             let Some(mut bg) = flow.stack[depth].background.take() else {
                 continue;
@@ -1644,10 +1677,15 @@ impl Exec<'_> {
             let bg_finished = bg.done.is_some() || (bg.stack.is_empty() && !bg.looping);
             flow.stack[depth].background = Some(bg);
             if bg_finished && depth + 1 == flow.stack.len() && flow.pending.is_none() {
-                if let Some(r) = flow.stack[depth].main_result {
-                    flow.pending = Some((self.tick + 1, Step::Done(r)));
-                }
+                parallel_done = flow.stack[depth].main_result;
             }
+        }
+        // A delayed parallel whose background branch has now finished ends
+        // in this same tick (UE 5.8.4, `ai_bt_aborts.ues`: the node after it
+        // runs in the tick the background's last task is done with).
+        if let Some(r) = parallel_done {
+            self.run(flow, Step::Done(r));
+            return;
         }
         let Some(top) = flow.stack.last_mut() else {
             return;

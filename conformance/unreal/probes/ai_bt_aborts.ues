@@ -1,0 +1,79 @@
+# Probe: behaviour tree observer aborts LowerPriority alone and Self alone, a
+# Compare BBEntries decorator (key against key) aborting both ways, and simple
+# parallels nested in simple parallels (immediate and delayed finish).
+# Times are not whole numbers of 1/60 s frames, so that no wait ends on a tie.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Pawn Lower loc=-1000,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Self loc=-1000,-500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Cmp loc=-1000,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Nest loc=-1000,500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+blackboard BB Alert:bool A:int B:int
+tree Lower blackboard=BB
+selector
+  @blackboard Alert isset abort=lower
+  sequence name=Alarm
+    log name=Alarmed
+    wait 2.03 name=AlarmWait
+  sequence name=Calm
+    log name=Idle
+    wait 1.03 name=IdleWait
+end
+tree Self blackboard=BB
+selector
+  @blackboard Alert isset abort=self
+  sequence name=Alarm
+    log name=Alarmed
+    wait 2.03 name=AlarmWait
+  sequence name=Calm
+    log name=Idle
+    wait 1.03 name=IdleWait
+end
+tree Cmp blackboard=BB
+selector
+  @compare A == B abort=both
+  sequence name=Same
+    log name=SameLog
+    wait 5.03 name=SameWait
+  sequence name=Diff
+    log name=DiffLog
+    wait 5.03 name=DiffWait
+end
+tree Nest blackboard=BB
+sequence
+  parallel name=Outer
+    wait 1.03 name=OuterMain
+    parallel name=Inner
+      wait 0.41 name=InnerMain
+      sequence name=InnerBG
+        log name=Tick
+        wait 0.13 name=TickWait
+  log name=AfterOuter
+  parallel finish=delayed name=Delayed
+    wait 0.22 name=DMain
+    parallel name=Inner2
+      wait 0.35 name=I2Main
+      sequence name=I2BG
+        log name=Tick2
+        wait 0.09 name=Tick2Wait
+  log name=Done
+  wait 0.53 name=Rest
+end
+runtree Lower Lower
+runtree Self Self
+runtree Cmp Cmp
+runtree Nest Nest
+run 30
+bbset Lower Alert true
+bbset Self Alert true
+bbset Cmp A 3
+run 30
+bbset Cmp B 3
+run 40
+bbclear Lower Alert
+bbclear Self Alert
+run 30
+bbset Cmp B 4
+run 30
+bbset Cmp A 4
+run 150
