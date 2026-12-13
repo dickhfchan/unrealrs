@@ -60,6 +60,20 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   --frames` writes the same, and `compare` checks them frame by frame wherever both recordings list
   events, whichever actor of a pair Unreal names first. Events from spawning are not caught: the
   recorder binds to an actor after spawning it.
+- `navmesh min=x,y,z max=x,y,z [AgentRadius=] [AgentHeight=] [AgentMaxStepHeight=] [CellSize=] ...`
+  adds navigation bounds at runtime (`AddNavigationBoundsUpdateRequest`, reached through a subclass,
+  `ConformanceNavigationSystem.h`, since there is no bounds volume to place) and sets those properties on
+  the `ARecastNavMesh`, which `Config/DefaultEngine.ini` makes build at runtime
+  (`RuntimeGeneration=Dynamic`). The recorder waits for the build before frame 1, with projectiles and
+  other non-character movement stopped meanwhile, and writes the built polygons to `<out>.nav`
+  (`tile <i> poly x,y,z ...`); `unrealrs`'s `navdump` prints its own in the same form.
+- `spawn Pawn ... walk= ai=true` possesses the character with an `AConformanceAIController`.
+  `moveto <Pawn> <x,y,z | Actor> [acceptance= overlap= pathfinding= partial= project= strafe=]` calls
+  `MoveToLocation` or `MoveToActor` and `stopmove <Pawn>` `StopMovement`. Frames list
+  `"MoveRequest <Pawn> RequestSuccessful|AlreadyAtGoal|Failed"` and, from `OnMoveCompleted`,
+  `"MoveCompleted <Pawn> Success|Blocked|OffPath|Aborted|Invalid"` as events, and, as `"paths"`, each AI
+  pawn's path points whenever its path changes (`[]` when the move ends). `compare` reports how the
+  paths differ but does not judge them.
 - `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
@@ -220,6 +234,31 @@ height h whose location is z, under water whose top straight above it is at s):
 - Jumping does nothing in water. `TerminalVelocity` clamps only falling (v.z ≥ −terminal), and comes
   from the volume at the location.
 
+### Navigation and AI movement
+
+Floor top at z = 0, characters `capsule=34,88`, navmesh `AgentRadius=34 AgentHeight=176`, other
+navmesh settings stock (cell 19 × 10 cm, tiles of 52 cells, step 35 cm, slope 44°).
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `nav_open.ues` | moves across open floor: default acceptance, 0, 50 and 100 cm with and without stop-on-overlap, a slower character, no strafing, turning round, already at the goal, `stopmove`, a new order mid-move, `pathfinding=false`, a goal 300 cm up | one polygon per tile, the edge 2 cells in from a floor's edge plus the partial cell; paths bend at a tile corner where A* costs each polygon at the middle of the edge it is entered by; the move ends `Success` once the character is within the acceptance radius of the path's end, plus 1.1 × its radius with stop-on-overlap (3.4 + 37.4 cm by default), and it stops dead; a goal too far above the mesh fails (`Invalid`, then `Failed`) |
+| `nav_box.ues` | walking round a 200 cm cube, a long block and a cube turned 45° | corners 52 cm out from the faces (2 eroded cells plus the cell the face is in), cut at 45°; the inside of a hollow box 200 cm tall gets mesh too, as does its top at z = 210 |
+| `nav_lwall.ues` | an L of two walls, the goal behind it, and its mirror image | the path goes round the short arm's end, then the long arm's |
+| `nav_ramp.ues` | up an 18.4° ramp onto a 200 cm platform, onto it from the side, and over a 25 cm step | the ramp and step join the floor; mesh heights are cell-rounded (floor 10, ramp top 210) |
+| `nav_unreachable.ues` | an island 200 cm up, a top reached only by a 50° slope, a pen with no way in, a goal past the bounds | partial paths (allowed by default) end at the nearest point of the polygon nearest the goal and the move ends `Success` there; with `partial=false`, or off the mesh, the request fails |
+| `nav_actor.ues` | `MoveToActor` to a standing character and to one walking away at 200 cm/s | the last segment heads for where the actor is; every 0.5 s a new path is found if it has gone 100 cm from the path's end; bumping into it ends the move `Success` |
+| `nav_actor_goal.ues` | moving to a bare actor, one with an overlapping box (which the mesh leaves out), one 20 cm without stop-on-overlap, and a drone flying away | no radius is added for the goal actor; the pawn faces the actor itself on the last segment |
+| `nav_blocked.ues` | a corridor blocked by a standing character | the mesh ignores characters; ten samples 0.5 s apart all within 10 cm of their centre end the move `Blocked` |
+| `nav_bounds.ues` | bounds ending inside the floor; a goal 30 cm past them | the mesh stops at the cells the bounds touch, not eroded there; the goal is found within the query extent and the path ends at the edge, where the move succeeds |
+
+The controller turns the pawn at the start of each frame toward a focal point 500 cm on along the
+current segment (or the goal actor), from where the pawn began the frame; nothing moves in the frame a
+move is ordered. The path following runs after the character has moved: it moves on to the next point
+once the pawn has passed the current one, then requests a velocity toward it at full speed, or on the
+last segment at the speed that lands on the goal. The character turns its velocity toward the request
+by ground friction, then accelerates toward it by at most `MaxAcceleration`, capped at the requested
+speed.
+
 ## Results against UE 5.8.4
 
 Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
@@ -294,6 +333,15 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `examples/lob.ues` | 0.0001 cm | none |
 | `probes/projectile_settle.ues` | 0.0001 cm | none |
 | `probes/projectile_slide.ues` | 0.0001 cm | none |
+| `probes/nav_open.ues` | 0.0002 cm | none; every path and event in its frame |
+| `probes/nav_box.ues` | 0.0038 cm | none; paths match; one frame of `Hit L Floor` sliding along the block (open difference 6) |
+| `probes/nav_actor.ues` | 0.0001 cm | none; paths and repaths match |
+| `probes/nav_blocked.ues` | 0 | none; `Blocked` in the same frame |
+| `probes/nav_bounds.ues` | 0.0001 cm | none |
+| `probes/nav_actor_goal.ues` | 1.96 cm | 2 (`S3`, following the drone, open difference 9) |
+| `probes/nav_ramp.ues` | 11.1 cm | 1 (`Side`: one corner differs, the path up to 10.5 cm from Unreal's, open difference 9); `Up` and `S` match |
+| `probes/nav_unreachable.ues` | 37.4 cm | 1 (`Climb`, `Part`, `Pen`: paths 18, 9 and 5 cm from Unreal's, open difference 9); `Climb` misses the hits Unreal's makes grazing the slope |
+| `probes/nav_lwall.ues` | 975 cm | 1 (`P` goes round the other end of the L, open difference 9); `Q` matches |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
 the Hero creeping up to the wall and sliding along it, and for the ball's bounces and slide. Jumping
@@ -492,3 +540,18 @@ Open differences:
    delays by a frame the moment it sinks to 0.65 immersed and swims up again, and it then bobs at the
    ledge out of step (19 cm). Swimming down into a wall (`swim_steps.ues` `Dn`) is out by 0.42 cm in
    the frame after it reaches it and steady after. Neither rule is clear from the recordings yet.
+9. **Navigation mesh regions.** The mesh is built as Recast-style meshes are generally described
+   (rasterise, filter, erode, regions, contours, convex polygons), from that description and from the
+   recorder's dumps of Unreal's polygons, not from Recast. Where a tile's walkable area has no holes, or
+   where the regions Unreal makes are simple, the polygons are the same as Unreal's corner for corner
+   (`nav_open`, `nav_box`, `nav_actor`, `nav_blocked`, `nav_bounds`), and so are paths and walks. Unreal
+   cuts a tile into regions by a watershed over the distance to walls, which unrealrs does not copy: it
+   floods each tile's walkable area into connected regions and splits one round a hole along a row
+   through its middle. Where Unreal's regions differ (a ramp's foot, a concave corner, a hole), the
+   contours keep other corners, so polygons and their A* costs differ: paths turn at corners up to about
+   20 cm from Unreal's (`nav_ramp`, `nav_unreachable`), and where two ways round are close in cost the
+   other one can win (`nav_lwall` `P`: unrealrs's path is 1313 cm long, Unreal's 1438). Path heights
+   between polygon corners are interpolated on the polygons, not on a detail mesh, so path points may be
+   a few cm off Unreal's in z; walks are not affected. `nav_actor_goal` `S3`: in the frame after the
+   order Unreal still faces where the drone started, a frame later than unrealrs, probably from the
+   recorder restarting the drone's movement after the build; 1.96 cm at most.

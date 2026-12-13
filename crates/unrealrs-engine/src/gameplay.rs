@@ -610,6 +610,9 @@ pub struct CharacterMovementComponent {
     pub velocity: Vector,
     /// Desired direction of travel in the XY plane; length above 1 is clamped (`AddMovementInput`).
     pub walk_input: Vector,
+    /// A velocity asked for by path following for the next walking move, in
+    /// place of `walk_input` (`RequestDirectMove`); used up by that move.
+    pub requested_velocity: Option<Vector>,
     pub max_walk_speed: f64,
     /// The highest step (cm above its floor) a walking character climbs (`MaxStepHeight`).
     pub max_step_height: f64,
@@ -727,6 +730,7 @@ impl Default for CharacterMovementComponent {
         Self {
             velocity: Vector::ZERO,
             walk_input: Vector::ZERO,
+            requested_velocity: None,
             max_walk_speed: 600.0,
             max_step_height: 45.0,
             max_acceleration: 2048.0,
@@ -1424,7 +1428,16 @@ impl CharacterMovementComponent {
     }
 
     fn walk(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        self.velocity = self.next_lateral_velocity(&self.walking_settings(), dt);
+        self.velocity = match self.requested_velocity.take() {
+            Some(requested) => crate::ai::requested_move_velocity(
+                self.velocity,
+                requested,
+                self.max_acceleration,
+                self.ground_friction,
+                dt,
+            ),
+            None => self.next_lateral_velocity(&self.walking_settings(), dt),
+        };
         let velocity = self.velocity;
         let before = world.location(owner);
         self.step_found_floor = false;
@@ -2062,9 +2075,12 @@ impl Component for CharacterMovementComponent {
             self.orient_to_movement(owner, world, dt);
         }
         if self.swimming {
+            // Path following asks for walking moves only.
+            self.requested_velocity = None;
             self.swim(owner, world, dt);
         } else {
             if self.falling {
+                self.requested_velocity = None;
                 self.fall(owner, world, dt);
             } else {
                 self.walk(owner, world, dt);

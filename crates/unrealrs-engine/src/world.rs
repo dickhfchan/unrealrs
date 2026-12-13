@@ -222,6 +222,8 @@ pub struct World {
     begun: bool,
     pub settings: WorldSettings,
     pub events: Vec<Event>,
+    /// The navmesh's bounds and settings, and the mesh once built (`navmesh`).
+    pub(crate) navigation: Option<crate::nav::Navigation>,
 }
 
 impl Default for World {
@@ -246,6 +248,7 @@ impl World {
             begun: false,
             settings: WorldSettings::default(),
             events: Vec::new(),
+            navigation: None,
         };
         gameplay::register_builtins(&mut world);
         world
@@ -599,7 +602,7 @@ impl World {
     /// The actor's shape components with their world transforms, in order. A
     /// shape attached to another follows it; one whose parent chain is broken
     /// (a missing name, or a cycle from a loaded scene) has no transform.
-    fn shapes(&self, id: ActorId) -> Vec<(&ShapeComponent, Option<Transform>)> {
+    pub(crate) fn shapes(&self, id: ActorId) -> Vec<(&ShapeComponent, Option<Transform>)> {
         let Some(actor) = self.raw(id) else {
             return Vec::new();
         };
@@ -1501,7 +1504,9 @@ impl World {
     /// `frame_json` plus `"events"`: the overlap and hit events logged from
     /// index `first` of `events` on, as Unreal's `OnActorBeginOverlap`,
     /// `OnActorEndOverlap` and `OnActorHit` report them
-    /// (`"BeginOverlap A B"`, `"EndOverlap A B"`, `"Hit A B"`).
+    /// (`"BeginOverlap A B"`, `"EndOverlap A B"`, `"Hit A B"`), and the requests
+    /// and results of AI moves (`"MoveRequest Pawn RequestSuccessful"`,
+    /// `"MoveCompleted Pawn Success"`).
     pub fn frame_json_since(&self, first: usize) -> String {
         self.frame_json_with(Some(first))
     }
@@ -1553,7 +1558,10 @@ impl World {
                 .iter()
                 .filter(|e| {
                     let kind = e.message.split(' ').next().unwrap_or("");
-                    matches!(kind, "BeginOverlap" | "EndOverlap" | "Hit")
+                    matches!(
+                        kind,
+                        "BeginOverlap" | "EndOverlap" | "Hit" | "MoveRequest" | "MoveCompleted"
+                    )
                 })
                 .map(|e| json_str(&e.message))
                 .collect();

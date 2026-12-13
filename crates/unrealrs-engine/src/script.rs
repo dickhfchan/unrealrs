@@ -1,12 +1,14 @@
 //! The line-oriented scene script shared by the CLI and the MCP server.
 
-use unrealrs_core::{Rotator, Transform, Value, Vector};
+use unrealrs_core::{json_str, num, Rotator, Transform, Value, Vector};
 
+use crate::ai::{AIControllerComponent, MoveGoal, MoveRequest};
 use crate::collision::{CollisionResponse, Shape};
 use crate::gameplay::{
     CharacterMovementComponent, ProjectileMovementComponent, RotatingMovementComponent,
     ShapeComponent,
 };
+use crate::nav::NavMeshSettings;
 use crate::physics::RigidBodyComponent;
 use crate::world::World;
 
@@ -24,6 +26,7 @@ One command per line; # starts a comment.
           [walk=x,y[,z]] character movement (needs a blocking shape); x,y is the
                          direction of travel, length 0..1 of full walking speed;
                          z counts only while swimming
+          [ai=true]      with walk=: possessed by an AI controller, for moveto
           [lifespan=<s>] [tag=<t>] [<Property>=<value> ...]
                          a property of the actor, else of its first component
                          that has it (such as MaxAcceleration=1000)
@@ -38,6 +41,16 @@ One command per line; # starts a comment.
                                 to its shape <Name>; recorded as <Actor>.<Name>
     destroy <Name>
     input <Name> [walk=x,y[,z]] [jump=true] [crouch=true|false]   steer a character
+    navmesh min=x,y,z max=x,y,z [AgentRadius=] [AgentHeight=] [AgentMaxStepHeight=]
+          [AgentMaxSlope=] [CellSize=] [CellHeight=] [TileSizeUU=]
+          [MaxSimplificationError=]   a navmesh over the box, built from the static
+                                      blocking shapes when first needed
+    moveto <Name> <x,y,z | Actor> [acceptance=<cm>] [overlap=true|false]
+          [pathfinding=true|false] [partial=true|false] [project=true|false]
+                         walk an ai=true character there over the navmesh; frames
+                         record its path as \"paths\" and its moves as events
+    stopmove <Name>      abort the move under way
+    navdump              print the navmesh's polygons, by tile
     move <Name> <dx,dy,dz> [sweep=true]   offset an actor; with sweep it stops at
                                           the first blocking shape in the way
     run <frames> [dt=<seconds>]      default dt is 1/60
@@ -75,6 +88,29 @@ impl Args<'_> {
             None => Ok(()),
         }
     }
+}
+
+fn flag(key: &str, value: &str) -> Result<bool, String> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(format!("{key}: expected true or false, got '{value}'")),
+    }
+}
+
+/// `,"paths":{"Pawn":[[x,y,z],...],...}` for the frame log.
+fn paths_json(paths: &[(String, Vec<Vector>)]) -> String {
+    let entries: Vec<String> = paths
+        .iter()
+        .map(|(name, points)| {
+            let points: Vec<String> = points
+                .iter()
+                .map(|p| format!("[{},{},{}]", num(p.x), num(p.y), num(p.z)))
+                .collect();
+            format!("{}:[{}]", json_str(name), points.join(","))
+        })
+        .collect();
+    format!(",\"paths\":{{{}}}", entries.join(","))
 }
 
 fn number(key: &str, value: &str) -> Result<f64, String> {
@@ -258,6 +294,23 @@ impl Session {
                 self.world.destroy(id);
             }
             ("input", [name]) => self.input(name, &args)?,
+            ("navmesh", []) => self.navmesh(&args)?,
+            ("navdump", []) => {
+                args.no_pairs()?;
+                let mesh = self.world.navmesh().ok_or("navdump: no navmesh")?;
+                out.extend(mesh.describe());
+            }
+            ("moveto", [name, goal]) => self.move_to(name, goal, &args)?,
+            ("stopmove", [name]) => {
+                args.no_pairs()?;
+                let id = self.find(name)?;
+                if self.world.component::<AIControllerComponent>(id).is_none() {
+                    return Err(format!(
+                        "'{name}' has no AI controller (spawn it with ai=true)"
+                    ));
+                }
+                crate::ai::stop_movement(&mut self.world, id);
+            }
             ("move", [name, delta]) => out.extend(self.move_actor(name, delta, &args)?),
             ("run", [frames]) => self.run(frames, &args)?,
             ("trace", [from, to]) => out.push(self.trace(from, to, &args)?),
@@ -384,6 +437,7 @@ impl Session {
         let mut character: Option<Vector> = None;
         let mut life_span = 0.0;
         let mut physics = false;
+        let mut ai = false;
         let mut spin: Option<Vector> = None;
         // Rigid-body settings, applied once the body exists: (key, value).
         let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
@@ -443,6 +497,7 @@ impl Session {
                     m.bounciness = b;
                 }
                 "walk" => character = Some(walk_input(k, v)?),
+                "ai" => ai = flag(k, v)?,
                 "lifespan" => {
                     life_span = number(k, v)?;
                     if life_span < 0.0 {
@@ -460,6 +515,9 @@ impl Session {
             if shape.is_none() || response != Some(CollisionResponse::Block) {
                 return Err("walk: needs a shape with collision=block".into());
             }
+        }
+        if ai && character.is_none() {
+            return Err("ai: needs a character (walk=)".into());
         }
         if physics {
             if projectile_only || character.is_some() {
@@ -511,6 +569,10 @@ impl Session {
             let mut movement = CharacterMovementComponent::default();
             movement.walk_input = walk_input;
             world.add_component(id, movement);
+            if ai {
+                // After the movement, whose move it follows up each frame.
+                world.add_component(id, AIControllerComponent::default());
+            }
         }
         if let Some(actor) = world.actor_mut(id) {
             actor.life_span = life_span;
@@ -524,6 +586,52 @@ impl Session {
                 ));
             }
         }
+        Ok(())
+    }
+
+    fn navmesh(&mut self, args: &Args) -> Result<(), String> {
+        let mut settings = NavMeshSettings::default();
+        let (mut min, mut max) = (None, None);
+        for &(k, v) in &args.pairs {
+            match k {
+                "min" => min = Some(vec3(k, v)?),
+                "max" => max = Some(vec3(k, v)?),
+                _ => {
+                    if !settings.set(k, number(k, v)?) {
+                        return Err(format!("navmesh: no setting '{k}' accepting '{v}'"));
+                    }
+                }
+            }
+        }
+        let (Some(min), Some(max)) = (min, max) else {
+            return Err("navmesh: give min=x,y,z and max=x,y,z".into());
+        };
+        self.world.set_navmesh(settings, min, max);
+        Ok(())
+    }
+
+    fn move_to(&mut self, name: &str, goal: &str, args: &Args) -> Result<(), String> {
+        let id = self.find(name)?;
+        let goal = match vec3("moveto", goal) {
+            Ok(p) => MoveGoal::Location(p),
+            Err(_) => MoveGoal::Actor(self.find(goal)?),
+        };
+        let mut request = MoveRequest::new(goal);
+        for &(k, v) in &args.pairs {
+            match k {
+                "acceptance" => request.acceptance_radius = number(k, v)?,
+                "overlap" => request.stop_on_overlap = flag(k, v)?,
+                "pathfinding" => request.use_pathfinding = flag(k, v)?,
+                "partial" => request.allow_partial = flag(k, v)?,
+                "project" => request.project_goal = flag(k, v)?,
+                // Strafing only changes where the pawn faces; it is not modelled.
+                "strafe" => {
+                    flag(k, v)?;
+                }
+                _ => return Err(format!("unknown moveto option '{k}'")),
+            }
+        }
+        crate::ai::move_to(&mut self.world, id, request)?;
         Ok(())
     }
 
@@ -603,9 +711,18 @@ impl Session {
         }
         for _ in 0..frames {
             self.world.tick(dt);
-            if let Some(log) = &mut self.frame_log {
-                log.push(self.world.frame_json_since(self.events_logged));
+            if self.frame_log.is_some() {
+                let mut line = self.world.frame_json_since(self.events_logged);
+                let paths = crate::ai::take_path_changes(&mut self.world);
+                if !paths.is_empty() && line.ends_with('}') {
+                    line.pop();
+                    line.push_str(&paths_json(&paths));
+                    line.push('}');
+                }
                 self.events_logged = self.world.events.len();
+                if let Some(log) = &mut self.frame_log {
+                    log.push(line);
+                }
             }
         }
         Ok(())

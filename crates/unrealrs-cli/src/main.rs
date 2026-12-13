@@ -148,6 +148,31 @@ fn compare_files(a_path: &str, b_path: &str, tolerance: &str, ignore: &str) -> E
             );
         }
     }
+    // Paths, where both recordings list them: shown, but not judged.
+    let paths = |path: &str| {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| compare::parse_paths(&text, &ignore).ok())
+            .unwrap_or_default()
+    };
+    let (pa, pb) = (paths(a_path), paths(b_path));
+    if !pa.is_empty() && !pb.is_empty() {
+        let paths = compare::compare_paths(&pa, &pb);
+        let max = paths
+            .max_error
+            .as_ref()
+            .map_or("none".to_string(), |(e, name, frame)| {
+                format!("{e:.4} cm (frame {frame}, {name})")
+            });
+        println!(
+            "paths compared: {}, max waypoint error: {max}, set differently: {}",
+            paths.compared,
+            paths.differing.len()
+        );
+        for (name, frame) in paths.differing.iter().take(5) {
+            println!("path of {name} in frame {frame}: set differently");
+        }
+    }
     let passed = report.passed() && differing.is_empty();
     if passed != report.passed() {
         println!("MISMATCH");

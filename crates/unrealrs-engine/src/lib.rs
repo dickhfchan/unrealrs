@@ -1,21 +1,27 @@
 //! A headless gameplay runtime modelled on Unreal Engine's documented
 //! gameplay framework: World, Actors, Components, tick groups, timers,
 //! collision shapes with overlap and hit events, traces, scene save/load,
-//! and the GameMode / PlayerStart / Pawn / Controller flow.
+//! the GameMode / PlayerStart / Pawn / Controller flow, and navigation: a
+//! navmesh built from static collision, and AI controllers that walk characters
+//! along paths over it.
 //!
 //! Clean-room: written from Unreal's public documentation, not its source.
 
+pub mod ai;
 mod collision;
 mod gameplay;
+pub mod nav;
 mod physics;
 pub mod script;
 mod world;
 
+pub use ai::{AIControllerComponent, MoveGoal, MoveRequest, MoveRequestResult, MoveResult};
 pub use collision::{CollisionResponse, Shape};
 pub use gameplay::{
     CharacterMovementComponent, GameModeBase, PhysicsVolume, PlayerController,
     ProjectileMovementComponent, RotatingMovementComponent, ShapeComponent,
 };
+pub use nav::{NavMesh, NavMeshSettings, NavPath};
 pub use physics::RigidBodyComponent;
 pub use unrealrs_core::{PropertyType, Value};
 pub use world::{

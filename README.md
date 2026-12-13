@@ -87,6 +87,24 @@ macro. The release binary is about 0.5 MB.
   `FluidFriction`, `TerminalVelocity` and `Priority`; `MaxSwimSpeed`, `Buoyancy`,
   `BrakingDecelerationSwimming`; `walk=x,y,z` swims up and down).
 
+### Navigation and AI movement
+
+- A navmesh (`navmesh min= max=` in the scene script, `World::set_navmesh`) built from the static
+  blocking shapes inside its bounds, with `ARecastNavMesh`'s settings and defaults (`AgentRadius`,
+  `AgentHeight`, `AgentMaxStepHeight`, `AgentMaxSlope`, `CellSize`, `CellHeight`, `TileSizeUU`): the
+  shapes are rasterised into a height field, steps, ledges and low ceilings are filtered, the walkable
+  area is eroded by the agent's radius, cut into tiles and regions, outlined, simplified and split into
+  convex polygons (`nav.rs`). Characters and simulated bodies are left out, as in Unreal.
+- Paths by A* over the polygons and the funnel algorithm (`NavMesh::find_path`), partial paths to
+  unreachable goals, and `navdump` to print the polygons.
+- AI controllers (`spawn ... ai=true`, `AIControllerComponent`) with `moveto <Pawn> <x,y,z | Actor>`
+  (`MoveToLocation` / `MoveToActor`: acceptance radius, stop on overlap, no pathfinding, partial paths)
+  and `stopmove`. Path following steers the character's movement with requested velocities, turns the
+  pawn to its focal point, follows a moving goal actor, and detects being blocked; frames list
+  `MoveRequest` and `MoveCompleted` events and each pawn's `"paths"` (`ai.rs`). Measured in UE 5.8.4
+  (`conformance/unreal/probes/nav_*.ues`): open floor, boxes, a moving goal and blocking match frame
+  for frame; elsewhere the polygons can differ (open difference 9 in `conformance/unreal/README.md`).
+
 ### Game logic in Rust
 
 Implement `Behavior` (the overridable actor events) and register it as a class. The `properties!` macro
@@ -119,7 +137,8 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 - Collision queries on primitive shapes, and simulated rigid bodies (done here, matching UE 5.8.4 for
   spheres, balls hitting balls, free flight, boxes sliding flat, stacks, sleeping and head-on hits;
   boxes tumbling after they land out of square are approximate).
-- Navigation, AI (behaviour trees), the replication *model* (roles, RPCs, relevancy).
+- Navigation and AI movement (done here); behaviour trees, the replication *model* (roles, RPCs,
+  relevancy).
 - Deterministic, fast, embeddable simulation: the main thing real Unreal cannot offer headless.
 
 **Possible but expensive**
@@ -147,7 +166,7 @@ not "a drop-in replacement for Unreal".
 - **Conformance is checked against real Unreal only in part.** The tests assert documented conventions,
   closed-form geometry and physics, and agreement between independent methods on random cases.
   `conformance/unreal` records scenes in UE 5.8.4 for `unrealrs compare`; so far that covers character
-  acceleration and braking, air control, walking, falling, floors, ledges (`bCanWalkOffLedges`, `PerchRadiusThreshold`, `PerchAdditionalHeight`), standing on edges, moving and turning bases, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, overlap and hit events, crouching, and where a blocked move stops. Behaviour learned from
+  acceleration and braking, air control, walking, falling, floors, ledges (`bCanWalkOffLedges`, `PerchRadiusThreshold`, `PerchAdditionalHeight`), standing on edges, moving and turning bases, step-up and KillZ, turning to face the input, bouncing and sliding projectiles, rigid bodies, overlap and hit events, crouching, where a blocked move stops, and navigation: navmesh polygons, paths and AI movement. Behaviour learned from
   those recordings is black-box observation, consistent with the clean-room rule above.
 
 ## Known simplifications
@@ -165,6 +184,10 @@ not "a drop-in replacement for Unreal".
   there is no rolling or angular motion.
 - Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`; tick prerequisites are not
   modelled, and actors spawned mid-frame first tick on the next frame.
+- The navmesh is built once, when it is first needed, and not rebuilt when things move; it has no
+  areas, query filters, links or detail mesh, and its regions are not Unreal's watershed regions, so
+  polygons can differ from Unreal's where a tile has concave corners, holes or slopes. AI controllers
+  only move pawns: no focus API, no strafing setting, no behaviour trees or perception.
 - Class and actor names are case-insensitive strings rather than interned `FName`s.
 - Saved scenes round numbers to 1e-4, leave out timers and transient framework actors, and can only be
   loaded before play begins. A property must be settable to survive a round trip.
@@ -178,3 +201,5 @@ not "a drop-in replacement for Unreal".
    landing matches).
 3. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
    as static.
+4. Navigation: regions by a watershed over the distance field, closer to Unreal's (open difference 9),
+   and rebuilding tiles when the static geometry changes.

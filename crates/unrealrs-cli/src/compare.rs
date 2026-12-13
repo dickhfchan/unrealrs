@@ -10,6 +10,9 @@ type Frames = BTreeMap<u64, BTreeMap<String, Pose>>;
 /// Each frame's events, for frames that list them, written so the order of
 /// the two actors does not matter: `"Hit A B"` and `"Hit B A"` are one event.
 pub type Events = BTreeMap<u64, BTreeSet<String>>;
+/// Each AI pawn's paths, as the frames that set them list them (`"paths"`): the
+/// frame and the path's points (none when the move ended).
+pub type Paths = BTreeMap<String, Vec<(u64, Vec<[f64; 3]>)>>;
 
 fn triple(json: Option<&Json>) -> Option<[f64; 3]> {
     match json?.as_array()? {
@@ -78,12 +81,99 @@ pub fn parse_events(text: &str, ignore: &[&str]) -> Result<Events, String> {
             if words.iter().skip(1).any(|w| ignore.contains(w)) {
                 continue;
             }
-            words[1..].sort_unstable();
+            // Overlaps and hits name two actors, in either order; an AI move's
+            // events name the pawn and then the result.
+            if matches!(words[0], "BeginOverlap" | "EndOverlap" | "Hit") {
+                words[1..].sort_unstable();
+            }
             set.insert(words.join(" "));
         }
         events.insert(frame as u64, set);
     }
     Ok(events)
+}
+
+/// The `"paths"` of a recording, by pawn, leaving out pawns in `ignore`.
+pub fn parse_paths(text: &str, ignore: &[&str]) -> Result<Paths, String> {
+    let mut paths = Paths::new();
+    for (index, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let bad = |what: &str| format!("line {}: {what}", index + 1);
+        let json = Json::parse(line).map_err(|e| bad(&e))?;
+        let Some(list) = json.get("paths").and_then(Json::as_object) else {
+            continue;
+        };
+        let frame = json
+            .get("frame")
+            .and_then(Json::as_f64)
+            .ok_or_else(|| bad("no 'frame'"))? as u64;
+        for (name, points) in list {
+            if ignore.contains(&name.as_str()) {
+                continue;
+            }
+            let points = points
+                .as_array()
+                .ok_or_else(|| bad("a path that is not a list"))?
+                .iter()
+                .map(|p| triple(Some(p)).ok_or_else(|| bad("a path point that is not [x,y,z]")))
+                .collect::<Result<Vec<_>, _>>()?;
+            paths.entry(name.clone()).or_default().push((frame, points));
+        }
+    }
+    Ok(paths)
+}
+
+/// How two recordings' paths compare.
+#[derive(Debug, Default, PartialEq)]
+pub struct PathReport {
+    /// Paths set in the same frame with the same number of points.
+    pub compared: usize,
+    /// The largest horizontal distance between their corresponding points:
+    /// the distance, the pawn and the frame.
+    pub max_error: Option<(f64, String, u64)>,
+    /// Paths only one recording sets in a frame, or set with a different
+    /// number of points: the pawn and the frame.
+    pub differing: Vec<(String, u64)>,
+}
+
+/// Compares the paths of two recordings, pawn by pawn and frame by frame.
+pub fn compare_paths(a: &Paths, b: &Paths) -> PathReport {
+    let mut report = PathReport::default();
+    let empty = Vec::new();
+    let names: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+    for name in names {
+        let pa: BTreeMap<u64, &Vec<[f64; 3]>> = a
+            .get(name)
+            .unwrap_or(&empty)
+            .iter()
+            .map(|(f, p)| (*f, p))
+            .collect();
+        let pb: BTreeMap<u64, &Vec<[f64; 3]>> = b
+            .get(name)
+            .unwrap_or(&empty)
+            .iter()
+            .map(|(f, p)| (*f, p))
+            .collect();
+        let frames: BTreeSet<u64> = pa.keys().chain(pb.keys()).copied().collect();
+        for frame in frames {
+            match (pa.get(&frame), pb.get(&frame)) {
+                (Some(x), Some(y)) if x.len() == y.len() => {
+                    report.compared += 1;
+                    for (p, q) in x.iter().zip(y.iter()) {
+                        let e = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+                        if report.max_error.as_ref().is_none_or(|(m, ..)| e > *m) {
+                            report.max_error = Some((e, name.clone(), frame));
+                        }
+                    }
+                }
+                _ => report.differing.push((name.clone(), frame)),
+            }
+        }
+    }
+    report
 }
 
 /// Frames listed by both recordings whose events differ: the frame, the
@@ -294,6 +384,30 @@ mod tests {
         )
         .unwrap();
         assert!(ignored[&2].is_empty());
+    }
+
+    #[test]
+    fn paths_compare_point_by_point_and_report_ones_set_differently() {
+        let a = parse_paths(
+            "{\"frame\":1,\"actors\":{},\"paths\":{\"P\":[[0,0,10],[100,0,10]],\"Q\":[[0,0,0],[5,5,0]]}}\n\
+             {\"frame\":9,\"actors\":{},\"paths\":{\"P\":[]}}",
+            &[],
+        )
+        .unwrap();
+        let b = parse_paths(
+            "{\"frame\":1,\"actors\":{},\"paths\":{\"P\":[[0,0,12],[103,4,10]],\"Q\":[[0,0,0],[2,2,0],[5,5,0]]}}\n\
+             {\"frame\":10,\"actors\":{},\"paths\":{\"P\":[]}}",
+            &[],
+        )
+        .unwrap();
+        let report = compare_paths(&a, &b);
+        assert_eq!(report.compared, 1);
+        assert_eq!(report.max_error, Some((5.0, "P".to_string(), 1)));
+        assert_eq!(
+            report.differing,
+            vec![("P".into(), 9), ("P".into(), 10), ("Q".into(), 1)]
+        );
+        assert!(parse_paths("{\"frame\":1,\"actors\":{},\"paths\":{\"P\":[[1]]}}", &[]).is_err());
     }
 
     #[test]
