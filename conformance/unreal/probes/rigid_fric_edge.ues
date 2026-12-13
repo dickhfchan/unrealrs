@@ -1,0 +1,41 @@
+# Boxes thrown down at 300 cm/s onto heavy slabs falling with them, landing on
+# an edge right below the centre (pitch 45), as rigid_land_air4.ues K1, with a
+# small slide or spin added, at other yaws and frictions.
+set kill_z=-100000
+spawn Actor SK1 loc=-6000,-6000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor K1 loc=-6000,-6000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKU5 loc=-6000,-5500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KU5 loc=-6000,-5500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,5,-300 friction=1 restitution=0.3
+spawn Actor SKUm5 loc=-6000,-5000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KUm5 loc=-6000,-5000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,-5,-300 friction=1 restitution=0.3
+spawn Actor SKU30 loc=-6000,-4500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KU30 loc=-6000,-4500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,30,-300 friction=1 restitution=0.3
+spawn Actor SKU100 loc=-6000,-4000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KU100 loc=-6000,-4000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,100,-300 friction=1 restitution=0.3
+spawn Actor SKV5 loc=-6000,-3500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KV5 loc=-6000,-3500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=5,0,-300 friction=1 restitution=0.3
+spawn Actor SKVm5 loc=-6000,-3000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KVm5 loc=-6000,-3000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=-5,0,-300 friction=1 restitution=0.3
+spawn Actor SKW10 loc=-6000,-2500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KW10 loc=-6000,-2500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=10,0,0 friction=1 restitution=0.3
+spawn Actor SKWm10 loc=-6000,-2000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KWm10 loc=-6000,-2000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=-10,0,0 friction=1 restitution=0.3
+spawn Actor SKWz20 loc=-6000,-1500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KWz20 loc=-6000,-1500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=0,0,20 friction=1 restitution=0.3
+spawn Actor SK010 loc=-5000,-6000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0.1 restitution=0.3
+spawn Actor K010 loc=-5000,-6000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0.1 restitution=0.3
+spawn Actor SK015 loc=-5000,-5500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0.15 restitution=0.3
+spawn Actor K015 loc=-5000,-5500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0.15 restitution=0.3
+spawn Actor SKY15 loc=-5000,-5000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KY15 loc=-5000,-5000,3041.2843 rot=45,15,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKY45 loc=-5000,-4500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KY45 loc=-5000,-4500,3041.2843 rot=45,45,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKY90 loc=-5000,-4000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KY90 loc=-5000,-4000,3041.2843 rot=45,90,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKR6 loc=-5000,-3500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.6
+spawn Actor KR6 loc=-5000,-3500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.6
+spawn Actor SKU5F0 loc=-5000,-3000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor KU5F0 loc=-5000,-3000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,5,-300 friction=0 restitution=0.3
+spawn Actor SKW10F0 loc=-5000,-2500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor KW10F0 loc=-5000,-2500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=10,0,0 friction=0 restitution=0.3
+run 4

@@ -1,0 +1,36 @@
+# Boxes thrown flat down at 300 cm/s onto heavy slabs falling with them, as
+# rigid_land_air2.ues F1, with a small slide or spin added, at other yaws and frictions.
+set kill_z=-100000
+spawn Actor SF1 loc=-6000,-6000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor F1 loc=-6000,-6000,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SFU5 loc=-6000,-5500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FU5 loc=-6000,-5500,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=5,0,-300 friction=1 restitution=0.3
+spawn Actor SFUm5 loc=-6000,-5000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FUm5 loc=-6000,-5000,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=-5,0,-300 friction=1 restitution=0.3
+spawn Actor SFV5 loc=-6000,-4500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FV5 loc=-6000,-4500,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,5,-300 friction=1 restitution=0.3
+spawn Actor SFU100 loc=-6000,-4000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FU100 loc=-6000,-4000,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=100,0,-300 friction=1 restitution=0.3
+spawn Actor SFWz20 loc=-6000,-3500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FWz20 loc=-6000,-3500,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=0,0,20 friction=1 restitution=0.3
+spawn Actor SFWx10 loc=-6000,-3000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FWx10 loc=-6000,-3000,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=10,0,0 friction=1 restitution=0.3
+spawn Actor SFWy10 loc=-6000,-2500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FWy10 loc=-6000,-2500,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=0,10,0 friction=1 restitution=0.3
+spawn Actor SFY15 loc=-6000,-2000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FY15 loc=-6000,-2000,3033.0000 rot=0,15,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SFY30 loc=-6000,-1500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FY30 loc=-6000,-1500,3033.0000 rot=0,30,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SFY60 loc=-5000,-6000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FY60 loc=-5000,-6000,3033.0000 rot=0,60,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SFR6 loc=-5000,-5500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.6
+spawn Actor FR6 loc=-5000,-5500,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.6
+spawn Actor SF0 loc=-5000,-5000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor F0 loc=-5000,-5000,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0 restitution=0.3
+spawn Actor SFU5F0 loc=-5000,-4500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor FU5F0 loc=-5000,-4500,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=5,0,-300 friction=0 restitution=0.3
+spawn Actor SFWz20F0 loc=-5000,-4000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor FWz20F0 loc=-5000,-4000,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 angvel=0,0,20 friction=0 restitution=0.3
+spawn Actor SF010 loc=-5000,-3500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0.1 restitution=0.3
+spawn Actor F010 loc=-5000,-3500,3033.0000 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0.1 restitution=0.3
+run 4

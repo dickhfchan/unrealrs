@@ -66,7 +66,8 @@ macro. The release binary is about 0.5 MB.
   restitution and friction averaged with the other surface's, spheres that roll, and bodies that hit
   each other sharing the push by mass and keeping momentum, all stepped together. Contacts have up
   to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing (a
-  bouncing contact point by point in a fixed order, as UE 5.8.4 turns a frictionless landing box); each
+  bouncing contact point by point in a fixed order, its friction along world x and y with each
+  point's bounce, as UE 5.8.4 turns a landing box); each
   contact's friction a step is capped by friction × its normal impulse, shared between the push and
   the velocity solve; settled bodies fall asleep until something touches them. Measured in UE 5.8.4
   (`conformance/unreal/probes/rigid_*.ues`).
@@ -209,9 +210,9 @@ not "a drop-in replacement for Unreal".
 
 1. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
    is and looks like rounding inside Unreal.
-2. Rigid bodies: how Unreal brakes a landing box by friction, which turns it out of square and
-   decides how it tumbles (open difference 5 in `conformance/unreal/README.md`; the frictionless
-   landing matches).
+2. Rigid bodies: Unreal's push holds only part of a sliding box's slip by friction, so boxes landing
+   while sliding fast, and how they tumble after, differ (open difference 5 in
+   `conformance/unreal/README.md`; landings from the air match, with friction or without).
 3. Characters pushing boxes: the boxes tip and tumble differently once pushed (open difference 11
    in `conformance/unreal/README.md`), and a light plank under a heavy character is not held by
    the floor.

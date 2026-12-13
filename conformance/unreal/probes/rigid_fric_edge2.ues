@@ -1,0 +1,28 @@
+# Landings as rigid_fric_edge.ues K1 and rigid_fric_flat.ues F1 with the slab turned with the box,
+# a static slab, the box spawned first, a longer box and a heavier one.
+set kill_z=-100000
+spawn Actor SKS45 loc=-6000,-6000,3000 rot=0,45,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KS45 loc=-6000,-6000,3041.2843 rot=45,45,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKS30 loc=-6000,-5500,3000 rot=0,30,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KS30 loc=-6000,-5500,3041.2843 rot=45,30,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKStat loc=-6000,-5000,3000 rot=0,0,0 box=200,200,10 collision=block physics=false
+spawn Actor KStat loc=-6000,-5000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor KSwap loc=-6000,-4500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKSwap loc=-6000,-4500,3000 rot=0,0,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor SKLong loc=-6000,-4000,3000 rot=0,0,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KLong loc=-6000,-4000,3041.2843 rot=45,0,0 box=20,30,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKM loc=-6000,-3500,3000 rot=0,0,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor KM loc=-6000,-3500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 mass=200 friction=1 restitution=0.3
+spawn Actor SFS45 loc=-6000,-3000,3000 rot=0,45,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FS45 loc=-6000,-3000,3033.0 rot=0,45,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SFStat loc=-6000,-2500,3000 rot=0,0,0 box=200,200,10 collision=block physics=false
+spawn Actor FStat loc=-6000,-2500,3033.0 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor FSwap loc=-6000,-2000,3033.0 rot=0,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SFSwap loc=-6000,-2000,3000 rot=0,0,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor SFLong loc=-6000,-1500,3000 rot=0,0,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FLong loc=-6000,-1500,3033.0 rot=0,0,0 box=20,30,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SFS30 loc=-5000,-6000,3000 rot=0,30,0 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor FS30 loc=-5000,-6000,3033.0 rot=0,30,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SKY45F0 loc=-5000,-5500,3000 rot=0,0,0 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor KY45F0 loc=-5000,-5500,3041.2843 rot=45,45,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0 restitution=0.3
+run 4

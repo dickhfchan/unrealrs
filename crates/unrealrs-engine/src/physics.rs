@@ -641,7 +641,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     // the bounces settle before their friction brakes the slip.
     for pass in 0..VELOCITY_ITERATIONS {
         for contact in &mut manifolds {
-            solve_velocities(&mut bodies, contact, pass);
+            solve_velocities(&mut bodies, contact, pass, dt);
             velocity_friction(&mut bodies, contact, dt);
         }
         if pass < constraints::VELOCITY_PASSES {
@@ -654,7 +654,9 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         constraints::project(&mut bodies, joint);
     }
     for contact in &mut manifolds {
-        bounce_friction(&mut bodies, contact);
+        if touches_ball(&bodies, contact) {
+            ball_bounce_friction(&mut bodies, contact);
+        }
     }
     let held: Vec<(usize, usize)> = solves
         .iter()
@@ -822,11 +824,6 @@ const BOUNCE_SWEEPS: usize = 2;
 /// to share a tall box's push evenly between its corners, so it rests still
 /// (VR-Basic's 50 × 50 × 200 cubes stay within 0.0003 cm in UE 5.8.4).
 const POINT_SWEEPS: usize = 16;
-/// The share of a box's height above a bouncing point that friction's
-/// braking turns it through (UE 5.8.4, `rigid_box_slide.ues` `L500F1`: a
-/// box sliding at 500 cm/s that lands from 0.5 cm, friction 1, pitches
-/// -0.917° by frame 3; the whole lever gives -1.195° in one pass).
-const BOUNCE_FRICTION_LEVER: f64 = 0.8;
 
 /// One point of a manifold contact.
 struct PointContact {
@@ -1155,7 +1152,7 @@ fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
 /// first corner's bounce tipping the box onto the opposite one: 1.5% more
 /// bounce than its restitution, and 9.1 and 4.1 deg/s of spin about its own
 /// x and y axes per 300 cm/s of bounce.
-fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact, pass: usize) {
+fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact, pass: usize, dt: f64) {
     let bouncing = c
         .points
         .iter()
@@ -1163,20 +1160,62 @@ fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact, pass: usize) {
     if !bouncing {
         solve_block(bodies, c);
     } else if pass < BOUNCE_SWEEPS {
-        solve_in_order(bodies, c);
+        let friction = pass + 1 == BOUNCE_SWEEPS && !touches_ball(bodies, c);
+        solve_in_order(bodies, c, friction, dt);
     }
 }
 
-fn solve_in_order(bodies: &mut [Body], c: &mut ManifoldContact) {
+/// Two directions square to `n` and to each other: world x and y on a
+/// level contact.
+fn tangent_axes(n: Vector) -> [Vector; 2] {
+    let along = if n.x.abs() < 0.9 {
+        Vector::new(1.0, 0.0, 0.0)
+    } else {
+        Vector::new(0.0, 1.0, 0.0)
+    };
+    let t0 = n.cross(along);
+    let t0 = t0 * (1.0 / t0.size());
+    [t0, n.cross(t0)]
+}
+
+/// One pass over a bouncing manifold's points, each point's impulse applied
+/// before the next point is looked at. On the last pass, `friction`, each
+/// point is also braked: its normal impulse and its friction are worked out
+/// from the same velocities and applied together.
+///
+/// UE 5.8.4 (`rigid_fric_edge.ues`, `rigid_fric_flat.ues`,
+/// `rigid_fric_mu.ues`, `rigid_land_air*.ues`): friction is two 1D
+/// constraints, along world x and y on a level contact, each stopping the
+/// point's slip along it through the point's own effective mass along it,
+/// the pair capped together by friction × (the point's push, as velocity,
+/// plus its normal impulse so far). A box landing flat on its face at
+/// 300 cm/s, friction 1, thus leaves drifting -14.46 cm/s and turning
+/// (16.65, -13.58, -3.18) deg/s; one landing on an edge turns 59.34 deg/s
+/// from friction 0.7 up, and 41.3 yawed 45 degrees, where its slip is
+/// shared between the axes (all within 0.01 of UE).
+fn solve_in_order(bodies: &mut [Body], c: &mut ManifoldContact, friction: bool, dt: f64) {
     let n = c.n;
-    let (_, restitution) = manifold_materials(bodies, c);
+    let (mu, restitution) = manifold_materials(bodies, c);
+    let axes = tangent_axes(n);
+    // A sliding box's push already held its slip by friction
+    // (`position_pass`); that impulse shares each point's budget, its part
+    // in proportion to the point's push (`rigid_box_slide.ues` at most
+    // 7.3 cm from UE 5.8.4, 35.4 without).
+    let pushed: f64 = c.points.iter().map(|p| p.lambda.max(0.0)).sum();
+    let held = if c.rubbed && pushed > 0.0 {
+        c.held * (1.0 / (dt * pushed))
+    } else {
+        Vector::ZERO
+    };
     for i in 0..c.points.len() {
         if c.points[i].lambda <= 0.0 {
             continue;
         }
         let (ra, rb, _) = point_offsets(bodies, c, &c.points[i]);
-        let vn = relative_velocity(bodies, c, ra, rb).dot(n);
+        let v = relative_velocity(bodies, c, ra, rb);
+        let vn = v.dot(n);
         let w = inv_mass_pair(bodies, c, ra, rb, n);
+        let wt = axes.map(|t| inv_mass_pair(bodies, c, ra, rb, t));
         let p = &mut c.points[i];
         let bounce = p.approach - p.pressed > RigidBodyComponent::BOUNCE_THRESHOLD;
         let cap = (-p.approach).max(0.0);
@@ -1187,9 +1226,25 @@ fn solve_in_order(bodies: &mut [Body], c: &mut ManifoldContact) {
         } else {
             0.0
         };
-        if d != 0.0 {
-            p.jn += d;
-            apply_kicks(bodies, c, &[(n * d, ra, rb)]);
+        let mut kick = n * d;
+        p.jn += d;
+        if friction {
+            let pos = held * p.lambda.max(0.0);
+            let mut want = [0.0; 2];
+            for (k, t) in axes.iter().enumerate() {
+                want[k] = (pos + p.jt).dot(*t) - v.dot(*t) / wt[k];
+            }
+            let cap = mu * (p.lambda / dt + p.jn).max(0.0);
+            let size = (want[0] * want[0] + want[1] * want[1]).sqrt();
+            if size > cap {
+                want = [want[0] * cap / size, want[1] * cap / size];
+            }
+            let total = axes[0] * want[0] + axes[1] * want[1] - pos;
+            kick = kick + total - p.jt;
+            p.jt = total;
+        }
+        if kick != Vector::ZERO {
+            apply_kicks(bodies, c, &[(kick, ra, rb)]);
         }
     }
 }
@@ -1330,16 +1385,16 @@ fn velocity_friction(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
     }
 }
 
-/// A bounce brakes the slip, by friction × the impulse: point by point in
-/// the manifold's order, each brake applied before the next point's slip is
-/// looked at, as the bounce itself is (`solve_in_order`).
-///
-/// Not measured directly: how Unreal brakes a landing box is not known
-/// (`conformance/unreal/README.md`, open difference 5). Braking the points in
-/// turn rather than together brings boxes landing spinning on an edge nearer
-/// UE 5.8.4 (`rigid_spin_land.ues` `S270V` 9.4 cm, was 12.9;
-/// `rigid_box_tip.ues` `D30` 1.4 cm, was 2.8).
-fn bounce_friction(bodies: &mut [Body], c: &mut ManifoldContact) {
+/// Whether a sphere is one side of the contact.
+fn touches_ball(bodies: &[Body], c: &ManifoldContact) -> bool {
+    bodies[c.a].radius.is_some() || c.b.is_some_and(|b| bodies[b].radius.is_some())
+}
+
+/// A sphere's bounce brakes the slip, by friction × the impulse, after the
+/// bounce. Not measured as boxes are: the per-axis rule of `solve_in_order`
+/// brakes a spinning ball's hit harder than UE 5.8.4 (`rigid_pairs.ues`
+/// `Spin` 1.53 cm, 0.78 this way).
+fn ball_bounce_friction(bodies: &mut [Body], c: &mut ManifoldContact) {
     let n = c.n;
     let (friction, _) = manifold_materials(bodies, c);
     for i in 0..c.points.len() {
@@ -1360,17 +1415,11 @@ fn bounce_friction(bodies: &mut [Body], c: &mut ManifoldContact) {
         let mut total = p.jt - t * (size / wt);
         let cap = friction * p.jn.max(0.0);
         if total.size() > cap {
-            total = total * (cap / total.size().max(1e-300));
+            total = total * (cap / total.size());
         }
         let d = total - p.jt;
         p.jt = total;
-        // A box turns through part of its height above the point.
-        let lever = if bodies[c.a].inertia.is_some() && bodies[c.a].radius.is_none() {
-            ra - c.n * (ra.dot(c.n) * (1.0 - BOUNCE_FRICTION_LEVER))
-        } else {
-            ra
-        };
-        apply_kicks(bodies, c, &[(d, lever, rb)]);
+        apply_kicks(bodies, c, &[(d, ra, rb)]);
     }
 }
 

@@ -1051,7 +1051,12 @@ impl Solid {
         let theirs_dot = theirs_normal.dot(n);
         const FACE: f64 = 1.0 - 1e-9;
         let mut points: Vec<(Vector, f64)> = Vec::new();
-        if theirs_dot >= FACE && theirs_dot + 1e-6 >= mine_dot {
+        // Face to face, the larger face is the reference and the smaller
+        // one's corners the points, in that face's own order, whichever body
+        // is which (UE 5.8.4, `rigid_fric_flat.ues` `F0`: a box landing flat
+        // on a slab spawned before it turns as it does landing on the floor).
+        let mine_larger = mine_dot >= FACE && area(&mine_poly) > area(&theirs_poly) * (1.0 + 1e-9);
+        if theirs_dot >= FACE && theirs_dot + 1e-6 >= mine_dot && !mine_larger {
             // Their face is the reference: my face clipped to it.
             // Depth measured square to their face: a huge floor's far corner
             // is no reference along a normal tilted by a hair.
@@ -1214,6 +1219,15 @@ fn solve_order(mut points: Vec<(Vector, f64)>) -> Vec<(Vector, f64)> {
     let mut ordered = vec![(a, da), (b, db), c];
     ordered.extend(points);
     ordered
+}
+
+/// The area of a flat polygon.
+fn area(poly: &[Vector]) -> f64 {
+    let mut sum = Vector::ZERO;
+    for i in 1..poly.len().saturating_sub(1) {
+        sum = sum + (poly[i] - poly[0]).cross(poly[i + 1] - poly[0]);
+    }
+    0.5 * sum.size()
 }
 
 /// `poly` clipped to the prism over face `face` (corners counter-clockwise
