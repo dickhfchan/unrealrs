@@ -1,0 +1,52 @@
+# Generic and point damage (UGameplayStatics::ApplyDamage, ApplyPointDamage).
+# A, B: generic damage to a character, stock and with a causer and a 50000 kg
+# cm/s DamageImpulse; C*: point damage shot at characters, along, up through and
+# with bScaleMomentumByMass=false; Ai/Pc: controlled characters, one the
+# instigator of damage to N0; N: bCanBeDamaged=false; Z: zero damage; W:
+# bCausedByWorld. Simulated bodies: Lbox (40 cm box) and Lball (20 cm ball)
+# shot in the air, the box 10 cm off its centre; Heavy a 50 kg ball; Def the
+# stock 800 impulse; Rball a ball resting on the floor; Gen a box given generic
+# damage with an impulse; S a static box. Events list the damage, causer,
+# instigator and, for point damage, where it hit.
+set kill_z=-100000
+spawn Actor Floor box=5000,5000,10 loc=0,0,-10 collision=block
+spawn Actor Bomb radius=5 loc=-300,0,50 collision=ignore
+spawn Pawn A capsule=20,50 loc=0,0,52.15 collision=block walk=0,0
+spawn Pawn B capsule=20,50 loc=0,200,52.15 collision=block walk=0,0
+spawn Pawn C capsule=20,50 loc=0,400,52.15 collision=block walk=0,0
+spawn Pawn Cup capsule=20,50 loc=0,600,52.15 collision=block walk=0,0
+spawn Pawn Cm capsule=20,50 loc=0,800,52.15 collision=block walk=0,0
+spawn Pawn Ai capsule=20,50 loc=0,1000,52.15 collision=block walk=0,0 ai=true
+spawn Pawn Pc capsule=20,50 loc=0,1200,52.15 collision=block walk=0,0 player=true
+spawn Pawn N0 capsule=20,50 loc=0,1400,52.15 collision=block walk=0,0
+spawn Pawn N capsule=20,50 loc=0,1600,52.15 collision=block walk=0,0 bCanBeDamaged=false
+spawn Pawn Z capsule=20,50 loc=0,1800,52.15 collision=block walk=0,0
+spawn Pawn W capsule=20,50 loc=0,2000,52.15 collision=block walk=0,0
+spawn Actor Lbox box=20,20,20 loc=1000,0,300 collision=block physics=true
+spawn Actor Lball radius=20 loc=1000,200,300 collision=block physics=true
+spawn Actor Heavy radius=20 loc=1000,400,300 collision=block physics=true mass=50
+spawn Actor Def radius=20 loc=1000,600,300 collision=block physics=true
+spawn Actor Rball radius=20 loc=1000,800,20 collision=block physics=true
+spawn Actor Gen box=20,20,20 loc=1000,1000,300 collision=block physics=true
+spawn Actor S box=20,20,20 loc=1000,1200,20 collision=block
+run 3
+damage A 25
+damage B 25 causer=Bomb DamageImpulse=50000
+pointdamage C 30 from=-300,400,52.15 DamageImpulse=50000
+pointdamage Cup 30 from=-300,600,-247.85 to=0,600,52.15 DamageImpulse=50000
+pointdamage Cm 30 from=-300,800,52.15 DamageImpulse=50000 bScaleMomentumByMass=false
+pointdamage Ai 30 from=-300,1000,52.15 causer=Bomb DamageImpulse=50000
+damage Pc 12.5 DamageImpulse=50000
+damage N0 40 causer=Bomb instigator=Ai
+damage N 10 DamageImpulse=50000
+damage Z 0 DamageImpulse=50000
+pointdamage Z 0 from=-300,1800,52.15 DamageImpulse=50000
+damage W 5 bCausedByWorld=true
+pointdamage Lbox 10 from=700,10,310 to=1000,10,310 DamageImpulse=5000
+pointdamage Lball 10 from=700,200,298.367 DamageImpulse=5000
+pointdamage Heavy 10 from=1000,400,0 to=1000,400,298.367 DamageImpulse=5000
+pointdamage Def 7.25 from=700,600,298.367
+pointdamage Rball 10 from=700,800,20 DamageImpulse=5000
+damage Gen 10 causer=Bomb DamageImpulse=5000
+pointdamage S 10 from=700,1200,20 DamageImpulse=5000
+run 40

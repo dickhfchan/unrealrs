@@ -1,0 +1,44 @@
+# Jumping out of water (JumpOutOfWaterPitch, OutofWaterZ,
+# MaxOutOfWaterStepHeight), against controllers. Swimmers at the surface
+# (water top at z 0) swim at a 600 cm deep ledge whose top is 20 cm above the
+# surface (-20 below it in Aupm20, 60 in Aup60 and P45L60). A*: an AI
+# controller with JumpOutOfWaterPitch=-90, swimming along and up (Aup20), up at
+# 0.3 (Aup03), from 300 cm down (Adeep), and with the default pitch (Adefup);
+# Nup: no controller; P*: a local player controller with control pitch 45, 20
+# or 0, along or up. Dn, Da: no controller and an AI controller swimming along
+# into the ledge from 300 cm down; Free: the same in open water.
+set kill_z=-100000
+spawn PhysicsVolume Pool loc=0,0,-500.5 box=2000,6000,500.5 bWaterVolume=true
+spawn Actor Floor loc=0,0,-1050 box=12000,8000,50 collision=block
+spawn Actor LedgeAup20 loc=600,-5600,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeAupm20 loc=600,-5200,-510.0 box=300,150,490.0 collision=block
+spawn Actor LedgeAup03 loc=600,-4800,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeAdeep loc=600,-4400,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeAup60 loc=600,-4000,-470.0 box=300,150,530.0 collision=block
+spawn Actor LedgeAdefup loc=600,-3600,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeNup loc=600,-3200,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeP45 loc=600,-2800,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeP20up loc=600,-2400,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeP0up loc=600,-2000,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeP45L60 loc=600,-1600,-470.0 box=300,150,530.0 collision=block
+spawn Actor LedgeDn loc=600,-1200,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeDa loc=600,-800,-490.0 box=300,150,510.0 collision=block
+spawn Pawn Aup20 loc=0,-5600,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 ai=true JumpOutOfWaterPitch=-90
+spawn Pawn Aupm20 loc=0,-5200,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 ai=true JumpOutOfWaterPitch=-90
+spawn Pawn Aup03 loc=0,-4800,-33.3333 capsule=20,50 collision=block walk=1,0,0.3 Buoyancy=1.2 ai=true JumpOutOfWaterPitch=-90
+spawn Pawn Adeep loc=0,-4400,-300 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 ai=true JumpOutOfWaterPitch=-90
+spawn Pawn Aup60 loc=0,-4000,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 ai=true JumpOutOfWaterPitch=-90
+spawn Pawn Adefup loc=0,-3600,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 ai=true
+spawn Pawn Nup loc=0,-3200,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 JumpOutOfWaterPitch=-90
+spawn Pawn P45 loc=0,-2800,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2 player=true
+spawn Pawn P20up loc=0,-2400,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 player=true
+spawn Pawn P0up loc=0,-2000,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2 player=true
+spawn Pawn P45L60 loc=0,-1600,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2 player=true
+spawn Pawn Dn loc=0,-1200,-300 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn Da loc=0,-800,-300 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2 ai=true
+spawn Pawn Free loc=0,-400,-300 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+input P45 control=45,0,0
+input P20up control=20,0,0
+input P0up control=0,0,0
+input P45L60 control=45,0,0
+run 150

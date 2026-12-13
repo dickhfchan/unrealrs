@@ -1,0 +1,83 @@
+# Impulses on characters (UCharacterMovementComponent::AddImpulse and
+# AddRadialImpulse) and simulated bodies. M1: 50000 kg cm/s along x (100 kg);
+# M2: 300 cm/s as a velocity change; M3, M4: 10000 and 30000 up; M5, M13, M14
+# and U*: 1-200 cm/s up as velocity changes, for where a walking character
+# starts to fall; M6: up and along; M7: a radial velocity change of 600 at 112.8
+# cm in 500, falling off; M8: 60000 constant; M9: out of reach; M10: a falling
+# character pushed down; M11: two impulses in one frame; M12: Mass=50; W1: 3
+# cm/s up while walking; Bx, Bl: a box and a ball pushed in the air, Br pushed
+# radially as a velocity change. G1-G5: 16.3 and 16.4 cm/s up at full gravity,
+# 8.1 and 8.3 at half, 0.1 with none.
+set kill_z=-100000
+spawn Actor Floor box=5000,5000,10 loc=0,0,-10 collision=block
+spawn Pawn M1 capsule=20,50 loc=0,-2600,52.15 collision=block walk=0,0
+spawn Pawn M2 capsule=20,50 loc=0,-2200,52.15 collision=block walk=0,0
+spawn Pawn M3 capsule=20,50 loc=0,-1800,52.15 collision=block walk=0,0
+spawn Pawn M4 capsule=20,50 loc=0,-1400,52.15 collision=block walk=0,0
+spawn Pawn M5 capsule=20,50 loc=0,-1000,52.15 collision=block walk=0,0
+spawn Pawn M6 capsule=20,50 loc=0,-600,52.15 collision=block walk=0,0
+spawn Pawn M7 capsule=20,50 loc=0,-200,52.15 collision=block walk=0,0
+spawn Pawn M8 capsule=20,50 loc=0,200,52.15 collision=block walk=0,0
+spawn Pawn M9 capsule=20,50 loc=0,600,52.15 collision=block walk=0,0
+spawn Pawn M10 capsule=20,50 loc=0,1000,300 collision=block walk=0,0
+spawn Pawn M11 capsule=20,50 loc=0,1400,52.15 collision=block walk=0,0
+spawn Pawn M12 capsule=20,50 loc=0,1800,52.15 collision=block walk=0,0 Mass=50
+spawn Pawn M13 capsule=20,50 loc=0,2200,52.15 collision=block walk=0,0
+spawn Pawn M14 capsule=20,50 loc=0,2600,52.15 collision=block walk=0,0
+spawn Pawn U1_5 capsule=20,50 loc=1000,-2000,52.15 collision=block walk=0,0
+spawn Pawn U2 capsule=20,50 loc=1000,-1700,52.15 collision=block walk=0,0
+spawn Pawn U3 capsule=20,50 loc=1000,-1400,52.15 collision=block walk=0,0
+spawn Pawn U4 capsule=20,50 loc=1000,-1100,52.15 collision=block walk=0,0
+spawn Pawn U5 capsule=20,50 loc=1000,-800,52.15 collision=block walk=0,0
+spawn Pawn U7 capsule=20,50 loc=1000,-500,52.15 collision=block walk=0,0
+spawn Pawn U10 capsule=20,50 loc=1000,-200,52.15 collision=block walk=0,0
+spawn Pawn U15 capsule=20,50 loc=1000,100,52.15 collision=block walk=0,0
+spawn Pawn U20 capsule=20,50 loc=1000,400,52.15 collision=block walk=0,0
+spawn Pawn U30 capsule=20,50 loc=1000,700,52.15 collision=block walk=0,0
+spawn Pawn U40 capsule=20,50 loc=1000,1000,52.15 collision=block walk=0,0
+spawn Pawn W1 capsule=20,50 loc=2000,0,52.15 collision=block walk=1,0
+spawn Actor Bx box=20,20,20 loc=3000,0,300 collision=block physics=true
+spawn Actor Bl radius=20 loc=3000,200,300 collision=block physics=true
+spawn Actor Br radius=20 loc=3000,400,300 collision=block physics=true
+spawn Pawn G1 capsule=20,50 loc=4000,-1000,52.15 collision=block walk=0,0 GravityScale=1
+spawn Pawn G2 capsule=20,50 loc=4000,-700,52.15 collision=block walk=0,0 GravityScale=1
+spawn Pawn G3 capsule=20,50 loc=4000,-400,52.15 collision=block walk=0,0 GravityScale=0.5
+spawn Pawn G4 capsule=20,50 loc=4000,-100,52.15 collision=block walk=0,0 GravityScale=0.5
+spawn Pawn G5 capsule=20,50 loc=4000,200,52.15 collision=block walk=0,0 GravityScale=0
+run 3
+impulse M1 50000,0,0
+impulse M2 300,0,0 velchange=true
+impulse M3 0,0,10000
+impulse M4 0,0,30000
+impulse M5 0,0,1 velchange=true
+impulse M6 30000,0,30000
+radialimpulse M7 origin=-100,-200,0 radius=500 strength=600 velchange=true
+radialimpulse M8 origin=-100,200,0 radius=500 strength=60000 falloff=constant
+radialimpulse M9 origin=-600,600,0 radius=500 strength=60000 falloff=constant
+impulse M10 20000,0,-20000
+impulse M11 20000,0,0
+impulse M11 0,20000,0
+impulse M12 50000,0,0
+impulse M13 0,0,50 velchange=true
+impulse M14 0,0,200 velchange=true
+impulse U1_5 0,0,1.5 velchange=true
+impulse U2 0,0,2 velchange=true
+impulse U3 0,0,3 velchange=true
+impulse U4 0,0,4 velchange=true
+impulse U5 0,0,5 velchange=true
+impulse U7 0,0,7 velchange=true
+impulse U10 0,0,10 velchange=true
+impulse U15 0,0,15 velchange=true
+impulse U20 0,0,20 velchange=true
+impulse U30 0,0,30 velchange=true
+impulse U40 0,0,40 velchange=true
+impulse W1 0,0,3 velchange=true
+impulse Bx 3000,0,3000
+impulse Bl 0,200,0 velchange=true
+radialimpulse Br origin=2900,400,250 radius=300 strength=400 velchange=true
+impulse G1 0,0,16.3 velchange=true
+impulse G2 0,0,16.4 velchange=true
+impulse G3 0,0,8.1 velchange=true
+impulse G4 0,0,8.3 velchange=true
+impulse G5 0,0,0.1 velchange=true
+run 40

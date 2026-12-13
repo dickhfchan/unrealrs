@@ -22,6 +22,7 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "GameFramework/RotatingMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
@@ -183,6 +184,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 				bNavBuilding = bBuilding;
 			}
 		}
+		LogControllers();
 	}
 	if (FramesLeft == 0 && !RunCommandsUntilFrames())
 	{
@@ -350,6 +352,11 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 		DumpNavMesh(true);
 		return true;
 	}
+	if (Command == TEXT("damage") || Command == TEXT("pointdamage") || Command == TEXT("radialdamage") ||
+		Command == TEXT("impulse") || Command == TEXT("radialimpulse"))
+	{
+		return Damage(Tokens);
+	}
 	if (Command == TEXT("export"))
 	{
 		if (ExportPath.IsEmpty())
@@ -504,7 +511,12 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	double Mass = 0.0, Friction = 0.0, Restitution = 0.0, Damping = 0.0, AngDamping = 0.0;
 	FString Collision = TEXT("overlap");
 	FString MeshPath;
-	bool bAI = false;
+	bool bAI = false, bPlayer = false;
+	// bCanBeDamaged=false on any actor (AActor::SetCanBeDamaged).
+	bool bDamageable = true;
+	// object=worlddynamic|physicsbody|pawn|worldstatic: the shape's object type
+	// (SetCollisionObjectType), its responses kept.
+	FString ObjectType;
 	TArray<TPair<FString, FString>> MovementProps;
 	TArray<TPair<FString, FString>> VolumeProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
@@ -547,6 +559,9 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			VolumeProps.Emplace(Key, Value);
 		}
 		else if (Key == TEXT("ai")) { bAI = Value == TEXT("true"); bOk = bAI || Value == TEXT("false"); }
+		else if (Key == TEXT("player")) { bPlayer = Value == TEXT("true"); bOk = bPlayer || Value == TEXT("false"); }
+		else if (Key == TEXT("object")) { ObjectType = Value; }
+		else if (Key == TEXT("bCanBeDamaged")) { bDamageable = Value == TEXT("true"); bOk = bDamageable || Value == TEXT("false"); }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
 		{
 			// A character movement property by its Unreal name, such as MaxAcceleration.
@@ -593,7 +608,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: angvel=, mass=, friction=, restitution=, damping= and angdamping= need physics=true"));
 		return false;
 	}
-	if ((MovementProps.Num() > 0 || bAI) && !(Class == TEXT("Pawn") && bHasWalk))
+	if ((MovementProps.Num() > 0 || bAI || bPlayer) && !(Class == TEXT("Pawn") && bHasWalk))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: movement properties need a walking Pawn"));
 		return false;
@@ -688,6 +703,21 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			};
 			AIs.Add(Name, Controller);
 		}
+		else if (bPlayer)
+		{
+			// A local player's stock player controller possesses it and holds a
+			// control rotation (`input ... control=`): the game's first one, then
+			// one per further local player. A controller with no local player
+			// would not move the character.
+			APlayerController* Controller = PlayerControllerFor(Players.Num());
+			if (!Controller)
+			{
+				UE_LOG(LogUnrealRs, Error, TEXT("spawn: no local player controller for '%s'"), *Name);
+				return false;
+			}
+			Controller->Possess(Character);
+			Players.Add(Name, Controller);
+		}
 	}
 	else if (Class == TEXT("StaticMeshActor") && !MeshPath.IsEmpty() && !bHasWalk && !bProjectile &&
 		!bHasBox && !bHasCapsule && !bHasRadius)
@@ -752,6 +782,10 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		if (Shape)
 		{
 			Shape->SetCollisionProfileName(Profile);
+			if (!ObjectType.IsEmpty() && !SetObjectType(Shape, ObjectType))
+			{
+				return false;
+			}
 			Shape->SetGenerateOverlapEvents(true);
 			Root = Shape;
 		}
@@ -822,6 +856,8 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	Actor->OnActorBeginOverlap.AddDynamic(this, &ASceneRecorder::OnBeginOverlap);
 	Actor->OnActorEndOverlap.AddDynamic(this, &ASceneRecorder::OnEndOverlap);
 	Actor->OnActorHit.AddDynamic(this, &ASceneRecorder::OnHit);
+	Actor->SetCanBeDamaged(bDamageable);
+	BindDamage(Actor);
 	return true;
 }
 
@@ -1149,6 +1185,17 @@ bool ASceneRecorder::Input(const TArray<FString>& Tokens)
 		else if (Key == TEXT("crouch") && (Value == TEXT("true") || Value == TEXT("false")))
 		{
 			Walker->bCrouch = Value == TEXT("true");
+		}
+		else if (Key == TEXT("control"))
+		{
+			// The controller's control rotation, pitch,yaw,roll (ai=true or player=true).
+			FVector R;
+			AController* Controller = ControllerOf(Tokens[1]);
+			if (!Controller || !ParseNumbers(Value, 3, R))
+			{
+				return false;
+			}
+			Controller->SetControlRotation(FRotator(R.X, R.Y, R.Z));
 		}
 		else
 		{

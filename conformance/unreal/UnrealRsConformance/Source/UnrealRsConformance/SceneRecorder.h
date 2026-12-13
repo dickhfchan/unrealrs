@@ -100,6 +100,31 @@ private:
 	/** Adds a ConstraintBroken event for each joint broken since the last frame. */
 	void PollConstraints();
 
+	/** `damage`, `pointdamage` and `radialdamage` (SceneRecorderDamage.cpp). */
+	bool Damage(const TArray<FString>& Tokens);
+	/** Records the actor's OnTakeAnyDamage, OnTakePointDamage and OnTakeRadialDamage. */
+	void BindDamage(AActor* Actor);
+	/** The controller of a character spawned with ai=true or player=true. */
+	class AController* ControllerOf(const FString& Name) const;
+	/** The player controller of local player Index, made if need be. */
+	class APlayerController* PlayerControllerFor(int32 Index);
+	/** object=: sets the shape's object type by name. */
+	static bool SetObjectType(class UPrimitiveComponent* Shape, const FString& Name);
+	/** `impulse` and `radialimpulse` on a character's movement or a body. */
+	bool Impulse(const TArray<FString>& Tokens);
+	/** Logs each controlled character's control rotation (LogUnrealRsMotion). */
+	void LogControllers();
+	UFUNCTION()
+	void OnTakeAnyDamage(AActor* DamagedActor, float Damage, const class UDamageType* DamageType,
+		class AController* InstigatedBy, AActor* DamageCauser);
+	UFUNCTION()
+	void OnTakePointDamage(AActor* DamagedActor, float Damage, class AController* InstigatedBy, FVector HitLocation,
+		class UPrimitiveComponent* FHitComponent, FName BoneName, FVector ShotFromDirection,
+		const class UDamageType* DamageType, AActor* DamageCauser);
+	UFUNCTION()
+	void OnTakeRadialDamage(AActor* DamagedActor, float Damage, const class UDamageType* DamageType, FVector Origin,
+		const FHitResult& HitInfo, class AController* InstigatedBy, AActor* DamageCauser);
+
 	/** Writes the world as a scene script to ExportPath (`export`, or -UnrealRsExport with no scene). */
 	bool ExportWorld();
 	void RecordFrame();
@@ -130,6 +155,8 @@ private:
 
 	/** AI controllers of characters spawned with ai=true, by the character's name. */
 	TMap<FString, TWeakObjectPtr<AConformanceAIController>> AIs;
+	/** Player controllers of characters spawned with player=true, by the character's name. */
+	TMap<FString, TWeakObjectPtr<class APlayerController>> Players;
 	/** The path each AI last followed, as recorded, to record only changes. */
 	TMap<FString, TArray<FVector>> LastPaths;
 	/** A `navmesh` command's settings, applied to the navmesh once it exists. */
