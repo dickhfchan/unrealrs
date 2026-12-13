@@ -172,6 +172,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 	if (Frame > 0)
 	{
 		PollConstraints();
+		PollAI();
 		RecordFrame();
 		LogMotion();
 		// Log when a navmesh rebuild (after a `destroy` or `move`) starts and ends.
@@ -396,6 +397,12 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 		FramesLeft = FCString::Atoi(*Tokens[1]);
 		return true;
 	}
+	bool bHandled = false;
+	const bool bAIOk = AICommand(Line, Tokens, bHandled);
+	if (bHandled)
+	{
+		return bAIOk;
+	}
 	UE_LOG(LogUnrealRs, Error, TEXT("'%s' is not supported by the recorder"), *Command);
 	return false;
 }
@@ -443,6 +450,16 @@ bool ASceneRecorder::SetMovementProperty(UCharacterMovementComponent* Movement, 
 		return true;
 	}
 	FProperty* Property = FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key);
+	// A pawn's flag, such as bUseControllerRotationYaw, set on the character.
+	if (FBoolProperty* PawnBool = Property ? nullptr : FindFProperty<FBoolProperty>(APawn::StaticClass(), *Key))
+	{
+		if (Value != TEXT("true") && Value != TEXT("false"))
+		{
+			return false;
+		}
+		PawnBool->SetPropertyValue_InContainer(Movement->GetOwner(), Value == TEXT("true"));
+		return true;
+	}
 	if (FBoolProperty* Bool = CastField<FBoolProperty>(Property))
 	{
 		if (Value != TEXT("true") && Value != TEXT("false"))
@@ -587,7 +604,8 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("bDynamicObstacle") || Key == TEXT("AreaClassOverride")) { NavShapeProps.Emplace(Key, Value); }
 		else if (Key == TEXT("bCanBeDamaged")) { bDamageable = Value == TEXT("true"); bOk = bDamageable || Value == TEXT("false"); }
 		else if (IsPawnProperty(Key)) { PawnProps.Emplace(Key, Value); }
-		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
+		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key) ||
+			FindFProperty<FBoolProperty>(APawn::StaticClass(), *Key))
 		{
 			// A character movement property by its Unreal name, such as MaxAcceleration.
 			MovementProps.Emplace(Key, Value);

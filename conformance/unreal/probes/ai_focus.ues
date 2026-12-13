@@ -1,0 +1,34 @@
+# Probe: AAIController focus. A pawn standing with its focus on a walking
+# character; pawns moving with a gameplay focus on it, with and without
+# strafing; one moving with no focus; a focal point high up, then cleared; a
+# focus at Default priority while moving (the move's own focus wins); and a
+# pawn that does not use the controller's yaw (bUseControllerRotationYaw=false).
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+navmesh min=-3000,-3000,-100 max=3000,3000,600 AgentRadius=34 AgentHeight=176
+spawn Pawn Runner loc=-1200,2000,90.15 capsule=34,88 collision=block walk=1,0 MaxWalkSpeed=300
+spawn Pawn Watch loc=0,-2200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Strafe loc=-1500,-1200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn NoStrafe loc=-1500,-600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Plain loc=-1500,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Low loc=-1500,600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Point loc=1500,-2200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn NoYaw loc=-1500,-2200,90.15 capsule=34,88 collision=block walk=0,0 ai=true bUseControllerRotationYaw=false
+focus Watch Runner
+focus Strafe Runner
+focus NoStrafe Runner
+focus Low Runner priority=default
+focus Point 1800,-1900,400
+focus NoYaw Runner
+moveto Strafe 1500,-1200,0
+moveto NoStrafe 1500,-600,0 strafe=false
+moveto Plain 1500,0,0
+moveto Low 1500,600,0
+run 90
+clearfocus Point
+clearfocus Strafe
+clearfocus Low priority=default
+run 30
+focus Plain Runner
+moveto Low 1500,1000,0
+run 120

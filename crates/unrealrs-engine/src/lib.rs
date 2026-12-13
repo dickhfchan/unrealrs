@@ -26,7 +26,10 @@ pub mod tags;
 mod trimesh;
 mod world;
 
-pub use ai::{AIControllerComponent, MoveGoal, MoveRequest, MoveRequestResult, MoveResult};
+pub use ai::{
+    AIControllerComponent, FocusPriority, FocusTarget, MoveGoal, MoveRequest, MoveRequestResult,
+    MoveResult,
+};
 pub use camera::{CameraComponent, SpringArmComponent, ViewInfo};
 pub use collision::{CollisionResponse, Shape};
 pub use constraints::{ConstraintMotion, PhysicsConstraintComponent};

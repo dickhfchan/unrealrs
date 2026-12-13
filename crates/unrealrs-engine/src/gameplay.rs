@@ -839,7 +839,8 @@ pub struct CharacterMovementComponent {
     pub control_rotation: Rotator,
     /// The pawn turns to the controller's yaw, pitch and roll
     /// (`APawn::bUseControllerRotationYaw`, `...Pitch`, `...Roll`; Unreal's
-    /// defaults: yaw only). Only a player controller turns it so here.
+    /// defaults: yaw only), for a player controller; an AI controller turns
+    /// it to its yaw only.
     pub use_controller_rotation_pitch: bool,
     pub use_controller_rotation_yaw: bool,
     pub use_controller_rotation_roll: bool,
@@ -2702,5 +2703,6 @@ impl Component for CharacterMovementComponent {
         "JumpOutOfWaterPitch" => jump_out_of_water_pitch,
         "OutofWaterZ" => out_of_water_z,
         "MaxOutOfWaterStepHeight" => max_out_of_water_step_height,
+        "bUseControllerRotationYaw" => use_controller_rotation_yaw,
     }
 }

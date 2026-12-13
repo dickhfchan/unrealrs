@@ -233,4 +233,13 @@ private:
 	/** Area and filter classes defined by the scene, by script name. */
 	TMap<FString, UClass*> NavAreas;
 	TMap<FString, UClass*> NavFilters;
+
+	/** focus, clearfocus, perception, noise, blackboard, tree, runtree and bbset
+	 * (SceneRecorderAI.cpp); bHandled is set for those commands. */
+	bool AICommand(const FString& Line, const TArray<FString>& Tokens, bool& bHandled);
+	/** Adds the AI events since the last frame (behaviour trees' active nodes). */
+	void PollAI();
+	/** Objects the AI commands made (perception listeners, trees, blackboards), kept alive. */
+	UPROPERTY()
+	TArray<TObjectPtr<UObject>> AIObjects;
 };

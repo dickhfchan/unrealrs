@@ -26,6 +26,24 @@
 //!   finds a new path if the actor is more than 100 cm from the path's end.
 //! - Every 0.5 s the character's location is sampled; when the last ten samples
 //!   all lie within 10 cm of their centre, the move ends `Blocked`.
+//!
+//! Focus (`SetFocus`, `SetFocalPoint`, `ClearFocus`; documented: three
+//! priorities, `Default` < `Move` < `Gameplay`, the highest one set wins, and
+//! path following sets the `Move` one). Recorded in UE 5.8.4
+//! (`conformance/unreal/probes/ai_focus.ues`):
+//!
+//! - The controller's control rotation points at the focal point, from the pawn's
+//!   location at the start of the frame; at a focus actor where that actor is when
+//!   the controller ticks (after its own move, if it moved first this frame), with
+//!   pitch from the pawn's eyes (`BaseEyeHeight`, 64 cm) to the actor's location;
+//!   at a focal point with no pitch.
+//! - A pawn with `bUseControllerRotationYaw` (a character's default) takes the
+//!   control rotation's yaw at once; without it, it keeps its own.
+//! - With no focal point, the control rotation is the pawn's rotation
+//!   (`bSetControlRotationFromPawnOrientation`).
+//! - A gameplay focus outranks the move's: a moving pawn faces it, strafing or
+//!   not (`bAllowStrafe` changed nothing seen), and turns back along its path when
+//!   it is cleared.
 
 use unrealrs_core::{Rotator, Vector};
 
@@ -87,6 +105,9 @@ pub struct MoveRequest {
     /// The query filter (`FilterClass`), by its index in the world's
     /// navigation definitions; `None` for the default.
     pub filter: Option<usize>,
+    /// `bCanStrafe` / `bAllowStrafe`. Kept for scripts: UE 5.8.4 moved and turned
+    /// pawns the same with and without it (`ai_focus.ues`, `nav_open.ues`).
+    pub allow_strafe: bool,
 }
 
 impl MoveRequest {
@@ -99,9 +120,44 @@ impl MoveRequest {
             project_goal: false,
             allow_partial: true,
             filter: None,
+            allow_strafe: true,
         }
     }
 }
+
+/// `EAIFocusPriority`: a controller keeps one focus per priority, and looks at
+/// the highest one set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FocusPriority {
+    Default = 0,
+    /// Set by path following while a move is under way.
+    Move = 1,
+    Gameplay = 2,
+}
+
+impl FocusPriority {
+    /// `default`, `move` or `gameplay`.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "default" => Some(Self::Default),
+            "move" => Some(Self::Move),
+            "gameplay" => Some(Self::Gameplay),
+            _ => None,
+        }
+    }
+}
+
+/// What a controller focuses on: a point (`SetFocalPoint`) or an actor (`SetFocus`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FocusTarget {
+    Point(Vector),
+    Actor(ActorId),
+}
+
+/// `ACharacter`'s `BaseEyeHeight`: the controller looks from this far above the
+/// pawn's location (UE 5.8.4 pitches toward a focus actor from 64 cm up:
+/// `ai_focus.ues`).
+pub const BASE_EYE_HEIGHT: f64 = 64.0;
 
 /// `EPathFollowingRequestResult`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,12 +174,6 @@ pub enum MoveResult {
     Blocked,
     Aborted,
     Invalid,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Focus {
-    Point(Vector),
-    Actor(ActorId),
 }
 
 #[derive(Clone, Debug)]
@@ -158,7 +208,12 @@ struct ActiveMove {
 #[derive(Default)]
 pub struct AIControllerComponent {
     active: Option<ActiveMove>,
-    focus: Option<Focus>,
+    /// The focus at each priority (`FocusPriority as usize`).
+    focus: [Option<FocusTarget>; 3],
+    /// Moves requested so far, and the last one to finish with its result, for
+    /// behaviour tree tasks waiting on their move.
+    pub(crate) move_count: u64,
+    pub(crate) last_finished: Option<(u64, MoveResult)>,
     /// The path as last written to the frame log, so only changes are written.
     logged_path: Vec<Vector>,
 }
@@ -176,6 +231,52 @@ impl AIControllerComponent {
     pub fn is_moving(&self) -> bool {
         self.active.is_some()
     }
+
+    /// The focus at a priority (`GetFocusActorForPriority` / `GetFocalPointForPriority`).
+    pub fn focus(&self, priority: FocusPriority) -> Option<FocusTarget> {
+        self.focus[priority as usize]
+    }
+
+    /// The focus looked at: the highest priority one set.
+    pub fn current_focus(&self) -> Option<(FocusPriority, FocusTarget)> {
+        [
+            FocusPriority::Gameplay,
+            FocusPriority::Move,
+            FocusPriority::Default,
+        ]
+        .into_iter()
+        .find_map(|p| self.focus[p as usize].map(|f| (p, f)))
+    }
+}
+
+/// `SetFocus` / `SetFocalPoint`: the AI pawn's controller looks at `target`
+/// whenever no higher priority focus is set.
+pub fn set_focus(
+    world: &mut World,
+    pawn: ActorId,
+    target: FocusTarget,
+    priority: FocusPriority,
+) -> Result<(), String> {
+    let name = world.actor_name(pawn);
+    let ai = world
+        .component_mut::<AIControllerComponent>(pawn)
+        .ok_or_else(|| format!("'{name}' has no AI controller (spawn it with ai=true)"))?;
+    ai.focus[priority as usize] = Some(target);
+    Ok(())
+}
+
+/// `ClearFocus`: forgets the focus at `priority`.
+pub fn clear_focus(
+    world: &mut World,
+    pawn: ActorId,
+    priority: FocusPriority,
+) -> Result<(), String> {
+    let name = world.actor_name(pawn);
+    let ai = world
+        .component_mut::<AIControllerComponent>(pawn)
+        .ok_or_else(|| format!("'{name}' has no AI controller (spawn it with ai=true)"))?;
+    ai.focus[priority as usize] = None;
+    Ok(())
 }
 
 /// The velocity a walking character ends a frame with when path following
@@ -289,6 +390,9 @@ pub fn move_to(
     {
         finish(world, pawn, MoveResult::Aborted, false);
     }
+    if let Some(ai) = world.component_mut::<AIControllerComponent>(pawn) {
+        ai.move_count += 1;
+    }
     let radius = capsule(world, pawn).map_or(0.0, |(r, _)| r);
     let default_acceptance = radius * DEFAULT_ACCEPTANCE_PCT;
     let acceptance = if request.acceptance_radius < 0.0 {
@@ -303,6 +407,7 @@ pub fn move_to(
     };
     let (acceptance, end_acceptance) = (acceptance + overlap, default_acceptance + overlap);
     let fail = |world: &mut World| {
+        note_finished(world, pawn, MoveResult::Invalid);
         world.log(format!("MoveCompleted {name} Invalid"));
         world.log(format!("MoveRequest {name} Failed"));
         Ok(MoveRequestResult::Failed)
@@ -322,6 +427,7 @@ pub fn move_to(
         actor => actor,
     };
     if within(world, pawn, goal, acceptance) {
+        note_finished(world, pawn, MoveResult::Success);
         world.log(format!("MoveCompleted {name} Success"));
         world.log(format!("MoveRequest {name} AlreadyAtGoal"));
         return Ok(MoveRequestResult::AlreadyAtGoal);
@@ -365,7 +471,7 @@ pub fn move_to(
     let focus = focus_for(&mv);
     if let Some(ai) = world.component_mut::<AIControllerComponent>(pawn) {
         ai.active = Some(mv);
-        ai.focus = Some(focus);
+        ai.focus[FocusPriority::Move as usize] = Some(focus);
     }
     world.log(format!("MoveRequest {name} RequestSuccessful"));
     Ok(MoveRequestResult::RequestSuccessful)
@@ -386,7 +492,8 @@ pub fn stop_movement(world: &mut World, pawn: ActorId) {
 fn finish(world: &mut World, pawn: ActorId, result: MoveResult, stop: bool) {
     if let Some(ai) = world.component_mut::<AIControllerComponent>(pawn) {
         ai.active = None;
-        ai.focus = None;
+        ai.focus[FocusPriority::Move as usize] = None;
+        ai.last_finished = Some((ai.move_count, result));
     }
     if stop {
         if let Some(cmc) = world.component_mut::<CharacterMovementComponent>(pawn) {
@@ -401,20 +508,27 @@ fn finish(world: &mut World, pawn: ActorId, result: MoveResult, stop: bool) {
     ));
 }
 
+/// Notes a move that ended as soon as it was requested.
+fn note_finished(world: &mut World, pawn: ActorId, result: MoveResult) {
+    if let Some(ai) = world.component_mut::<AIControllerComponent>(pawn) {
+        ai.last_finished = Some((ai.move_count, result));
+    }
+}
+
 /// The focal point while walking to the current path point.
-fn focus_for(mv: &ActiveMove) -> Focus {
+fn focus_for(mv: &ActiveMove) -> FocusTarget {
     let last = mv.segment + 1 >= mv.path.len();
     if let (true, MoveGoal::Actor(id)) = (last, mv.goal) {
-        return Focus::Actor(id);
+        return FocusTarget::Actor(id);
     }
     let end = mv.path[mv.segment];
     let start = mv.path[mv.segment - 1];
     let dir = Vector::new(end.x - start.x, end.y - start.y, 0.0);
     let len = dir.size();
     if len > 0.0 {
-        Focus::Point(end + dir * (FOCAL_DISTANCE / len))
+        FocusTarget::Point(end + dir * (FOCAL_DISTANCE / len))
     } else {
-        Focus::Point(end)
+        FocusTarget::Point(end)
     }
 }
 
@@ -430,28 +544,54 @@ fn hit_goal(world: &World, pawn: ActorId, goal: ActorId) -> bool {
 }
 
 impl AIControllerComponent {
-    /// The controller's part: turn the pawn toward the focal point, from where it
-    /// began the frame.
+    /// The controller's part (`UpdateControlRotation`): point the control
+    /// rotation at the focal point, from where the pawn began the frame, and turn
+    /// the pawn to its yaw.
     fn face_focus(&self, owner: ActorId, world: &mut World) {
-        let Some(focus) = self.focus else {
+        let mut transform = world.world_transform(owner);
+        let Some((priority, focus)) = self.current_focus() else {
+            // No focal point: the control rotation follows the pawn.
+            let r = transform.rotation.rotator();
+            if let Some(cmc) = world.component_mut::<CharacterMovementComponent>(owner) {
+                cmc.control_rotation = r;
+            }
             return;
         };
-        let target = match focus {
-            Focus::Point(p) => p,
-            // Where the actor began the frame: the controller turns before
-            // anything moves (`nav_actor.ues`, `Chase`).
-            Focus::Actor(id) if world.is_valid(id) => world.frame_start_transform(id).translation,
-            Focus::Actor(_) => return,
-        };
-        let mut transform = world.world_transform(owner);
         let from = world.frame_start_transform(owner).translation;
+        let (target, pitched) = match focus {
+            FocusTarget::Point(p) => (p, false),
+            // The move's own focus on its goal actor: where the actor began the
+            // frame (`nav_actor.ues`, `Chase`).
+            FocusTarget::Actor(id) if world.is_valid(id) && priority == FocusPriority::Move => {
+                (world.frame_start_transform(id).translation, true)
+            }
+            // Any other focus actor: where it is now (`ai_focus.ues`, `Watch`).
+            FocusTarget::Actor(id) if world.is_valid(id) => (world.location(id), true),
+            FocusTarget::Actor(_) => return,
+        };
         let (dx, dy) = (target.x - from.x, target.y - from.y);
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let r = transform.rotation.rotator();
-        transform.rotation = Rotator::new(r.pitch, dy.atan2(dx).to_degrees(), r.roll).quaternion();
-        world.set_world_transform(owner, transform);
+        let yaw = dy.atan2(dx).to_degrees();
+        let pitch = if pitched {
+            let rise = target.z - (from.z + BASE_EYE_HEIGHT);
+            rise.atan2((dx * dx + dy * dy).sqrt()).to_degrees()
+        } else {
+            0.0
+        };
+        let turn = match world.component_mut::<CharacterMovementComponent>(owner) {
+            Some(cmc) => {
+                cmc.control_rotation = Rotator::new(pitch, yaw, 0.0);
+                cmc.use_controller_rotation_yaw
+            }
+            None => true,
+        };
+        if turn {
+            let r = transform.rotation.rotator();
+            transform.rotation = Rotator::new(r.pitch, yaw, r.roll).quaternion();
+            world.set_world_transform(owner, transform);
+        }
     }
 
     /// The path following's part, after the character has moved: check for the
@@ -582,7 +722,7 @@ impl AIControllerComponent {
         let towards = Vector::new(target.x - at.x, target.y - at.y, 0.0);
         let distance = towards.size();
         let focus = focus_for(mv);
-        self.focus = Some(focus);
+        self.focus[FocusPriority::Move as usize] = Some(focus);
         let cmc = world.component_mut::<CharacterMovementComponent>(owner)?;
         let top = if cmc.is_crouched() {
             cmc.max_walk_speed_crouched
@@ -614,7 +754,8 @@ impl Component for AIControllerComponent {
             // `finish` works on the component in the world, which is checked out
             // while it ticks: end the move here.
             self.active = None;
-            self.focus = None;
+            self.focus[FocusPriority::Move as usize] = None;
+            self.last_finished = Some((self.move_count, result));
             if let Some(cmc) = world.component_mut::<CharacterMovementComponent>(owner) {
                 cmc.velocity = Vector::ZERO;
                 cmc.requested_velocity = None;

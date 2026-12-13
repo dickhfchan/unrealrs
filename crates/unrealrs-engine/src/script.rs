@@ -134,6 +134,11 @@ One command per line; # starts a comment.
                          walk an ai=true character there over the navmesh; frames
                          record its path as \"paths\" and its moves as events
     stopmove <Name>      abort the move under way
+    focus <Name> <Actor | x,y,z> [priority=default|move|gameplay]
+                         SetFocus / SetFocalPoint (default priority gameplay): the AI
+                         controller's control rotation looks there and the pawn turns
+                         to its yaw (unless bUseControllerRotationYaw=false)
+    clearfocus <Name> [priority=...]    ClearFocus
     navdump              print the navmesh's polygons, by tile
     tags register <Tag> ...              make gameplay tags (and their parents) valid
     tags add|remove|addleaf <Actor> <Tag> ...   change an actor's gameplay tags
@@ -452,6 +457,8 @@ impl Session {
                 }
                 crate::ai::stop_movement(&mut self.world, id);
             }
+            ("focus", [name, target]) => self.focus(name, Some(target), &args)?,
+            ("clearfocus", [name]) => self.focus(name, None, &args)?,
             ("move", [name, delta]) => out.extend(self.move_actor(name, delta, &args)?),
             ("damage" | "pointdamage" | "radialdamage", positional) => {
                 crate::damage::command(&mut self.world, command, positional, &args.pairs)?
@@ -1013,15 +1020,39 @@ impl Session {
                             .ok_or_else(|| format!("filter: no navigation filter '{v}'"))?,
                     )
                 }
-                // Strafing only changes where the pawn faces; it is not modelled.
-                "strafe" => {
-                    flag(k, v)?;
-                }
+                "strafe" => request.allow_strafe = flag(k, v)?,
                 _ => return Err(format!("unknown moveto option '{k}'")),
             }
         }
         crate::ai::move_to(&mut self.world, id, request)?;
         Ok(())
+    }
+
+    /// `focus <Pawn> <Actor | x,y,z> [priority=]`, or with no target
+    /// `clearfocus <Pawn> [priority=]`.
+    fn focus(&mut self, name: &str, target: Option<&str>, args: &Args) -> Result<(), String> {
+        let id = self.find(name)?;
+        let mut priority = crate::ai::FocusPriority::Gameplay;
+        for &(k, v) in &args.pairs {
+            match k {
+                "priority" => {
+                    priority = crate::ai::FocusPriority::parse(v).ok_or_else(|| {
+                        format!("priority: expected default, move or gameplay, got '{v}'")
+                    })?
+                }
+                _ => return Err(format!("unknown focus option '{k}'")),
+            }
+        }
+        match target {
+            Some(t) => {
+                let target = match vec3("focus", t) {
+                    Ok(p) => crate::ai::FocusTarget::Point(p),
+                    Err(_) => crate::ai::FocusTarget::Actor(self.find(t)?),
+                };
+                crate::ai::set_focus(&mut self.world, id, target, priority)
+            }
+            None => crate::ai::clear_focus(&mut self.world, id, priority),
+        }
     }
 
     /// `spawn PhysicsConstraint`: an actor holding a joint, at `loc`/`rot`.

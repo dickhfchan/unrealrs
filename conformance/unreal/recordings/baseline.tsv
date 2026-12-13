@@ -2,6 +2,7 @@
 probe/walk	0.0002	18
 probe/lob	0.0001	0
 probe/acceleration	0.0001	0
+probe/ai_focus	0.0001	0
 probe/air_control	0.0003	0
 probe/attach_components	0.0001	2
 probe/blocked_projectile	0.0001	0
