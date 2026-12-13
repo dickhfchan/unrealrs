@@ -1,0 +1,39 @@
+# Probe: AI characters (an AAIController each) ordered across open floor with
+# MoveToLocation: acceptance radius with and without stop-on-overlap, a slower
+# character, no strafing, turning round, already at the goal, a move stopped
+# (StopMovement) and one replaced by a new request, and a move without pathfinding.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+navmesh min=-3000,-3000,-100 max=3000,3000,600 AgentRadius=34 AgentHeight=176
+spawn Pawn A loc=-2000,-2600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=-2000,-2200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Acc0 loc=-2000,-1800,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Acc50 loc=-2000,-1400,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Acc50o loc=-2000,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Acc100 loc=-2000,-600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Slow loc=-2000,-200,90.15 capsule=34,88 collision=block walk=0,0 ai=true MaxWalkSpeed=300
+spawn Pawn NoStrafe loc=-2000,200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Back loc=-2000,600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn AtGoal loc=-2000,1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Stop loc=-2000,1400,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Redirect loc=-2000,1800,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Direct loc=-2000,2200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn High loc=-2000,2600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 1000,-2600,0
+moveto B 1000,-2000,0
+moveto Acc0 0,-1800,0 acceptance=0 overlap=false
+moveto Acc50 0,-1400,0 acceptance=50 overlap=false
+moveto Acc50o 0,-1000,0 acceptance=50 overlap=true
+moveto Acc100 0,-600,0 acceptance=100
+moveto Slow 0,-200,0
+moveto NoStrafe 0,500,0 strafe=false
+moveto Back -2600,600,0
+moveto AtGoal -1990,1000,0
+moveto Stop 1000,1400,0
+moveto Redirect 1000,1800,0
+moveto Direct 0,2400,0 pathfinding=false
+moveto High 0,2600,300
+run 60
+stopmove Stop
+moveto Redirect -2000,2000,0
+run 300

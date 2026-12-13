@@ -1,0 +1,15 @@
+# Probe: AI characters climbing an 18.4 degree ramp onto a 200 cm platform, and
+# stepping onto a 25 cm step on their way (within the navmesh's 35 cm step).
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor Platform loc=600,0,100 box=200,300,100 collision=block
+spawn Actor Ramp loc=103.1623,0,90.5132 rot=18.434949,0,0 box=316.2278,150,10 collision=block
+spawn Actor Step loc=0,-1000,12.5 box=200,200,12.5 collision=block
+spawn Pawn Up loc=-800,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Side loc=-800,300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn S loc=-700,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto Up 650,0,200
+moveto Side 650,200,200
+moveto S 700,-1000,0
+run 300

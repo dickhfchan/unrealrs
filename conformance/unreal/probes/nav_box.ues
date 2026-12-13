@@ -1,0 +1,15 @@
+# Probe: AI characters walking round a box in their way: a 200 cm cube, a long
+# block (they pass its nearer end), and a cube turned 45 degrees.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor Cube loc=0,-1200,100 box=100,100,100 collision=block
+spawn Actor Long loc=0,0,100 box=150,300,100 collision=block
+spawn Actor Turned loc=0,1200,100 rot=0,45,0 box=100,100,100 collision=block
+spawn Pawn C loc=-700,-1250,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn L loc=-700,100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn T loc=-700,1230,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto C 700,-1150,0
+moveto L 700,60,0
+moveto T 700,1180,0
+run 240

@@ -1,0 +1,10 @@
+# Probe: a navmesh whose bounds end inside the floor: how far a path toward a
+# point past the bounds' edge gets, and a goal just inside the edge.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-1500,-1500,-100 max=1500,1500,600 AgentRadius=34 AgentHeight=176
+spawn Pawn Out loc=0,-500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Edge loc=0,500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto Out 1530,-500,0
+moveto Edge 1440,800,0
+run 240

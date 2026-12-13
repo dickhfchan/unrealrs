@@ -1,0 +1,11 @@
+# Probe: an AI character whose way along a corridor is blocked by a character
+# standing in it, which the navmesh does not know about: the move ends Blocked.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor N loc=0,100,100 box=600,20,100 collision=block
+spawn Actor S loc=0,-100,100 box=600,20,100 collision=block
+spawn Pawn Stand loc=0,0,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn Go loc=-900,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto Go 900,0,0
+run 480

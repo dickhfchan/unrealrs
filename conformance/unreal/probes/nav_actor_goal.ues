@@ -1,0 +1,20 @@
+# Probe: AI characters ordered to actors they cannot collide with (MoveToActor):
+# a bare actor, one with an overlapping box (which the navmesh leaves out), the
+# another without stop-on-overlap, and a bare actor moving across the floor.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor Mark loc=500,-1000,50
+spawn Actor Pad loc=500,0,10 box=50,50,10 collision=overlap
+spawn Actor Mark2 loc=500,-1500,50
+spawn Pawn S1 loc=-800,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn S2 loc=-800,-100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn S3 loc=-800,600,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn S4 loc=-800,-1500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+# After the characters, so each follows where the drone is when it moves.
+spawn Actor Drone loc=300,800,50 vel=0,150,0 gravity=0
+moveto S1 Mark
+moveto S2 Pad
+moveto S3 Drone
+moveto S4 Mark2 acceptance=20 overlap=false
+run 300

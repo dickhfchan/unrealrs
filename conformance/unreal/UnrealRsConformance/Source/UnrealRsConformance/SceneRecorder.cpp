@@ -1,6 +1,12 @@
 #include "SceneRecorder.h"
 
+#include "AIController.h"
 #include "Components/BoxComponent.h"
+#include "ConformanceAIController.h"
+#include "ConformanceNavigationSystem.h"
+#include "NavMesh/RecastNavMesh.h"
+#include "NavigationPath.h"
+#include "Navigation/PathFollowingComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -119,6 +125,29 @@ void ASceneRecorder::BeginPlay()
 	if (!RunCommandsUntilFrames() && !bDone)
 	{
 		Finish();
+		return;
+	}
+	// Nothing moves while the navmesh builds: frame 1 starts when it is done.
+	// Characters stand still without the input frames give them, and their
+	// movement, re-enabled, would miss frame 1: only other movement is stopped.
+	if (bNavPending)
+	{
+		for (const TPair<FString, TWeakObjectPtr<AActor>>& Entry : Actors)
+		{
+			if (AActor* Actor = Entry.Value.Get())
+			{
+				TArray<UMovementComponent*> Movements;
+				Actor->GetComponents(Movements);
+				for (UMovementComponent* Movement : Movements)
+				{
+					if (!Movement->IsA<UCharacterMovementComponent>() && Movement->IsComponentTickEnabled())
+					{
+						Movement->SetComponentTickEnabled(false);
+						FrozenMovements.Add(Movement);
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -126,6 +155,11 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (bDone)
+	{
+		return;
+	}
+	// The frames wait for the navmesh: the characters stand still meanwhile.
+	if (bNavPending && !UpdateNavBuild())
 	{
 		return;
 	}
@@ -236,6 +270,24 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 	if (Command == TEXT("add"))
 	{
 		return Add(Tokens);
+	}
+	if (Command == TEXT("navmesh"))
+	{
+		if (Frame > 0 || bNavPending)
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("navmesh: only one, before the first run"));
+			return false;
+		}
+		return NavMesh(Tokens);
+	}
+	if (Command == TEXT("moveto") || Command == TEXT("stopmove"))
+	{
+		if (bNavPending)
+		{
+			DeferredLines.Add(Line);
+			return true;
+		}
+		return Command == TEXT("moveto") ? MoveTo(Tokens) : StopMove(Tokens);
 	}
 	if (Command == TEXT("export"))
 	{
@@ -387,6 +439,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	double Mass = 0.0, Friction = 0.0, Restitution = 0.0, Damping = 0.0, AngDamping = 0.0;
 	FString Collision = TEXT("overlap");
 	FString MeshPath;
+	bool bAI = false;
 	TArray<TPair<FString, FString>> MovementProps;
 	TArray<TPair<FString, FString>> VolumeProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
@@ -427,6 +480,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			// A physics volume property by its Unreal name, such as bWaterVolume.
 			VolumeProps.Emplace(Key, Value);
 		}
+		else if (Key == TEXT("ai")) { bAI = Value == TEXT("true"); bOk = bAI || Value == TEXT("false"); }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
 		{
 			// A character movement property by its Unreal name, such as MaxAcceleration.
@@ -473,7 +527,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: angvel=, mass=, friction=, restitution=, damping= and angdamping= need physics=true"));
 		return false;
 	}
-	if (MovementProps.Num() > 0 && !(Class == TEXT("Pawn") && bHasWalk))
+	if ((MovementProps.Num() > 0 || bAI) && !(Class == TEXT("Pawn") && bHasWalk))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: movement properties need a walking Pawn"));
 		return false;
@@ -531,6 +585,24 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		Character->AddTickPrerequisiteActor(this);
 		Walkers.Add(Name, FWalker{Character, Walk, false, false});
 		Actor = Character;
+		if (bAI)
+		{
+			// A stock AI controller (reporting its finished moves) possesses it.
+			FActorSpawnParameters ControllerParams;
+			ControllerParams.Name = FName(*(Name + TEXT("_AI")));
+			AConformanceAIController* Controller = GetWorld()->SpawnActor<AConformanceAIController>(
+				AConformanceAIController::StaticClass(), Transform, ControllerParams);
+			if (!Controller)
+			{
+				return false;
+			}
+			Controller->Possess(Character);
+			Controller->OnMoveFinished = [this, Name](const FString& Result)
+			{
+				PendingEvents.Add(FString::Printf(TEXT("MoveCompleted %s %s"), *Name, *Result));
+			};
+			AIs.Add(Name, Controller);
+		}
 	}
 	else if (Class == TEXT("StaticMeshActor") && !MeshPath.IsEmpty() && !bHasWalk && !bProjectile &&
 		!bHasBox && !bHasCapsule && !bHasRadius)
@@ -1011,14 +1083,44 @@ void ASceneRecorder::RecordFrame()
 		Poses.Add(FString::Printf(TEXT("\"%s\":{\"loc\":[%s,%s,%s],\"rot\":[%s,%s,%s]}"), *Key,
 			*Num(L.X), *Num(L.Y), *Num(L.Z), *Num(R.Pitch), *Num(R.Yaw), *Num(R.Roll)));
 	}
+	// Each AI's path, when it differs from the one last recorded.
+	TArray<FString> Paths;
+	for (const TPair<FString, TWeakObjectPtr<AConformanceAIController>>& Pair : AIs)
+	{
+		const AConformanceAIController* Controller = Pair.Value.Get();
+		const UPathFollowingComponent* Following = Controller ? Controller->GetPathFollowingComponent() : nullptr;
+		TArray<FVector> Points;
+		if (Following && Following->GetPath().IsValid() && Following->GetPath()->IsValid())
+		{
+			for (const FNavPathPoint& Point : Following->GetPath()->GetPathPoints())
+			{
+				Points.Add(Point.Location);
+			}
+		}
+		TArray<FVector>& Last = LastPaths.FindOrAdd(Pair.Key);
+		if (Points == Last)
+		{
+			continue;
+		}
+		Last = Points;
+		TArray<FString> Texts;
+		for (const FVector& P : Points)
+		{
+			Texts.Add(FString::Printf(TEXT("[%s,%s,%s]"), *Num(P.X), *Num(P.Y), *Num(P.Z)));
+		}
+		Paths.Add(FString::Printf(TEXT("\"%s\":[%s]"), *Pair.Key, *FString::Join(Texts, TEXT(","))));
+	}
 	TArray<FString> Events;
 	for (const FString& Event : PendingEvents)
 	{
 		Events.Add(FString::Printf(TEXT("\"%s\""), *Event));
 	}
 	PendingEvents.Reset();
-	Recording.Add(FString::Printf(TEXT("{\"frame\":%lld,\"time\":%s,\"actors\":{%s},\"events\":[%s]}"),
-		Frame, *Num(Time), *FString::Join(Poses, TEXT(",")), *FString::Join(Events, TEXT(","))));
+	const FString PathText = Paths.Num() > 0
+		? FString::Printf(TEXT(",\"paths\":{%s}"), *FString::Join(Paths, TEXT(",")))
+		: FString();
+	Recording.Add(FString::Printf(TEXT("{\"frame\":%lld,\"time\":%s,\"actors\":{%s},\"events\":[%s]%s}"),
+		Frame, *Num(Time), *FString::Join(Poses, TEXT(",")), *FString::Join(Events, TEXT(",")), *PathText));
 }
 
 void ASceneRecorder::Finish()
@@ -1042,4 +1144,294 @@ void ASceneRecorder::Fail(const FString& Message)
 	SetActorTickEnabled(false);
 	UE_LOG(LogUnrealRs, Error, TEXT("%s"), *Message);
 	FPlatformMisc::RequestExitWithStatus(false, 1, TEXT("UnrealRsSceneRecorder"));
+}
+
+AActor* ASceneRecorder::FindActor(const FString& Name) const
+{
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Actors)
+	{
+		if (Pair.Key == Name)
+		{
+			return Pair.Value.Get();
+		}
+	}
+	return nullptr;
+}
+
+namespace
+{
+	/** Sets an ARecastNavMesh property by its Unreal name. CellSize, CellHeight and
+	 *  AgentMaxStepHeight are set for every resolution. */
+	bool SetNavMeshProperty(ARecastNavMesh* NavMesh, const FString& Key, const FString& Value)
+	{
+		double V = 0.0;
+		const bool bNumber = ParseNumber(Value, V);
+		for (uint8 R = 0; R < (uint8)ENavigationDataResolution::MAX; ++R)
+		{
+			const ENavigationDataResolution Resolution = (ENavigationDataResolution)R;
+			if (Key == TEXT("CellSize") && bNumber) { NavMesh->SetCellSize(Resolution, float(V)); }
+			else if (Key == TEXT("CellHeight") && bNumber) { NavMesh->SetCellHeight(Resolution, float(V)); }
+			else if (Key == TEXT("AgentMaxStepHeight") && bNumber) { NavMesh->SetAgentMaxStepHeight(Resolution, float(V)); }
+			else { break; }
+			if (R + 1 == (uint8)ENavigationDataResolution::MAX) { return true; }
+		}
+		FProperty* Property = FindFProperty<FProperty>(ARecastNavMesh::StaticClass(), *Key);
+		if (FBoolProperty* Bool = CastField<FBoolProperty>(Property))
+		{
+			if (Value != TEXT("true") && Value != TEXT("false"))
+			{
+				return false;
+			}
+			Bool->SetPropertyValue_InContainer(NavMesh, Value == TEXT("true"));
+			return true;
+		}
+		if (!bNumber)
+		{
+			return false;
+		}
+		if (FFloatProperty* Float = CastField<FFloatProperty>(Property))
+		{
+			Float->SetPropertyValue_InContainer(NavMesh, float(V));
+			return true;
+		}
+		if (FDoubleProperty* Double = CastField<FDoubleProperty>(Property))
+		{
+			Double->SetPropertyValue_InContainer(NavMesh, V);
+			return true;
+		}
+		if (FIntProperty* Int = CastField<FIntProperty>(Property))
+		{
+			Int->SetPropertyValue_InContainer(NavMesh, int32(V));
+			return true;
+		}
+		return false;
+	}
+}
+
+bool ASceneRecorder::NavMesh(const TArray<FString>& Tokens)
+{
+	// navmesh min=x,y,z max=x,y,z [<ARecastNavMesh property>=<value> ...]
+	FVector Min = FVector::ZeroVector, Max = FVector::ZeroVector;
+	bool bMin = false, bMax = false;
+	NavSettings.Reset();
+	for (int32 i = 1; i < Tokens.Num(); ++i)
+	{
+		FString Key, Value;
+		if (!SplitPair(Tokens[i], Key, Value))
+		{
+			return false;
+		}
+		if (Key == TEXT("min")) { bMin = ParseNumbers(Value, 3, Min); if (!bMin) { return false; } }
+		else if (Key == TEXT("max")) { bMax = ParseNumbers(Value, 3, Max); if (!bMax) { return false; } }
+		else
+		{
+			// Checked on the class defaults, which also seed the navmesh when it is created.
+			if (!SetNavMeshProperty(GetMutableDefault<ARecastNavMesh>(), Key, Value))
+			{
+				UE_LOG(LogUnrealRs, Error, TEXT("navmesh: cannot set %s=%s"), *Key, *Value);
+				return false;
+			}
+			NavSettings.Emplace(Key, Value);
+		}
+	}
+	if (!bMin || !bMax)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("navmesh: needs min=x,y,z max=x,y,z"));
+		return false;
+	}
+	UNavigationSystemV1* Nav = Cast<UNavigationSystemV1>(GetWorld()->GetNavigationSystem());
+	if (!Nav)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("navmesh: the world has no navigation system"));
+		return false;
+	}
+	FConformanceNavigationBounds::Add(*Nav, FBox(Min, Max));
+	bNavPending = true;
+	bNavConfigured = false;
+	NavWaitTicks = 0;
+	return true;
+}
+
+bool ASceneRecorder::UpdateNavBuild()
+{
+	UNavigationSystemV1* Nav = Cast<UNavigationSystemV1>(GetWorld()->GetNavigationSystem());
+	if (!Nav)
+	{
+		Fail(TEXT("navmesh: no navigation system"));
+		return false;
+	}
+	++NavWaitTicks;
+	ARecastNavMesh* NavMesh = Cast<ARecastNavMesh>(Nav->GetDefaultNavDataInstance(
+		NavWaitTicks > 30 ? FNavigationSystem::Create : FNavigationSystem::DontCreate));
+	if (!NavMesh)
+	{
+		if (NavWaitTicks > 600)
+		{
+			Fail(TEXT("navmesh: no navmesh was created"));
+		}
+		return false;
+	}
+	if (!bNavConfigured)
+	{
+		for (const TPair<FString, FString>& Setting : NavSettings)
+		{
+			SetNavMeshProperty(NavMesh, Setting.Key, Setting.Value);
+		}
+		NavMesh->RebuildAll();
+		bNavConfigured = true;
+		NavWaitTicks = 0;
+		return false;
+	}
+	if (Nav->IsNavigationBuildInProgress() || NavWaitTicks < 5)
+	{
+		if (NavWaitTicks > 3000)
+		{
+			Fail(TEXT("navmesh: the build did not finish"));
+		}
+		return false;
+	}
+	UE_LOG(LogUnrealRs, Display, TEXT("navmesh built after %d ticks: AgentRadius %g AgentHeight %g MaxStep %g MaxSlope %g CellSize %g CellHeight %g"),
+		NavWaitTicks, NavMesh->AgentRadius, NavMesh->AgentHeight,
+		NavMesh->GetAgentMaxStepHeight(ENavigationDataResolution::Default), NavMesh->AgentMaxSlope,
+		NavMesh->GetCellSize(ENavigationDataResolution::Default), NavMesh->GetCellHeight(ENavigationDataResolution::Default));
+	DumpNavMesh();
+	bNavPending = false;
+	for (const TWeakObjectPtr<UMovementComponent>& Movement : FrozenMovements)
+	{
+		if (Movement.IsValid())
+		{
+			Movement->SetComponentTickEnabled(true);
+		}
+	}
+	FrozenMovements.Reset();
+	TArray<FString> Lines2 = MoveTemp(DeferredLines);
+	DeferredLines.Reset();
+	for (const FString& Line : Lines2)
+	{
+		if (!RunCommand(Line))
+		{
+			Fail(FString::Printf(TEXT("cannot replay '%s'"), *Line.TrimStartAndEnd()));
+			return false;
+		}
+	}
+	return true;
+}
+
+void ASceneRecorder::DumpNavMesh()
+{
+	UNavigationSystemV1* Nav = Cast<UNavigationSystemV1>(GetWorld()->GetNavigationSystem());
+	const ARecastNavMesh* NavMesh = Nav ? Cast<ARecastNavMesh>(Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate)) : nullptr;
+	if (!NavMesh)
+	{
+		return;
+	}
+	TArray<FString> Out;
+	int32 Count = 0;
+	TArray<FNavTileRef> Tiles;
+	NavMesh->GetAllNavMeshTiles(Tiles);
+	for (int32 TileIndex = 0; TileIndex < Tiles.Num(); ++TileIndex)
+	{
+		const FNavTileRef Tile = Tiles[TileIndex];
+		TArray<FNavPoly> Polys;
+		if (!NavMesh->GetPolysInTile(Tile, Polys))
+		{
+			continue;
+		}
+		for (const FNavPoly& Poly : Polys)
+		{
+			TArray<FVector> Verts;
+			NavMesh->GetPolyVerts(Poly.Ref, Verts);
+			TArray<FString> Texts;
+			for (const FVector& V : Verts)
+			{
+				Texts.Add(FString::Printf(TEXT("%s,%s,%s"), *Num(V.X), *Num(V.Y), *Num(V.Z)));
+			}
+			Out.Add(FString::Printf(TEXT("tile %d poly %s"), TileIndex, *FString::Join(Texts, TEXT(" "))));
+			++Count;
+		}
+	}
+	FFileHelper::SaveStringToFile(FString::Join(Out, TEXT("\n")) + TEXT("\n"), *(OutPath + TEXT(".nav")));
+	UE_LOG(LogUnrealRs, Display, TEXT("navmesh: %d polygons, written to %s.nav"), Count, *OutPath);
+}
+
+bool ASceneRecorder::MoveTo(const TArray<FString>& Tokens)
+{
+	// moveto <Pawn> <x,y,z | Actor> [acceptance=] [overlap=] [pathfinding=] [project=] [strafe=] [partial=]
+	if (Tokens.Num() < 3)
+	{
+		return false;
+	}
+	TWeakObjectPtr<AConformanceAIController>* Found = AIs.Find(Tokens[1]);
+	AConformanceAIController* Controller = Found ? Found->Get() : nullptr;
+	if (!Controller)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("moveto: '%s' is not a character spawned with ai=true"), *Tokens[1]);
+		return false;
+	}
+	FVector Dest;
+	AActor* Goal = nullptr;
+	if (!ParseNumbers(Tokens[2], 3, Dest))
+	{
+		Goal = FindActor(Tokens[2]);
+		if (!Goal)
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("moveto: no location or actor '%s'"), *Tokens[2]);
+			return false;
+		}
+	}
+	double Acceptance = -1.0;
+	bool bOverlap = true, bPathfinding = true, bProject = false, bStrafe = true, bPartial = true;
+	for (int32 i = 3; i < Tokens.Num(); ++i)
+	{
+		FString Key, Value;
+		if (!SplitPair(Tokens[i], Key, Value))
+		{
+			return false;
+		}
+		const bool bTrue = Value == TEXT("true");
+		const bool bBool = bTrue || Value == TEXT("false");
+		if (Key == TEXT("acceptance")) { if (!ParseNumber(Value, Acceptance)) { return false; } }
+		else if (Key == TEXT("overlap") && bBool) { bOverlap = bTrue; }
+		else if (Key == TEXT("pathfinding") && bBool) { bPathfinding = bTrue; }
+		else if (Key == TEXT("project") && bBool) { bProject = bTrue; }
+		else if (Key == TEXT("strafe") && bBool) { bStrafe = bTrue; }
+		else if (Key == TEXT("partial") && bBool) { bPartial = bTrue; }
+		else
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("moveto: '%s' is not supported"), *Tokens[i]);
+			return false;
+		}
+	}
+	const EPathFollowingRequestResult::Type Result = Goal
+		? Controller->MoveToActor(Goal, float(Acceptance), bOverlap, bPathfinding, bStrafe, nullptr, bPartial)
+		: Controller->MoveToLocation(Dest, float(Acceptance), bOverlap, bPathfinding, bProject, bStrafe, nullptr, bPartial);
+	const TCHAR* Name = Result == EPathFollowingRequestResult::RequestSuccessful ? TEXT("RequestSuccessful")
+		: Result == EPathFollowingRequestResult::AlreadyAtGoal ? TEXT("AlreadyAtGoal") : TEXT("Failed");
+	PendingEvents.Add(FString::Printf(TEXT("MoveRequest %s %s"), *Tokens[1], Name));
+	static bool bLogged = false;
+	if (!bLogged)
+	{
+		bLogged = true;
+		const UConformancePathFollowing* Following = Cast<UConformancePathFollowing>(Controller->GetPathFollowingComponent());
+		UE_LOG(LogUnrealRs, Display, TEXT("path following: %s"),
+			Following ? *Following->DescribeSettings() : TEXT("(not the conformance component)"));
+	}
+	return true;
+}
+
+bool ASceneRecorder::StopMove(const TArray<FString>& Tokens)
+{
+	if (Tokens.Num() != 2)
+	{
+		return false;
+	}
+	TWeakObjectPtr<AConformanceAIController>* Found = AIs.Find(Tokens[1]);
+	AConformanceAIController* Controller = Found ? Found->Get() : nullptr;
+	if (!Controller)
+	{
+		UE_LOG(LogUnrealRs, Error, TEXT("stopmove: '%s' is not a character spawned with ai=true"), *Tokens[1]);
+		return false;
+	}
+	Controller->StopMovement();
+	return true;
 }

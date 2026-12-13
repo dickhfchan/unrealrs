@@ -1,0 +1,12 @@
+# Probe: AI characters ordered to actors (MoveToActor): a character standing
+# still, and one walking away across the first one's path, which is followed as it moves.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Pawn Still loc=500,-1000,90.15 capsule=34,88 collision=block walk=0,0
+spawn Pawn Seek loc=-800,-1100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Runner loc=300,0,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=200
+spawn Pawn Chase loc=-800,-200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto Seek Still
+moveto Chase Runner
+run 360

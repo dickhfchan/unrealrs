@@ -1,0 +1,14 @@
+# Probe: AI characters inside an L-shaped wall, ordered to a point behind it:
+# the path rounds the wall's free end, and a second L turned the other way.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Actor W1 loc=0,-1000,100 box=20,400,100 collision=block
+spawn Actor W2 loc=-210,-620,100 box=190,20,100 collision=block
+spawn Actor V1 loc=0,1000,100 box=20,400,100 collision=block
+spawn Actor V2 loc=210,620,100 box=190,20,100 collision=block
+spawn Pawn P loc=-200,-900,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Q loc=200,900,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto P 400,-900,0
+moveto Q -400,1100,0
+run 300

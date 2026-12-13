@@ -5,6 +5,7 @@
 #include "SceneRecorder.generated.h"
 
 class ACharacter;
+class AConformanceAIController;
 
 /**
  * Replays an unrealrs scene script (.ues) in a real Unreal world and writes
@@ -27,7 +28,11 @@ class ACharacter;
  * spawn StaticMeshActor <Name> mesh=<asset path> (recorder only); export, which writes the
  * world as a scene script to -UnrealRsExport=<out.ues> (see LevelExporter.h). With
  * -UnrealRsExport and no -UnrealRsScene, the loaded map is exported and the run ends;
- * input walk=x,y[,z]/jump=/crouch=; run <frames>. Each frame also lists the
+ * input walk=x,y[,z]/jump=/crouch=; run <frames>; navigation: navmesh min= max= [ARecastNavMesh
+ * properties], ai=true on a character (an AAIController possesses it), moveto <Pawn>
+ * <x,y,z>|<Actor> [acceptance= overlap= pathfinding= partial= project= strafe=] and stopmove <Pawn>
+ * (see README). Paths are recorded as "paths" when they change, and move requests and
+ * results as MoveRequest/MoveCompleted events. Each frame also lists the
  * BeginOverlap, EndOverlap and Hit events of the scene's actors that fired
  * since the previous one, as "events": ["BeginOverlap A B", ...]. gamemode, PlayerStart, trace and dump are
  * skipped. Anything else stops the run with an error.
@@ -79,6 +84,14 @@ private:
 	bool Set(const TArray<FString>& Tokens);
 	bool Attach(const TArray<FString>& Tokens);
 	bool Add(const TArray<FString>& Tokens);
+	bool NavMesh(const TArray<FString>& Tokens);
+	bool MoveTo(const TArray<FString>& Tokens);
+	bool StopMove(const TArray<FString>& Tokens);
+	/** While a `navmesh` is building: true once it is ready (the scene may go on). */
+	bool UpdateNavBuild();
+	/** Writes the built navmesh's polygons next to the recording, as <out>.nav. */
+	void DumpNavMesh();
+	AActor* FindActor(const FString& Name) const;
 
 	/** Writes the world as a scene script to ExportPath (`export`, or -UnrealRsExport with no scene). */
 	bool ExportWorld();
@@ -104,4 +117,18 @@ private:
 	TArray<FString> Recording;
 	/** Events since the last recorded frame. */
 	TArray<FString> PendingEvents;
+
+	/** AI controllers of characters spawned with ai=true, by the character's name. */
+	TMap<FString, TWeakObjectPtr<AConformanceAIController>> AIs;
+	/** The path each AI last followed, as recorded, to record only changes. */
+	TMap<FString, TArray<FVector>> LastPaths;
+	/** A `navmesh` command's settings, applied to the navmesh once it exists. */
+	TArray<TPair<FString, FString>> NavSettings;
+	bool bNavPending = false;
+	/** Movement components stopped while the navmesh builds. */
+	TArray<TWeakObjectPtr<class UMovementComponent>> FrozenMovements;
+	bool bNavConfigured = false;
+	int32 NavWaitTicks = 0;
+	/** moveto/stopmove lines given before the navmesh was built, run once it is. */
+	TArray<FString> DeferredLines;
 };
