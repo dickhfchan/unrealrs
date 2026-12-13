@@ -1560,8 +1560,12 @@ impl World {
                     let kind = e.message.split(' ').next().unwrap_or("");
                     matches!(
                         kind,
-                        "BeginOverlap" | "EndOverlap" | "Hit" | "MoveRequest" | "MoveCompleted"
-                        | "ConstraintBroken"
+                        "BeginOverlap"
+                            | "EndOverlap"
+                            | "Hit"
+                            | "MoveRequest"
+                            | "MoveCompleted"
+                            | "ConstraintBroken"
                     )
                 })
                 .map(|e| json_str(&e.message))
