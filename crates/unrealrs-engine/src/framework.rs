@@ -692,11 +692,23 @@ pub fn player_start_with_tag(world: &World, tag: &str) -> Option<ActorId> {
 
 /// `AController::Possess`: unpossesses the controller's pawn first.
 pub fn possess(world: &mut World, controller: ActorId, pawn: ActorId) {
+    if possess_quietly(world, controller, pawn) {
+        world.log(format!(
+            "Possess {} {}",
+            world.actor_name(controller),
+            world.actor_name(pawn)
+        ));
+    }
+}
+
+/// [`possess`] without its log line: a scene's `player=true` pawn, whose
+/// possession the recorder does not log either. False if it already had it.
+pub(crate) fn possess_quietly(world: &mut World, controller: ActorId, pawn: ActorId) -> bool {
     if world
         .behavior::<PlayerController>(controller)
         .is_some_and(|c| c.pawn == Some(pawn))
     {
-        return;
+        return false;
     }
     unpossess(world, controller);
     let pawn_name = world.actor_name(pawn);
@@ -718,11 +730,7 @@ pub fn possess(world: &mut World, controller: ActorId, pawn: ActorId) {
     if let Some(m) = world.component_mut::<crate::CharacterMovementComponent>(pawn) {
         m.controlled = true;
     }
-    world.log(format!(
-        "Possess {} {}",
-        world.actor_name(controller),
-        pawn_name
-    ));
+    true
 }
 
 /// `AController::UnPossess`.

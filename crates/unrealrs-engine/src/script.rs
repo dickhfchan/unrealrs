@@ -837,7 +837,7 @@ impl Session {
                 if let Some(actor) = world.actor_mut(pc) {
                     actor.transient = true;
                 }
-                crate::framework::PlayerController::possess(world, pc, id);
+                crate::framework::possess_quietly(world, pc, id);
             }
             if ai {
                 // After the movement, whose move it follows up each frame.
