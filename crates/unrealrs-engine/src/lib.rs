@@ -4,7 +4,8 @@
 //! the GameMode / PlayerStart / Pawn / Controller flow, and navigation: a
 //! navmesh built from static collision, and AI controllers that walk characters
 //! along paths over it; player input (Enhanced Input style), cameras and
-//! the player's view, and a fixed-step clock for running in real time.
+//! the player's view, a fixed-step clock for running in real time, and the
+//! replication model: a server world and client worlds in one process.
 //!
 //! Clean-room: written from Unreal's public documentation, not its source.
 

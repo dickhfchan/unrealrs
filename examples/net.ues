@@ -1,0 +1,22 @@
+# A dedicated server and two clients, 50 ms apart each way, losing 10% of packets.
+net clients=2 latency=50ms loss=0.1 seed=1
+spawn Actor Floor box=5000,5000,10 collision=block
+# Each client's pawn: its autonomous proxy there, a simulated proxy on the other.
+spawn Pawn Hero1 loc=0,0,100 capsule=34,88 collision=block walk=0,0 owner=client1
+spawn Pawn Hero2 loc=0,400,100 capsule=34,88 collision=block walk=0,0 owner=client2
+# Replicated properties: Health to all (RepNotify), Ammo to its owner only,
+# Team once, Score to all but its owner.
+spawn ReplicatedActor Crate loc=300,0,30 radius=20 Health=100 Ammo=6 Team=red Score=1 owner=client1
+# Far beyond NetCullDistanceSquared (150 m) from both pawns: not sent to either.
+spawn ReplicatedActor Distant loc=40000,0,30 radius=20
+run 20
+netstat
+on client1 netstat
+on client2 netstat
+# Client 1 walks its pawn forward through a Server RPC; client 2 may not.
+on client1 rpc Hero1 ServerInput 1,0,0
+on client2 rpc Hero1 ServerInput 0,1,0
+prop Crate Health=75 Team=blue
+rpc Crate MulticastLog crate-hit
+run 60
+on client2 dump

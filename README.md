@@ -13,6 +13,7 @@ UE 5.8.4 recordings: see [conformance/unreal](conformance/unreal/README.md).
 cargo test
 cargo run --release -p unrealrs-cli -- run examples/lob.ues
 cargo run --release -p unrealrs-cli -- run examples/walk.ues
+cargo run --release -p unrealrs-cli -- run examples/net.ues    # a server and two clients
 cargo run --release -p unrealrs-cli -- classes
 cargo run --release -p unrealrs-cli            # usage and the script reference
 ```
@@ -104,7 +105,7 @@ between calls), `inspect` (world state as JSON) and `reset`.
 | Crate | Contents |
 |---|---|
 | `unrealrs-core` | `Vector`, `Rotator`, `Quat`, `Transform` in Unreal's conventions (left-handed, Z-up, cm, degrees, f64); `Value` and `PropertyType` for reflected properties; a JSON parser and writer |
-| `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups and prerequisites, timers, attachment, `KillZ`, life span, the game mode, game state, player state and match flow, gameplay tags, collision, scene save/load, and the scene script |
+| `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups and prerequisites, timers, attachment, `KillZ`, life span, the game mode, game state, player state and match flow, gameplay tags, collision, the replication model (a server and in-process clients), scene save/load, and the scene script |
 | `unrealrs-cli` | the `unrealrs` binary: script runner, MCP server, the `play` server and page, and the sample game's classes |
 
 **No external crates**, by design: std only, including the JSON parser, the MCP server and the reflection
@@ -317,6 +318,46 @@ macro. The release binary is about 0.5 MB.
   group or of the group after the one spawning them, whichever is later
   (`conformance/unreal/probes/tick_*.ues`).
 
+### Networking: the replication model
+
+Unreal's replication *model*, headless and in one process (`net.rs`, `examples/net.ues`); not
+wire-compatible with Unreal. Every rule is from Unreal's public networking documentation (Networking
+Overview, Actor Role and RemoteRole, Property Replication, RPCs, Actor Relevancy and Priority,
+Dormancy, the `FRepMovement` and `UCharacterMovementComponent` API pages); none was recorded in
+Unreal (see Known simplifications), and `tests/net.rs` checks each one deterministically.
+
+- `net clients=2 latency=50ms loss=0.1 seed=1` makes the scene's world a dedicated server
+  (`NM_DedicatedServer`) with client worlds (`NM_Client`) joined by an in-memory net driver: latency
+  one way, each way; packets lost at random from the seed, so a run repeats exactly. Each client gets
+  a player controller on the server (`PC_client<N>`). `on client1 <command>` runs a command in a
+  client's world (`on client1 dump`, `on client1 netstat`); frame logs (`--frames`) list every
+  client's frame under `"worlds"`, and the MCP `inspect` tool takes `world=client<N>`.
+- Roles (`netstat`, `net::role`, `remote_role`, `has_authority`): the server is authority; a
+  replicated actor (`bReplicates`, by default pawns, player controllers, player and game states and
+  `ReplicatedActor`) is spawned on clients as a simulated proxy, or an autonomous proxy on the client
+  whose player controller owns it (`owner=client1`, a pawn or the controller itself); an actor a
+  client spawns is its own authority.
+- Properties (`Behavior::replicated_properties`, through `properties!`): conditions `InitialOnly`,
+  `OwnerOnly`, `SkipOwner`, `SimulatedOnly`, `AutonomousOnly`, `InitialOrOwner`; RepNotify
+  (`Behavior::on_rep`, an `OnRep` event) when the value differs from the client's, or always; a new
+  actor's initial values and notifies come before its BeginPlay. Sent when changed, at most
+  `NetUpdateFrequency` times a second; a lost update is sent again with current values.
+  `ReplicatedActor` has `Health`, `Ammo` (owner only), `Team` (initial only) and `Score` (skip owner)
+  for scripts (`prop <Actor> Health=50`).
+- Movement (`bReplicateMovement`): location, rotation and velocity, quantized as `FRepMovement` does
+  by default; simulated proxies are extrapolated with the velocity and their error smoothed out over
+  0.1 s (`NetworkSimulatedSmoothLocationTime`, `smoothing=`), or snapped beyond 384 cm.
+- RPCs (`Behavior::rpcs`, `Behavior::rpc`, `net::call_rpc`; `rpc <Actor> <Function> [args]`):
+  `Server`, `Client` and `NetMulticast`, routed as the documentation's table says; reliable ones
+  arrive once and in order despite loss, unreliable ones are lost with their packet. A Server RPC
+  called on a client that does not own the actor is dropped with Unreal's warning (`RPCDropped No
+  owning connection for actor ...`). Every actor has `ServerInput x,y,z` (a character's walk input,
+  so a client can steer its pawn), and `ServerLog`, `ClientLog`, `MulticastLog`.
+- Relevancy: `bAlwaysRelevant`, ownership, `bOnlyRelevantToOwner`, `bNetUseOwnerRelevancy`,
+  attachment and `NetCullDistanceSquared` from the connection's pawn; an actor irrelevant for 5 s
+  (`RelevantTimeout`) is destroyed on that client and spawned again once relevant. `NetPriority`
+  orders each update. Dormancy (`NetDormancy=dormantall|initial`, `flushdormancy`).
+
 ### Game logic in Rust
 
 Implement `Behavior` (the overridable actor events) and register it as a class. The `properties!` macro
@@ -358,8 +399,9 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 - Collision queries on primitive shapes, and simulated rigid bodies (done here, matching UE 5.8.4 for
   spheres, balls hitting balls, free flight, boxes sliding flat, stacks, sleeping and head-on hits;
   boxes tumbling after they land out of square are approximate).
-- Navigation, AI movement, focus, blackboards, behaviour trees and perception (done here); the replication *model* (roles, RPCs,
-  relevancy).
+- Navigation, AI movement, focus, blackboards, behaviour trees and perception (done here); the
+  replication *model*: roles, property replication, RPCs, relevancy and dormancy, between in-process
+  worlds (done here, from the documentation; not wire-compatible).
 - Deterministic, fast, embeddable simulation: the main thing real Unreal cannot offer headless.
 
 **Possible but expensive**
@@ -437,6 +479,15 @@ not "a drop-in replacement for Unreal".
   spring arm's probe ignores characters and projectiles rather than using a Camera channel, and has
   no rotation lag. The `play` page sorts faces by depth (no depth buffer), so large faces can be
   drawn in the wrong order.
+- Replication is modelled from the documentation only: no recording compares it with Unreal, whose
+  server and clients are separate real-time processes, so its timing is not frame-for-frame
+  repeatable. There is no client-side prediction: an autonomous proxy takes the server's position
+  (snapped) as updates arrive, where Unreal's character movement predicts locally and corrects;
+  no bandwidth limit (so `NetPriority` only orders), no `DORM_DormantPartial`, `COND_Custom`, push
+  model, replication graph or Iris, no replicated subobjects or attachment, no map travel or login
+  flow per client; RPCs run when the next frame's net update routes them, and a packet arrives at
+  the earliest the frame after it is sent. The game mode's single local player is not tied to a
+  connection.
 - Saved scenes round numbers to 1e-4, leave out timers and transient framework actors, and can only be
   loaded before play begins. A property must be settable to survive a round trip.
 
@@ -475,3 +526,6 @@ not "a drop-in replacement for Unreal".
 10. AI: record sight with many targets to measure Unreal's trace time-slicing; teams and detection by
    affiliation; damage and touch senses; behaviour tree observer aborts with `LowerPriority` alone
    and nested parallels against recordings (only `Both` and one parallel are recorded).
+11. Networking: record a dedicated server and `-game` clients with `-nullrhi` on localhost to check
+   roles, initial-only and owner-only properties, RepNotify order and the relevant timeout against
+   Unreal; client-side prediction and correction for autonomous character movement.
