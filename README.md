@@ -70,9 +70,11 @@ macro. The release binary is about 0.5 MB.
   each other sharing the push by mass and keeping momentum, all stepped together. Contacts have up
   to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing (a
   bouncing contact point by point in a fixed order, its friction along world x and y with each
-  point's bounce, as UE 5.8.4 turns a landing box); each
-  contact's friction a step is capped by friction × its normal impulse, shared between the push and
-  the velocity solve; settled bodies fall asleep until something touches them. Measured in UE 5.8.4
+  point's bounce, as UE 5.8.4 turns a landing box; the push's friction point by point in the last
+  4 of its 8 passes, each time taking back half of the point's slip so far, so a box sliding along
+  an edge keeps 14% of that frame's slip and one across it 1/16, as in UE 5.8.4); each point's
+  friction a step is capped by friction × its normal impulse, shared between the push and the
+  velocity solve; settled bodies fall asleep until something touches them. Measured in UE 5.8.4
   (`conformance/unreal/probes/rigid_*.ues`).
 - Compound bodies: a body of several shapes (boxes, spheres, capsules, convex hulls), or of one off
   its actor's origin, is one body of all its blocking shapes (`spawn ... physics=true` and an `add`
@@ -236,9 +238,11 @@ not "a drop-in replacement for Unreal".
 
 1. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
    is and looks like rounding inside Unreal.
-2. Rigid bodies: Unreal's push holds only part of a sliding box's slip by friction, so boxes landing
-   while sliding fast, and how they tumble after, differ (open difference 5 in
-   `conformance/unreal/README.md`; landings from the air match, with friction or without).
+2. Rigid bodies: the frame a sliding contact starts matches Unreal, but a lasting contact is settled
+   rather than warm-started, so resting boxes do not jitter as Unreal's do and boxes tumbling after
+   a landing differ by a few cm; a box pivoting on a ledge's edge touches it at one end only and
+   rolls off sideways (`rigid_ledge.ues` `O35`), and a ball hit at rest spins differently
+   (`rigid_ball_hit.ues` `NearA`) (open difference 5 in `conformance/unreal/README.md`).
 3. Characters pushing boxes: the boxes tip and tumble differently once pushed (open difference 11
    in `conformance/unreal/README.md`), and a light plank under a heavy character is not held by
    the floor.

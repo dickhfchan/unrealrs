@@ -282,6 +282,7 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rigid_land_flat.ues` | 40 cm cubes dropped flat onto the floor: turned in yaw, roll or pitch, from 1–300 cm, wider and bigger boxes, friction 0–1, restitution 0 and 1, moving at 100 cm/s | a cube landing flat with friction drifts sideways and turns in proportion to its landing impulse, the same whatever the friction from 0.2 up, turned with the cube by 90° but not by 45° |
 | `rigid_land_air.ues`, `rigid_land_air2.ues`, `rigid_land_air3.ues`, `rigid_land_air4.ues` | 40 cm boxes thrown down at 300 or 440 cm/s onto 100 t slabs falling with them, so both materials are set: landing flat, on an edge (also right below the centre, pitched 45°) and on a corner, friction 0–2, turned in yaw, roll and pitch | frictionless, two passes over the points, one at a time in a fixed order (see open difference 5) give the landing velocity and spin exactly; with friction, the second pass also brakes each point along world x and y (see `rigid_fric_*.ues`) |
 | `rigid_fric_edge.ues`, `rigid_fric_flat.ues`, `rigid_fric_edge2.ues`, `rigid_fric_mu.ues` | 40 cm boxes thrown down at 300 cm/s onto 100 t slabs falling with them, landing on an edge right below the centre or flat, friction 0.01–1.5, with a small slide or spin added, turned in yaw, on a slab turned with the box, a static slab, the box spawned first, a longer box, a heavier one | in the second pass over a bouncing manifold's points, each point's normal impulse and its friction are worked out from the same velocity and applied together: friction is two 1D constraints along world x and y (on a level contact), each stopping the point's slip along it through the point's effective mass along it, the pair capped together by friction × (the point's push as velocity + its normal impulse so far). A box landing flat leaves drifting −14.46 cm/s and turning (16.65, −13.58, −3.18) deg/s, one on an edge turns 59.34 deg/s from friction 0.7 up and 41.3 yawed 45°, all within 0.01; a box face's corners are the points whichever body is spawned first, the larger face the reference |
+| `rigid_fric_hold.ues` | 40 cm boxes on the floor sliding at 5–20 cm/s on a face (along x, y, both, turned 30°, 200 kg, friction 0.2) or along an edge, and landing on it at 300 cm/s while sliding the same ways, on a face or an edge, or at 100 cm/s with friction 0.2 | the frame a contact starts, where only the position iterations have acted: in each of the 8, every point is pushed out in turn, once; in the last 4, every point's friction in turn then takes back half of its slip since the start of the step, along world x and y through its own effective mass along each, the pair capped by friction × its push. A box sliding across an edge, free to turn, keeps 1/16 of its slip; one along an edge keeps 14% there (the edge's ends, pushed in turn, undo part of the turn friction gives it) and turns; one flat keeps about 5%. Mass does not matter; turned 30° the axes are still world x and y. Every lane's first frame within 0.0013 cm and 0.008° |
 
 ### Swimming
 
@@ -460,25 +461,26 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/attach_components.ues` | 0.0001 cm | none |
 | `probes/orient_rotation.ues` | 0.0001 cm, 0.0003° | none |
 | `probes/rigid_bounce_threshold.ues` | 0.054 cm | 6 (`V30`, `V32`: the threshold, open difference 5) |
-| `probes/rigid_box_threshold.ues` | 0.095 cm (was 0.39) | 2 (boxes chatter and drift, open difference 5); spheres 0.06 cm or less |
-| `probes/rigid_drop.ues` | 6.94 cm (was 5.28) | 2 (`SlideRough` tumbles 6.9 cm (was 2.9): open difference 5); `DropBox` 0.88 cm (was 5.2), `Dead` 0.14 (was 1.95), sliding boxes 0.13 cm, sphere and free-flight lanes 0.09 cm or less |
-| `probes/rigid_pairs.ues` | 1.30 cm (was 1.58) | 13 (spinning and off-centre hits, boxes: open difference 5); head-on sphere hits match |
-| `probes/rigid_spheres.ues` | 0.68 cm (was 20.1) | 5 (`RollRough`); `HitB` 0.68 cm, `HitA` 0.46, rolling, bouncing, spinning and slope lanes 0.19 cm or less |
-| `probes/rigid_box_tip.ues` | 2.87 cm (was 2.50) | 1 (`C`; `P30F0` 2.9 cm, `D10` 2.6, `DC` 2.2, landing and tipping onto a face, open difference 5); boxes tipping from an edge 1.7 cm or less |
-| `probes/rigid_box_slide.ues` | 7.29 cm (was 4.18) | 1 (`R500`; `L500F1` 6.9 cm (was 2.9), `L300F1` 5.7 (was 1.6), `Tall`/`TallSlow` 4.1 cm: open difference 5); boxes resting while sliding 0.19 cm or less, `L100F1` 0.51 cm |
-| `probes/rigid_box_stack.ues` | 0.25 cm (was 1.46) | 1 (`Offa`); `Offa`/`Offb` 0.05 cm, asleep from frame 5 as in Unreal |
-| `probes/rigid_ledge.ues` | 11.4 cm (was 10.5) | 1 (`O35`; `O25` 11.1 cm (was 9.8) for a few frames while it tumbles; `O35` 1.6 (was 4.7): open difference 5); boxes sliding off 0.06 cm or less |
-| `probes/rigid_ball_hit.ues` | 5.23 cm (was 13.2) | 2 (`V100DA`); `NearB` 5.2 cm (open difference 5), every other lane 0.98 cm or less |
-| `probes/rigid_spin_land.ues` | 3.71 cm (was 9.40) | 1 (`Box30`); boxes landing spinning on an edge 0.6–3.3 cm (`S270`, open difference 5), slow balls and box 0.12 cm or less, asleep in the same frames |
-| `probes/rigid_land_flat.ues` | 5.70 cm (was 17.0) | 5 (`H1`); cubes landing flat with friction 0.9 cm or less, `F0` 1.4, `X100` (sliding) 4.5 cm (open difference 5) |
-| `probes/rigid_land_air.ues` | 0.056 cm (was 7.2) | 2 (`B5`); frictionless `B1`, `B2`, `B4` match to 0.0005 cm; with friction 0.056 cm or less (were 3.9–7.2) |
-| `probes/rigid_land_air2.ues` | 3.06 cm (was 4.29) | 1 (`C0`); frictionless corners and edges 0.14 cm or less; with friction, landing on a corner or an edge off the centre 0.3–3.1 cm (`E1Y`, open difference 5) |
-| `probes/rigid_land_air3.ues` | 0.18 cm (was 0.80) | 1 (`C010`); frictionless `FR180`, `FP90`, `FY30` match to 0.0005 cm; with friction 0.18 cm or less (corners) |
-| `probes/rigid_land_air4.ues` | 0.0004 cm (was 0.90) | none |
-| `probes/rigid_fric_edge.ues` | 4.77 cm | 1 (`KU100`, landing while sliding at 100 cm/s, 4.8 cm; `KU30` 0.68, `KWm10` 0.23, `KU5` 0.11: open difference 5); every other lane 0.01 cm or less |
-| `probes/rigid_fric_flat.ues` | 1.17 cm | 1 (`FU100` 1.2 cm, `FWy10` 0.66, `FWz20` 0.23: open difference 5); every other lane 0.03 cm or less |
-| `probes/rigid_fric_edge2.ues` | 3.87 cm | 1 (`KS45`, `KS30`: a box on its edge landing on a slab turned with it, 3.9 cm; `FSwap` 0.65: open difference 5); every other lane 0.01 cm or less |
+| `probes/rigid_box_threshold.ues` | 0.097 cm (was 0.095) | 4 (boxes chatter and drift, open difference 5); spheres 0.06 cm or less |
+| `probes/rigid_drop.ues` | 1.71 cm (was 6.94) | 3 (`SlideRough` tumbles 1.7 cm (was 6.9): open difference 5); `DropBox` 1.07 cm, `Dead` 0.21, `Heavy`, pushed through the floor, 0.0005 (was 0.087), sliding boxes 0.08 cm, sphere and free-flight lanes 0.07 cm or less |
+| `probes/rigid_pairs.ues` | 1.35 cm (was 1.30) | 13 (spinning and off-centre hits, boxes: open difference 5); head-on sphere hits match |
+| `probes/rigid_spheres.ues` | 0.66 cm (was 0.68) | 5 (`RollRough`); `HitB` 0.66 cm, rolling, bouncing, spinning and slope lanes 0.19 cm or less |
+| `probes/rigid_box_tip.ues` | 2.97 cm (was 2.87) | 2 (`C`; `P30F0` 3.0 cm, `D10` 2.3, `C` 2.3, `P30` 1.7 (was 0.9), `DC` 1.5, landing and tipping onto a face, open difference 5); every first frame within 0.0004 cm |
+| `probes/rigid_box_slide.ues` | 4.14 cm (was 7.29) | 1 (`Tall`; `Tall` 4.1 cm, `TallSlow` 3.2, `L500F1` 1.7 (was 6.9), `L300F1` 1.1 (was 7.3): open difference 5); boxes resting while sliding 0.23 cm or less, `L100F1` 0.49 cm |
+| `probes/rigid_box_stack.ues` | 0.33 cm (was 0.25) | 1 (`S3a`); `S3c` 0.33 cm, `Offa`/`Offb` 0.03 cm, asleep from frame 5 as in Unreal |
+| `probes/rigid_ledge.ues` | 18.2 cm (was 11.4) | 2 (`O25`; `O35` 18.2 cm (was 1.7), rolling sideways off the ledge's edge, open difference 5; `O25` 8.8 (was 11.4) while it tumbles); boxes sliding off 0.06 cm or less |
+| `probes/rigid_ball_hit.ues` | 9.81 cm (was 5.23) | 2 (`V100DA`); `NearA` 9.8 cm (was 1.0) and `NearB` 1.3 (was 5.2), open difference 5; `V400M5B` 1.4, every other lane 0.7 cm or less |
+| `probes/rigid_spin_land.ues` | 4.89 cm (was 3.71) | 2 (`Ball08`); boxes landing spinning on an edge 0.5–4.9 cm (`S270V` 4.9, `S270F0` 3.8, `S270` 2.4: open difference 5), slow balls and box 0.1 cm or less, asleep in the same frames |
+| `probes/rigid_land_flat.ues` | 1.77 cm (was 5.70) | 9 (`H5`); cubes landing flat with friction 1.1 cm or less, `F0` 1.8, `X100` (sliding) 1.5 cm (was 5.7) |
+| `probes/rigid_land_air.ues` | 0.067 cm (was 0.056) | 3 (`B5`); frictionless `B1`, `B2`, `B4` match to 0.0005 cm; with friction 0.067 cm or less |
+| `probes/rigid_land_air2.ues` | 3.29 cm (was 3.06) | 1 (`C0`); frictionless corners and edges 0.14 cm or less; with friction, landing on a corner or an edge off the centre 0.02–1.2 cm, `E1Y` 3.3 (turned 90° from `E1`, which is 0.13: open difference 5) |
+| `probes/rigid_land_air3.ues` | 0.028 cm (was 0.18) | 1 (`C010`); frictionless `FR180`, `FP90`, `FY30` match to 0.0005 cm; with friction 0.028 cm or less |
+| `probes/rigid_land_air4.ues` | 0.0007 cm (was 0.0004) | none |
+| `probes/rigid_fric_edge.ues` | 0.23 cm (was 5.71) | 2 (`KWm10`, its manifold's points taken in the other order, 0.23 cm, as before); `KU100` 0.008 (was 5.7), `KU30` 0.0006, `KU5` 0.0001; every other lane 0.01 cm or less |
+| `probes/rigid_fric_flat.ues` | 0.92 cm (was 1.24) | 2 (`FWy10` 0.92 cm, `FWz20` 0.29, spinning as they land, as before: open difference 5); `FU100` 0.003 (was 1.2); every other lane 0.0001 cm or less |
+| `probes/rigid_fric_edge2.ues` | 3.89 cm (was 4.09) | 1 (`KS45` 1.9, `KS30` 1.3 (were 4.1, 3.4) and their slabs 3.9: a box on its edge landing on a slab turned with it; `FSwap` 0.92: open difference 5); every other lane 0.01 cm or less |
 | `probes/rigid_fric_mu.ues` | 0.0001 cm | none |
+| `probes/rigid_fric_hold.ues` | 1.59 cm | 1 (`HD5`, 0.0004 cm); every lane's first frame within 0.0013 cm; after it, `LD5` (landing while sliding diagonally) 1.6 cm, the rest 0.6 cm or less: resting boxes jitter by a few hundredths in Unreal |
 | `probes/events.ues` | 0.0001 cm | none; every event in its frame |
 | `probes/swim_basics.ues` | 0.0003 cm | none; every event in its frame |
 | `probes/swim_volumes.ues` | 0.0023 cm | none; every event in its frame |
@@ -520,18 +522,18 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_break.ues` | 6.87 cm | `LV40k` 6.9 (looping the loop, drifting from frame 1); every other lane under 0.01 cm; every `ConstraintBroken` in its frame |
 | `probes/joint_inertia.ues` | 1.77 cm | the plate 120 cm out by frame 60; small bodies 0.23 or less |
 | `probes/joint_drive.ues` | 4.68 cm | `Ori100` 4.7, `Ori1000` 2.5; velocity drives 0.64 or less |
-| `probes/push_walk.ues` | 1224 cm | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 6.1); boxes, once pushed hard, tip and tumble differently (open difference 11): `BoxM5` 0.31 (`_B` 1053), `BoxM50` 12.1 (`_B` 74.7), `BoxD` 74.9 (`_B` 334), `BoxM200` 102 (`_B` 398), `BoxM1000` 122, `Slow` 17.7 (`_B` 119), `Tall` 22.8 (`_B` 365), `Fast` 85.2 (`_B` 1224) |
-| `probes/push_props.ues` | 1360 cm | `NoPhys`, `Init0` match; `Push0` 0.24; `ZOffTop` 0.85, `ZOff` 7.7; the others are `BoxD` with another push and tumble alike (open difference 11): characters 20–75, boxes 83–1360 (`PerKg`) |
+| `probes/push_walk.ues` | 1179 cm (was 1276) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 6.1); boxes, once pushed hard, tip and tumble differently (open difference 11): `BoxM5` 0.31 (`_B` 1053), `BoxM50` 12.1 (`_B` 74.7), `BoxD` 74.9 (`_B` 334), `BoxM200` 102 (`_B` 398), `BoxM1000` 122, `Slow` 17.7 (`_B` 119), `Tall` 22.8 (`_B` 365), `Fast` 85.2 (`_B` 1224) |
+| `probes/push_props.ues` | 1466 cm (was 1536; 43 event frames, was 57) | `NoPhys`, `Init0` match; `Push0` 0.24; `ZOffTop` 0.85, `ZOff` 7.7; the others are `BoxD` with another push and tumble alike (open difference 11): characters 20–75, boxes 83–1360 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
 | `probes/compound_mass.ues` | 0 | none |
-| `probes/compound_l.ues` | 317 cm | `Free` 0.0001 cm in free flight, 317 cm after it lands spinning at 120 deg/s; `Flat` 0.13, `Post` 1.7; `Tilt` 26, `Spin` 35 (landing on an edge or corner while turning: open difference 5) |
-| `probes/compound_dumbbell.ues` | 3.84 cm | every lane 2.1 cm or less (`Slide`; `Drop` 0.0004), a ball of `Tilt` 3.8 |
-| `probes/compound_offset.ues` | 62.1 cm | `Box`, `Ball`, `Turned` 1.1 cm or less, `Edge` 2.0; `Free` 0.0001 in free flight, 62 after landing spinning (open difference 5) |
-| `probes/compound_hammer.ues` | 159 cm | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 7.6 (was 139: it fell asleep standing; it turns 0.019° in its first frame where Unreal's turns 0.043° about its centre of mass, then matches frame by frame) |
-| `probes/compound_stack.ues` | 21.9 cm | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
+| `probes/compound_l.ues` | 408 cm (was 317) | `Free` 0.0001 cm in free flight, 408 cm after it lands spinning at 120 deg/s (chaotic once it lands); `Tilt` 4.3 (was 26); `Flat` 0.13, `Post` 1.7; `Tilt` 26, `Spin` 35 (landing on an edge or corner while turning: open difference 5) |
+| `probes/compound_dumbbell.ues` | 4.46 cm (was 3.84) | every lane 2.3 cm or less (`Slide`, `End`; `Tilt` 0.03, was 1.9; `Drop` 0.0004), a ball of `End` 4.5 |
+| `probes/compound_offset.ues` | 62.3 cm (was 62.1) | `Box`, `Ball`, `Turned` 1.1 cm or less, `Edge` 2.0; `Free` 0.0001 in free flight, 62 after landing spinning (open difference 5) |
+| `probes/compound_hammer.ues` | 87.6 cm (was 159; `Cap` 20.9, was 139) | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 139: it tips a little slower in its first frame here and falls asleep standing, where Unreal's tips over |
+| `probes/compound_stack.ues` | 14.6 cm (was 21.9) | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
 | `probes/single_capsule.ues` | 132 cm | `Roll` 0.22, `Drop` 0.98, `Push` 4.6, `Tip20` 5.1, `Tip5` 8.5, `Hit` 9.3 (`HitBall` 21 after); `Side` 132: shot near one end it rolls about its axis faster and yaws less here (was: `Tip5` 66, `Roll` 286, `Side` 192, `Push` 47, `Hit` 66, none of them turning) |
 | `probes/single_convex.ues` | 31.6 cm | `Lean` 1.4, `Pyramid` 6.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 17.8 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 31.6 once it tumbles on landing (open difference 5) |
-| `probes/push_drop.ues` | 46.4 cm | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
+| `probes/push_drop.ues` | 51.2 cm (was 50.7) | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
@@ -632,10 +634,15 @@ Open differences:
    two bodies hitting head-on match to 0.3 cm or better (most lanes 0.1 cm). unrealrs solves contacts
    as Unreal appears to: each contact is a manifold of up to four points (the incident face clipped
    to the reference face, corners within 0.5 cm of the deepest, depth measured square to the
-   reference face), every contact of every body is pushed out together over 8 passes of 16 sweeps
-   over the points (fewer leave a tall box's corners pushed unevenly, and it rises off the floor),
-   friction holding the middle of the points pushed and their twist about the normal, and boxes turn
-   through their inertia. Impulses act through the contact points where free flight put them, not
+   reference face), every contact of every body is pushed out together over 8 passes, and boxes turn
+   through their inertia. In each pass each point is pushed out in turn; in the last 4, each point's
+   friction then takes back half of its slip since the start of the step, along world x and y
+   through its own effective mass along each, capped by friction × its push (`rigid_fric_hold.ues`):
+   the frame a contact starts, one sweep over the points a pass gives Unreal's first frame to 0.001 cm
+   on every landing and sliding lane, a box sliding along an edge keeping 14% of its slip there and
+   one across it 1/16. A contact that pushed the step before is swept 16 times a pass, as if it
+   started from last step's impulses (a box sliding or resting on its face neither rocks nor turns in
+   Unreal; one sweep leaves its corners pushed unevenly). Impulses act through the contact points where free flight put them, not
    where the push turns them (`rigid_ledge.ues` `O25`: a box landing on its corner at 271 deg/s leaves
    at exactly one Coulomb impact through the corner 0.77 cm behind its centre; `rigid_spin_land.ues`
    `S270F0` to 0.004 cm/s). Two balls touch along the line between their centres as the solve moves
@@ -655,14 +662,13 @@ Open differences:
    y (on a level contact), each stopping the point's slip along that axis through the point's own
    effective mass along it, the pair capped together by friction × (the point's push, as velocity,
    plus its normal impulse after this step), all applied at once. A sliding box's push already held
-   part of the slip by friction; that impulse shares the budget, each point's part in proportion to
-   its push. This gives every flat and edge landing in `rigid_fric_*.ues` and `rigid_land_air*.ues`
+   part of the slip by friction; each point's push friction shares that point's budget. This gives every flat and edge landing in `rigid_fric_*.ues` and `rigid_land_air*.ues`
    to 0.01 cm/s and deg/s: a box landing flat at 300 cm/s with friction 1 leaves drifting −14.46 cm/s
    and turning (16.65, −13.58, −3.18) deg/s, one landing on an edge right below its centre 98.39 cm/s
    and 59.34 deg/s from friction 0.7 up, and the friction sweeps 0.01–1.5 of `rigid_fric_mu.ues`
    to 0.0001 cm. Spheres keep a brake after the passes, by friction × the bounce's impulse (the
    per-axis rule over-turns `rigid_pairs.ues` `Spin`, 1.53 cm against 0.78).
-   Each contact's friction a step is capped by friction × the normal impulse it keeps (the push, as
+   Each point's friction a step is capped by friction × the normal impulse it keeps (the push, as
    velocity, less what the velocity pass takes back): the push's friction uses part of it, the velocity
    pass spends the rest stopping the slip, and friction the push gave beyond it is taken back. So a
    ball resting on the floor that another hits spins up two friction steps in the frame it is hit,
@@ -671,24 +677,29 @@ Open differences:
    0.05 rad/s (the default physical material's thresholds) for 3 steps freezes until something awake
    touches it; the smoothing (0.3 of each step) and the 3 steps are fitted (59 of 72 settling lanes
    freeze within 2 frames of Unreal). What is left:
-   - Unreal's push holds 86% of an edge's slip and about 95% of a face's (`rigid_fric_edge.ues` `KU5`,
-     `rigid_fric_flat.ues` `FU5`), and its points do not fully settle (±0.02 cm); unrealrs holds the
-     slip fully. So boxes landing while sliding fast drift apart (`KU100` 4.8 cm, `FU100` 1.2), and
-     once on the floor a box landing from a slide turns more slowly than in Unreal
-     (`rigid_box_slide.ues` `L500F1` −8.7° against −13.6° at frame 16, 6.9 cm; the old fitted brake,
-     0.8 of the box's height as lever, gave 2.9 cm there but 7.2 in `rigid_land_air.ues`);
+   - the warm start of a lasting contact is modelled by settling it, not measured: Unreal's resting
+     boxes jitter by ±0.5 cm/s and ±3 deg/s for a few frames (`rigid_fric_hold.ues` `H*`), unrealrs's
+     do not; and the velocity pass's friction is point by point as the bounce's, fitted on
+     `rigid_ledge.ues`, `compound_hammer.ues` and `rigid_spin_land.ues` rather than measured;
+   - a box pivoting on a ledge's edge touches it at one end of the edge in unrealrs (two edges
+     crossing, a contact-generation matter), so with friction now holding 15/16 rather than all of
+     the slip it rolls sideways off the ledge (`rigid_ledge.ues` `O35`, 18.2 cm, was 1.7);
    - a box landing on an edge on a slab turned with it in yaw (`rigid_fric_edge2.ues` `KS45`, `KS30`)
      and a flat box spawned before its slab (`FSwap`, turning mirrored about x = y) differ;
    - once a box tumbles, where it ends up follows from that (`rigid_drop.ues` `SlideRough`,
      `rigid_box_slide.ues` `L*F1`, `Tall`, `rigid_box_tip.ues` `D*`, `rigid_ledge.ues` `O25`,
-     `rigid_spin_land.ues` `S270`; `O25` is 11.1 cm off for a few frames as it tumbles);
+     `rigid_spin_land.ues` `S270`, `S270V`, whose twist dies out more slowly than in Unreal;
+     `compound_l.ues` `Free`; `O25` is 8.8 cm off for a few frames as it tumbles);
    - a tall box sliding on its end tips 20% more slowly in its first frame in Unreal
      (`rigid_box_slide.ues` `Tall`, 71.8 against 87.0 deg/s), and a box landing spinning on an edge
      takes 7% less friction than stopping the edge (`rigid_spin_land.ues` `S270`); a box landing on
      its corner from a turn matches exactly;
    - a ball hit while the one hitting it still slides is pressed 0.08 cm into the floor in Unreal and
      spins up 1.6 friction steps the frame after; unrealrs keeps it on the floor (`rigid_ball_hit.ues`
-     `NearB`, 5.2 cm by frame 120);
+     `NearB` 1.3 cm by frame 120, and the ball that hit it, `NearA`, 9.8);
+   - a box landing on an edge turned 90° in yaw does not mirror the unturned one (`rigid_land_air2.ues`
+     `E1Y` 3.3 cm against `E1` 0.13), and one landing sliding backwards on its edge turns the other
+     way (`rigid_fric_edge.ues` `KWm10`, 0.23 cm): the order of the manifold's points, it seems;
    - in spinning and off-centre hits in the air, the push's friction over-stops the slip by 11% and
      the velocity pass gives some back (`rigid_pairs.ues` `Spin`, `Off*`, 1.3 cm over 30 frames);
      a sphere's bounce friction is still the old brake after the passes.

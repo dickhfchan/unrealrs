@@ -1,0 +1,24 @@
+# How much of a contact's slip position friction holds: 40 cm boxes sliding
+# slowly on the floor, resting on a face (H*) or on an edge (E*), from the
+# first frame of contact on, and landing on it at 300 cm/s while sliding (L*);
+# along x, y and both, turned in yaw, heavy, and with low friction.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor H5 loc=-6000,-6000,20.01 box=20,20,20 collision=block physics=true vel=5,0,0 friction=1
+spawn Actor H10 loc=-6000,-5600,20.01 box=20,20,20 collision=block physics=true vel=10,0,0 friction=1
+spawn Actor H20 loc=-6000,-5200,20.01 box=20,20,20 collision=block physics=true vel=20,0,0 friction=1
+spawn Actor HY5 loc=-6000,-4800,20.01 box=20,20,20 collision=block physics=true vel=0,5,0 friction=1
+spawn Actor HD5 loc=-6000,-4400,20.01 box=20,20,20 collision=block physics=true vel=5,5,0 friction=1
+spawn Actor HYaw30 loc=-6000,-4000,20.01 rot=0,30,0 box=20,20,20 collision=block physics=true vel=5,0,0 friction=1
+spawn Actor HM200 loc=-6000,-3600,20.01 box=20,20,20 collision=block physics=true vel=5,0,0 friction=1 mass=200
+spawn Actor HF02 loc=-6000,-3200,20.01 box=20,20,20 collision=block physics=true vel=10,0,0 friction=0.2
+spawn Actor E5 loc=-6000,-2800,28.2943 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,5,0 friction=1
+spawn Actor E20 loc=-6000,-2400,28.2943 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,20,0 friction=1
+spawn Actor L5 loc=-5000,-6000,23 box=20,20,20 collision=block physics=true vel=5,0,-300 friction=1
+spawn Actor LD5 loc=-5000,-5600,23 box=20,20,20 collision=block physics=true vel=5,5,-300 friction=1
+spawn Actor LYaw30 loc=-5000,-5200,23 rot=0,30,0 box=20,20,20 collision=block physics=true vel=5,0,-300 friction=1
+spawn Actor LM200 loc=-5000,-4800,23 box=20,20,20 collision=block physics=true vel=5,0,-300 friction=1 mass=200
+spawn Actor LF02 loc=-5000,-4400,23 box=20,20,20 collision=block physics=true vel=100,0,-300 friction=0.2
+spawn Actor LE5 loc=-5000,-4000,31.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,5,-300 friction=1
+spawn Actor LEY30 loc=-5000,-3600,31.2843 rot=45,30,0 box=20,20,20 collision=block physics=true vel=0,5,-300 friction=1
+run 30
