@@ -65,6 +65,12 @@ impl Spread {
                 }
             }
             Shape::Convex(ref hull) => hull.spread(),
+            // A triangle mesh has no volume: it never simulates.
+            Shape::Mesh(_) => Spread {
+                volume: 0.0,
+                centroid: Vector::ZERO,
+                second: diag(0.0, 0.0, 0.0, 0.0),
+            },
         }
     }
 

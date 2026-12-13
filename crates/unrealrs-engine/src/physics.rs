@@ -159,6 +159,7 @@ impl RigidBodyComponent {
     pub fn mass_of(shape: &Shape) -> f64 {
         let volume = match *shape {
             Shape::Convex(ref hull) => hull.volume(),
+            Shape::Mesh(_) => 0.0,
             Shape::Sphere { radius } => 4.0 / 3.0 * std::f64::consts::PI * radius.powi(3),
             Shape::Box { half_extent } => 8.0 * half_extent.x * half_extent.y * half_extent.z,
             Shape::Capsule {

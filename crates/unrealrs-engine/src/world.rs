@@ -3,7 +3,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use unrealrs_core::{json_str, num, Json, Rotator, Transform, Value, Vector};
 
-use crate::collision::{overlapping_pairs, Aabb, CollisionResponse, Manifold, Shape, Solid};
+use crate::collision::{
+    mesh_hit_better, overlapping_pairs, Aabb, CollisionResponse, Manifold, Shape, Solid,
+};
 use crate::gameplay::{self, ShapeComponent};
 
 /// A generational handle to an actor (the role `TWeakObjectPtr<AActor>` plays
@@ -128,6 +130,18 @@ pub struct Hit {
     pub distance: f64,
     /// The cast began already inside the shape.
     pub start_penetrating: bool,
+    /// For a hit on a triangle mesh, the triangle hit (Unreal's `FaceIndex`
+    /// and, as `ImpactNormal`, its face normal turned toward the caster).
+    pub face: Option<MeshFace>,
+}
+
+/// The triangle of a mesh a cast hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshFace {
+    /// Its index among the mesh's triangles (`TriMesh::triangles`).
+    pub index: usize,
+    /// Its unit face normal, on the side the cast came from.
+    pub normal: Vector,
 }
 
 pub struct Actor {
@@ -752,45 +766,78 @@ impl World {
             if ignore.contains(&id) {
                 continue;
             }
-            for (solid, response) in self.solids(id) {
-                if response != CollisionResponse::Block || !swept.overlaps(&solid.aabb()) {
+            for (whole, response) in self.solids(id) {
+                if response != CollisionResponse::Block || !swept.overlaps(&whole.aabb()) {
                     continue;
                 }
-                let Some((time, normal)) = solid.sweep(mover, delta) else {
-                    continue;
-                };
-                // A contact the mover only slides along or moves away from does not
-                // block it: a capsule grazing a ledge's corner as it steps down, or
-                // leaving a wall it rests against. (A cast that starts inside a shape
-                // reports a normal straight back along `delta`, so it still blocks.)
-                // At an exactly tangent contact the solved normal carries rounding
-                // error (about 2e-4 seen), hence the tolerance of about 0.03 degrees;
-                // UE 5.8.4 does count a move closing on a wall at 0.056 degrees as a hit
-                // (`examples/walk.ues`, frame 121), and so does this.
-                // A move that really does go into the shape at such a shallow angle
-                // (ending more than `TOUCHING` inside it) still blocks, so as not to
-                // leave the mover stuck inside.
-                // With `grazes_block`, a contact the mover only slides along does block.
-                let along = normal.dot(delta);
-                let grazes = grazes_block && along.abs() <= 5e-4 * delta.size();
-                let closes = closing && time > 0.0 && along < 0.0;
-                if along > -5e-4 * delta.size()
-                    && !closes
-                    && !grazes
-                    && !(time > 0.0 && Self::ends_inside(&solid, mover, delta, normal))
+                // A mesh is cast against triangle by triangle, each judged
+                // as a shape of its own, the first kept (on a tie, one met on
+                // its face over one met on an edge, `mesh_hit_better`).
+                let parts: Vec<(Option<usize>, Solid)> = match whole.mesh_parts_along(mover, delta)
                 {
-                    continue;
-                }
-                if best.is_none_or(|b| time < b.time) {
-                    best = Some(Hit {
-                        actor: id,
-                        time,
-                        impact_time: time,
-                        location: origin + delta * time,
-                        normal,
-                        distance: delta.size() * time,
-                        start_penetrating: time == 0.0,
-                    });
+                    Some(tris) => tris.into_iter().map(|(i, t)| (Some(i), t)).collect(),
+                    None => vec![(None, whole.clone())],
+                };
+                let mut mesh_best: Option<(f64, bool)> = None;
+                for (face, solid) in parts {
+                    let Some((time, normal)) = solid.sweep(mover, delta) else {
+                        continue;
+                    };
+                    // A contact the mover only slides along or moves away from does not
+                    // block it: a capsule grazing a ledge's corner as it steps down, or
+                    // leaving a wall it rests against. (A cast that starts inside a shape
+                    // reports a normal straight back along `delta`, so it still blocks.)
+                    // At an exactly tangent contact the solved normal carries rounding
+                    // error (about 2e-4 seen), hence the tolerance of about 0.03 degrees;
+                    // UE 5.8.4 does count a move closing on a wall at 0.056 degrees as a hit
+                    // (`examples/walk.ues`, frame 121), and so does this.
+                    // A move that really does go into the shape at such a shallow angle
+                    // (ending more than `TOUCHING` inside it) still blocks, so as not to
+                    // leave the mover stuck inside.
+                    // With `grazes_block`, a contact the mover only slides along does block.
+                    let along = normal.dot(delta);
+                    let grazes = grazes_block && along.abs() <= 5e-4 * delta.size();
+                    let closes = closing && time > 0.0 && along < 0.0;
+                    if along > -5e-4 * delta.size()
+                        && !closes
+                        && !grazes
+                        && !(time > 0.0 && Self::ends_inside(&solid, mover, delta, normal))
+                    {
+                        continue;
+                    }
+                    let face = match face {
+                        Some(index) => {
+                            let on_edge = solid.contact_on_edge(normal);
+                            if !mesh_hit_better(time, on_edge, mesh_best) {
+                                continue;
+                            }
+                            mesh_best = Some((time, on_edge));
+                            let n = whole.mesh_face_normal(index).unwrap_or(normal);
+                            Some(MeshFace {
+                                index,
+                                normal: if n.dot(normal) < 0.0 { -n } else { n },
+                            })
+                        }
+                        None => None,
+                    };
+                    let replaces = match best {
+                        None => true,
+                        // A better triangle of the same mesh replaces the one kept.
+                        Some(b) if face.is_some() && b.actor == id && b.face.is_some() => true,
+                        Some(b) => time < b.time,
+                    };
+                    if replaces {
+                        best = Some(Hit {
+                            actor: id,
+                            time,
+                            impact_time: time,
+                            location: origin + delta * time,
+                            normal,
+                            distance: delta.size() * time,
+                            start_penetrating: time == 0.0,
+                            face,
+                        });
+                    }
                 }
             }
         }
@@ -988,6 +1035,9 @@ impl World {
     /// Whether `hit` met an edge or corner of a box or convex hull (its normal is
     /// none of the hit shape's face normals), rather than a flat face or a round shape.
     pub fn hit_on_edge(&self, hit: &Hit) -> bool {
+        if let Some(face) = hit.face {
+            return face.normal.dot(hit.normal) <= 1.0 - 1e-6;
+        }
         self.solids(hit.actor).iter().any(|(solid, response)| {
             *response == CollisionResponse::Block && solid.contact_on_edge(hit.normal)
         })
@@ -1014,7 +1064,7 @@ impl World {
     pub fn round_radius(&self, id: ActorId) -> Option<f64> {
         match self.blocking_solid(id)? {
             Solid::Round { radius, .. } => Some(radius),
-            Solid::Box { .. } | Solid::Convex { .. } => None,
+            Solid::Box { .. } | Solid::Convex { .. } | Solid::Mesh(_) => None,
         }
     }
 
@@ -1035,7 +1085,7 @@ impl World {
             Solid::Round { a, b, radius } => {
                 Some(a.z.min(b.z) - hit.distance - hit.normal.z * radius)
             }
-            Solid::Box { .. } | Solid::Convex { .. } => None,
+            Solid::Box { .. } | Solid::Convex { .. } | Solid::Mesh(_) => None,
         }
     }
 

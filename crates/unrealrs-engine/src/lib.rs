@@ -16,6 +16,7 @@ mod mass;
 pub mod nav;
 mod physics;
 pub mod script;
+mod trimesh;
 mod world;
 
 pub use ai::{AIControllerComponent, MoveGoal, MoveRequest, MoveRequestResult, MoveResult};
@@ -28,8 +29,9 @@ pub use gameplay::{
 };
 pub use nav::{NavMesh, NavMeshSettings, NavPath};
 pub use physics::RigidBodyComponent;
+pub use trimesh::TriMesh;
 pub use unrealrs_core::{PropertyType, Value};
 pub use world::{
-    Actor, ActorId, Behavior, Component, EndPlayReason, Event, Hit, TickGroup, TimerHandle, World,
-    WorldSettings,
+    Actor, ActorId, Behavior, Component, EndPlayReason, Event, Hit, MeshFace, TickGroup,
+    TimerHandle, World, WorldSettings,
 };

@@ -328,12 +328,14 @@ impl Component for ShapeComponent {
             Shape::Box { .. } => "BoxComponent",
             Shape::Capsule { .. } => "CapsuleComponent",
             Shape::Convex(_) => "ConvexComponent",
+            Shape::Mesh(_) => "TriangleMeshComponent",
         }
     }
 
     fn properties(&self) -> Vec<(&'static str, Value)> {
         let mut list = match self.shape {
             Shape::Convex(ref hull) => vec![("ConvexPoints", Value::Str(convex_points(hull)))],
+            Shape::Mesh(ref mesh) => vec![("MeshTriangles", Value::Str(mesh.to_soup()))],
             Shape::Sphere { radius } => vec![("SphereRadius", Value::Float(radius))],
             Shape::Box { half_extent } => vec![("BoxExtent", Value::Vector(half_extent))],
             Shape::Capsule {
@@ -377,6 +379,9 @@ impl Component for ShapeComponent {
             ("ConvexPoints", Shape::Convex(hull)) => String::from_value(value)
                 .and_then(|text| parse_convex_points(&text).ok())
                 .map(|h| *hull = Arc::new(h)),
+            ("MeshTriangles", Shape::Mesh(mesh)) => String::from_value(value)
+                .and_then(|text| crate::trimesh::TriMesh::from_soup(&text).ok())
+                .map(|m| *mesh = Arc::new(m)),
             ("BoxExtent", Shape::Box { half_extent }) => Vector::from_value(value)
                 .filter(|v| v.x > 0.0 && v.y > 0.0 && v.z > 0.0)
                 .map(|v| *half_extent = v),

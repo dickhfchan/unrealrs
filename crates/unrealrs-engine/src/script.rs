@@ -10,6 +10,7 @@ use crate::gameplay::{
 };
 use crate::nav::NavMeshSettings;
 use crate::physics::RigidBodyComponent;
+use crate::trimesh::TriMesh;
 use crate::world::World;
 
 /// Reference text for the script language.
@@ -19,7 +20,12 @@ One command per line; # starts a comment.
     gamemode <Class> [pawn=<Class>]
     spawn <Class> [Name] [loc=x,y,z] [rot=pitch,yaw,roll] [scale=s|x,y,z]
           [radius=<cm> | box=hx,hy,hz | capsule=<radius>,<halfheight>
-           | convex=x,y,z;x,y,z;...]   a convex hull of four or more points
+           | convex=x,y,z;x,y,z;...    a convex hull of four or more points
+           | mesh=<file.obj>          a static triangle mesh from a Wavefront OBJ
+                                      file (v and f lines, cm, x forward, z up),
+                                      relative to the script's folder
+           | tris=x,y,z;x,y,z;x,y,z;...]   a static triangle mesh, three corners
+                                      per triangle
           [collision=overlap|block|ignore]      default overlap
           [vel=x,y,z] [gravity=<scale>] [bounce=<bounciness>]   projectile movement
           [spin=pitch,yaw,roll]   rotating movement, deg/s in the actor's own frame
@@ -52,7 +58,7 @@ One command per line; # starts a comment.
                          a joint between two bodies, or one and the world; its frame
                          (twist about x, swing1 about z, swing2 about y) is fixed to
                          each body where they are now
-    add <Actor> <Name> radius=|box=|capsule=|convex= [loc=] [rot=] [scale=] [collision=]
+    add <Actor> <Name> radius=|box=|capsule=|convex=|mesh=|tris= [loc=] [rot=] [scale=] [collision=]
           [parent=<Name>]       another shape on the actor, relative to the actor or
                                 to its shape <Name>; recorded as <Actor>.<Name>
     destroy <Name>
@@ -93,6 +99,10 @@ One command per line; # starts a comment.
     reset                            start again with an empty world
 ";
 
+/// Why a triangle mesh cannot move or simulate.
+const MESH_STATIC: &str =
+    "a triangle mesh (mesh=, tris=) is static: it takes no physics, walk, vel, gravity, bounce or spin";
+
 /// The most frames one `run` command may advance.
 pub const MAX_FRAMES_PER_RUN: u32 = 1_000_000;
 
@@ -101,8 +111,11 @@ pub struct Session {
     pub world: World,
     make_world: fn() -> World,
     events_reported: usize,
-    /// Whether `save` and `load` may touch the file system.
+    /// Whether `save`, `load` and `mesh=` may touch the file system.
     pub allow_fs: bool,
+    /// The folder relative file names (`mesh=`) are found in: the script's own
+    /// folder when run from a file; the working directory when unset.
+    pub base_dir: Option<std::path::PathBuf>,
     /// When set, every frame advanced by `run` appends one `World::frame_json` line here.
     pub frame_log: Option<Vec<String>>,
     /// How many of the world's events earlier frames of `frame_log` listed.
@@ -220,6 +233,7 @@ fn shape_arg(key: &str, value: &str) -> Result<Option<ShapeComponent>, String> {
         "convex" => ShapeComponent::new(Shape::Convex(std::sync::Arc::new(
             crate::gameplay::parse_convex_points(value)?,
         ))),
+        "tris" => ShapeComponent::new(Shape::Mesh(std::sync::Arc::new(TriMesh::from_soup(value)?))),
         _ => return Ok(None),
     }))
 }
@@ -257,6 +271,7 @@ impl Session {
             make_world,
             events_reported: 0,
             allow_fs: true,
+            base_dir: None,
             frame_log: None,
             events_logged: 0,
         }
@@ -381,6 +396,25 @@ impl Session {
         Ok(out)
     }
 
+    /// A shape argument (see `shape_arg`), or `mesh=<file.obj>`: a triangle
+    /// mesh read from a Wavefront OBJ file, relative to `base_dir`.
+    fn shape_arg(&self, key: &str, value: &str) -> Result<Option<ShapeComponent>, String> {
+        if key != "mesh" {
+            return shape_arg(key, value);
+        }
+        self.check_fs()?;
+        let path = match &self.base_dir {
+            Some(dir) => dir.join(value),
+            None => std::path::PathBuf::from(value),
+        };
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("mesh: cannot read '{}': {e}", path.display()))?;
+        let mesh = TriMesh::from_obj(&text).map_err(|e| format!("mesh: {value}: {e}"))?;
+        Ok(Some(ShapeComponent::new(Shape::Mesh(std::sync::Arc::new(
+            mesh,
+        )))))
+    }
+
     fn check_fs(&self) -> Result<(), String> {
         if self.allow_fs {
             Ok(())
@@ -440,7 +474,12 @@ impl Session {
             if transform_arg(&mut relative, k, v)? {
                 continue;
             }
-            if let Some(s) = shape_arg(k, v)? {
+            if let Some(s) = self.shape_arg(k, v)? {
+                if matches!(s.shape, Shape::Mesh(_))
+                    && self.world.component::<RigidBodyComponent>(id).is_some()
+                {
+                    return Err(MESH_STATIC.into());
+                }
                 if shape.replace(s).is_some() {
                     return Err("give only one of radius, box and capsule".into());
                 }
@@ -497,7 +536,7 @@ impl Session {
             if transform_arg(&mut transform, k, v)? {
                 continue;
             }
-            if let Some(s) = shape_arg(k, v)? {
+            if let Some(s) = self.shape_arg(k, v)? {
                 set_shape(s)?;
                 continue;
             }
@@ -568,6 +607,13 @@ impl Session {
             if shape.is_none() || response != Some(CollisionResponse::Block) {
                 return Err("walk: needs a shape with collision=block".into());
             }
+        }
+        if shape
+            .as_ref()
+            .is_some_and(|s| matches!(s.shape, Shape::Mesh(_)))
+            && (physics || character.is_some() || movement.is_some() || spin.is_some())
+        {
+            return Err(MESH_STATIC.into());
         }
         if ai && character.is_none() {
             return Err("ai: needs a character (walk=)".into());

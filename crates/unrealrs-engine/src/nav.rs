@@ -239,6 +239,8 @@ pub fn shape_triangles(shape: &Shape, transform: &Transform) -> Vec<Triangle> {
         Shape::Convex(hull) => {
             hull_triangles(&hull.points().iter().map(|&p| place(p)).collect::<Vec<_>>())
         }
+        // A mesh's triangles face the way they are wound, not out of a centre.
+        Shape::Mesh(mesh) => return mesh.placed(transform).tris.clone(),
     };
     outward(tris)
 }

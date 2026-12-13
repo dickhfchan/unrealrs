@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use unrealrs_core::{Transform, Vector};
 
+use crate::trimesh::{PlacedMesh, TriMesh};
+
 /// A convex hull, as a static mesh's convex collision elements are: its corner
 /// points, with the directions of its faces and edges worked out once.
 #[derive(Debug, PartialEq)]
@@ -217,6 +219,9 @@ pub enum Shape {
     },
     /// A convex hull (a static mesh's `FKConvexElem`).
     Convex(Arc<Hull>),
+    /// A static triangle mesh (a mesh's complex collision used as simple,
+    /// `CTF_UseComplexAsSimple`). It blocks and overlaps but never simulates.
+    Mesh(Arc<TriMesh>),
 }
 
 /// How a shape reacts to others. A pair interacts by the weaker of its two
@@ -263,6 +268,10 @@ pub(crate) enum Solid {
         normals: Vec<Vector>,
         edges: Vec<Vector>,
     },
+    /// A static triangle mesh in world space. Queries against it are made
+    /// triangle by triangle (each a flat `Convex` of three corners) against
+    /// the triangles near them (`Solid::mesh_parts`).
+    Mesh(Arc<PlacedMesh>),
 }
 
 const EPS: f64 = 1e-12;
@@ -502,6 +511,7 @@ impl Solid {
         let (sx, sy, sz) = (t.scale.x.abs(), t.scale.y.abs(), t.scale.z.abs());
         let axis = |v: Vector| t.rotation.rotate_vector(v);
         match *shape {
+            Shape::Mesh(ref mesh) => Solid::Mesh(mesh.placed(t)),
             Shape::Convex(ref hull) => {
                 let s = t.scale;
                 let points: Vec<Vector> = hull
@@ -562,11 +572,27 @@ impl Solid {
             Solid::Round { .. } => false,
             Solid::Box { axes, .. } => axes.iter().all(|a| a.dot(normal).abs() <= PARALLEL),
             Solid::Convex { normals, .. } => normals.iter().all(|n| n.dot(normal) <= PARALLEL),
+            // Whether a mesh's contact is on an edge depends on the triangle
+            // hit, which a hit carries (`Hit::face`).
+            Solid::Mesh(_) => false,
         }
     }
 
     pub(crate) fn overlaps(&self, other: &Solid) -> bool {
         match (self, other) {
+            // Two triangle meshes never touch: neither moves or simulates.
+            (Solid::Mesh(_), Solid::Mesh(_)) => false,
+            (Solid::Mesh(_), solid) | (solid, Solid::Mesh(_)) => {
+                let (mesh, bounds) = if matches!(self, Solid::Mesh(_)) {
+                    (self, other.aabb())
+                } else {
+                    (other, self.aabb())
+                };
+                mesh.mesh_parts(&bounds)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(_, tri)| tri.overlaps(solid))
+            }
             (Solid::Convex { .. }, _) | (_, Solid::Convex { .. }) => {
                 core_distance(self, other).0 <= self.margin() + other.margin()
             }
@@ -606,6 +632,9 @@ impl Solid {
     /// Returns the fraction of `d` travelled before touching, and the surface normal.
     pub(crate) fn sweep_sphere(&self, o: Vector, d: Vector, radius: f64) -> CastHit {
         match self {
+            Solid::Mesh(_) => self
+                .sweep_mesh(&Solid::Round { a: o, b: o, radius }, d)
+                .map(|(t, n, _)| (t, n)),
             Solid::Convex { .. } => self.sweep_convex(&Solid::Round { a: o, b: o, radius }, d),
             Solid::Round { a, b, radius: r } => ray_capsule(o, d, *a, *b, r + radius),
             Solid::Box { center, axes, half } => {
@@ -814,7 +843,7 @@ impl Solid {
     fn margin(&self) -> f64 {
         match self {
             Solid::Round { radius, .. } => *radius,
-            Solid::Box { .. } | Solid::Convex { .. } => 0.0,
+            Solid::Box { .. } | Solid::Convex { .. } | Solid::Mesh(_) => 0.0,
         }
     }
 
@@ -841,6 +870,13 @@ impl Solid {
                 .copied()
                 .max_by(|a, b| a.dot(dir).total_cmp(&b.dot(dir)))
                 .unwrap_or(Vector::ZERO),
+            Solid::Mesh(mesh) => mesh
+                .tris
+                .iter()
+                .flatten()
+                .copied()
+                .max_by(|a, b| a.dot(dir).total_cmp(&b.dot(dir)))
+                .unwrap_or(Vector::ZERO),
         }
     }
 
@@ -850,6 +886,25 @@ impl Solid {
     /// when they intersect, the shallowest of the separating-axis candidates
     /// (each box's axes, their cross products, a segment's cross products).
     pub(crate) fn penetration(&self, other: &Solid) -> Option<(Vector, f64)> {
+        // Against a mesh, the deepest of its triangles'.
+        match (self, other) {
+            (Solid::Mesh(_), Solid::Mesh(_)) => return None,
+            (Solid::Mesh(_), _) => return other.penetration(self).map(|(n, d)| (-n, d)),
+            (_, Solid::Mesh(_)) => {
+                return other
+                    .mesh_parts(&self.aabb())?
+                    .iter()
+                    .filter_map(|(_, tri)| self.penetration(tri))
+                    .fold(None, |best: Option<(Vector, f64)>, p| {
+                        if best.is_none_or(|b| p.1 > b.1) {
+                            Some(p)
+                        } else {
+                            best
+                        }
+                    });
+            }
+            _ => {}
+        }
         let margins = self.margin() + other.margin();
         let (dist, dir) = core_distance(self, other);
         if dist > 0.0 {
@@ -869,6 +924,7 @@ impl Solid {
                         Vec::new()
                     }
                 }
+                Solid::Mesh(_) => Vec::new(),
             }
         };
         let (mine, theirs) = (axes_of(self), axes_of(other));
@@ -877,7 +933,7 @@ impl Solid {
             match solid {
                 Solid::Box { axes, .. } => candidates.extend(axes.iter().copied()),
                 Solid::Convex { normals, .. } => candidates.extend(normals.iter().copied()),
-                Solid::Round { .. } => {}
+                Solid::Round { .. } | Solid::Mesh(_) => {}
             }
         }
         for a in &mine {
@@ -896,6 +952,10 @@ impl Solid {
         let center = |s: &Solid| match s {
             Solid::Round { a, b, .. } => (*a + *b) * 0.5,
             Solid::Box { center, .. } | Solid::Convex { center, .. } => *center,
+            Solid::Mesh(mesh) => {
+                let b = mesh.aabb();
+                (b.min + b.max) * 0.5
+            }
         };
         // A hull is not symmetric, so both senses of each axis are tried.
         let lopsided =
@@ -950,6 +1010,7 @@ impl Solid {
                 normals: normals.clone(),
                 edges: edges.clone(),
             },
+            Solid::Mesh(ref mesh) => Solid::Mesh(Arc::new(mesh.translated(by))),
         }
     }
 
@@ -986,6 +1047,7 @@ impl Solid {
                     max: Vector::new(b.max.x.max(p.x), b.max.y.max(p.y), b.max.z.max(p.z)),
                 },
             ),
+            Solid::Mesh(mesh) => mesh.aabb(),
         }
     }
 
@@ -993,6 +1055,12 @@ impl Solid {
     /// travelled before touching and the surface normal (pointing at the mover).
     pub(crate) fn sweep(&self, mover: &Solid, d: Vector) -> CastHit {
         match mover {
+            // A triangle mesh is never swept (Unreal moves complex collision
+            // without sweeping it).
+            Solid::Mesh(_) => None,
+            _ if matches!(self, Solid::Mesh(_)) => {
+                self.sweep_mesh(mover, d).map(|(t, n, _)| (t, n))
+            }
             // A sphere has an exact closed form.
             Solid::Round { a, b, radius } if a == b => self.sweep_sphere(*a, d, *radius),
             _ => self.sweep_convex(mover, d),
@@ -1058,6 +1126,11 @@ impl Solid {
     /// its deeper end, and at both ends while it lies nearly flat; a sphere,
     /// a capsule on a capsule or an edge crossing an edge at one point.
     pub(crate) fn manifold(&self, other: &Solid, reach: f64) -> Option<Manifold> {
+        match (self, other) {
+            (Solid::Mesh(_), _) => return None,
+            (_, Solid::Mesh(_)) => return self.mesh_manifold(other, reach),
+            _ => {}
+        }
         let (n, depth) = match self {
             // A hull cannot be grown: within reach of touching, the gap
             // between them and its direction.
@@ -1211,7 +1284,7 @@ impl Solid {
                 axes,
                 half: [half[0] + by, half[1] + by, half[2] + by],
             },
-            Solid::Convex { .. } => self.clone(),
+            Solid::Convex { .. } | Solid::Mesh(_) => self.clone(),
         }
     }
 
@@ -1219,7 +1292,7 @@ impl Solid {
     /// normal and the face's corners in order around it.
     fn face_toward(&self, dir: Vector) -> Option<(Vector, Vec<Vector>)> {
         match self {
-            Solid::Round { .. } => None,
+            Solid::Round { .. } | Solid::Mesh(_) => None,
             Solid::Box { center, axes, half } => {
                 let (i, sign) = (0..3)
                     .map(|i| (i, axes[i].dot(dir)))
@@ -1484,6 +1557,145 @@ fn segment_closest(p1: Vector, q1: Vector, p2: Vector, q2: Vector) -> (Vector, V
         }
     }
     (p1 + d1 * s, p2 + d2 * t)
+}
+
+/// How much later (as a fraction of a cast) a mesh triangle's face may be
+/// touched than another triangle's edge and still count as the contact: a
+/// cast that meets a shared edge and a face at once meets the face.
+const MESH_TIE: f64 = 1e-9;
+
+/// cm: contact points of a mesh's triangles nearer each other than this are one point.
+const MESH_POINT_MERGE: f64 = 1e-3;
+
+impl Solid {
+    /// A triangle as a flat hull: its corners, its face normal both ways and
+    /// its three edges. Queries against a hull hold for it unchanged.
+    pub(crate) fn triangle(t: &[Vector; 3], normal: Vector) -> Solid {
+        let unit = |v: Vector| normalized_or(v, Vector::FORWARD);
+        Solid::Convex {
+            center: (t[0] + t[1] + t[2]) / 3.0,
+            points: t.to_vec(),
+            normals: vec![normal, -normal],
+            edges: vec![unit(t[1] - t[0]), unit(t[2] - t[1]), unit(t[0] - t[2])],
+        }
+    }
+
+    /// For a mesh, its triangles whose bounds overlap `bounds`, with their
+    /// indices; `None` for any other solid.
+    pub(crate) fn mesh_parts(&self, bounds: &Aabb) -> Option<Vec<(usize, Solid)>> {
+        let Solid::Mesh(mesh) = self else {
+            return None;
+        };
+        Some(
+            mesh.overlapping(bounds)
+                .into_iter()
+                .map(|i| (i, Solid::triangle(&mesh.tris[i], mesh.normals[i])))
+                .collect(),
+        )
+    }
+
+    /// For a mesh, the triangles `mover` may touch moving by `d`, with their
+    /// indices; `None` for any other solid.
+    pub(crate) fn mesh_parts_along(&self, mover: &Solid, d: Vector) -> Option<Vec<(usize, Solid)>> {
+        let Solid::Mesh(mesh) = self else {
+            return None;
+        };
+        Some(
+            mesh.along(&mover.aabb(), d)
+                .into_iter()
+                .map(|i| (i, Solid::triangle(&mesh.tris[i], mesh.normals[i])))
+                .collect(),
+        )
+    }
+
+    /// A mesh triangle's unit face normal, `(b - a) x (c - a)`, if this is a mesh.
+    pub(crate) fn mesh_face_normal(&self, index: usize) -> Option<Vector> {
+        match self {
+            Solid::Mesh(mesh) => mesh.normals.get(index).copied(),
+            _ => None,
+        }
+    }
+
+    /// Sweeps `mover` along `d` against a mesh: the first triangle it touches,
+    /// with the fraction travelled, the normal and the triangle's index. Of
+    /// triangles touched together (within `MESH_TIE`), one touched on its face
+    /// is taken over one touched on an edge or corner.
+    pub(crate) fn sweep_mesh(&self, mover: &Solid, d: Vector) -> Option<(f64, Vector, usize)> {
+        let mut best: Option<(f64, Vector, usize, bool)> = None;
+        for (i, tri) in self.mesh_parts_along(mover, d)? {
+            let Some((t, n)) = tri.sweep(mover, d) else {
+                continue;
+            };
+            let on_edge = tri.contact_on_edge(n);
+            if mesh_hit_better(t, on_edge, best.map(|b| (b.0, b.3))) {
+                best = Some((t, n, i, on_edge));
+            }
+        }
+        best.map(|(t, n, i, _)| (t, n, i))
+    }
+
+    /// The contacts of `self` with a mesh within `reach`: the deepest
+    /// triangle's, with the points of every other triangle touched along
+    /// nearly the same normal (a box resting across two triangles of a
+    /// flat floor rests on all its corners), the points merged and only
+    /// the corners of their outline kept.
+    fn mesh_manifold(&self, mesh: &Solid, reach: f64) -> Option<Manifold> {
+        let b = self.aabb();
+        let bounds = Aabb {
+            min: b.min - Vector::ONE * reach,
+            max: b.max + Vector::ONE * reach,
+        };
+        let found: Vec<Manifold> = mesh
+            .mesh_parts(&bounds)?
+            .iter()
+            .filter_map(|(_, tri)| self.manifold(tri, reach))
+            .collect();
+        let deepest = |m: &Manifold| m.points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+        let first = found
+            .iter()
+            .max_by(|a, b| deepest(a).total_cmp(&deepest(b)))?
+            .clone();
+        if found.len() == 1 {
+            return Some(first);
+        }
+        let n = first.normal;
+        let mut points: Vec<(Vector, f64)> = Vec::new();
+        for m in found.iter().filter(|m| m.normal.dot(n) > 1.0 - 1e-6) {
+            for &(p, depth) in &m.points {
+                match points
+                    .iter_mut()
+                    .find(|q| (q.0 - p).size() < MESH_POINT_MERGE)
+                {
+                    Some(q) => q.1 = q.1.max(depth),
+                    None => points.push((p, depth)),
+                }
+            }
+        }
+        if points.len() > 3 {
+            let mid = points.iter().fold(Vector::ZERO, |a, p| a + p.0) / points.len() as f64;
+            let u = normalized_or(points[0].0 - mid, Vector::FORWARD);
+            let u = normalized_or(u - n * u.dot(n), Vector::FORWARD);
+            let v = n.cross(u);
+            let corners: Vec<Vector> = points.iter().map(|p| p.0).collect();
+            let kept = outline(&corners, mid, u, v, 1e-9);
+            points.retain(|p| kept.contains(&p.0));
+        }
+        Some(Manifold {
+            normal: n,
+            points: solve_order(points),
+        })
+    }
+}
+
+/// Whether a mesh triangle's hit at `time`, on an edge or not, is a better
+/// contact than `best` (its time and whether on an edge).
+pub(crate) fn mesh_hit_better(time: f64, on_edge: bool, best: Option<(f64, bool)>) -> bool {
+    match best {
+        None => true,
+        Some((t, best_on_edge)) => {
+            time < t - MESH_TIE || (time <= t + MESH_TIE && best_on_edge && !on_edge)
+        }
+    }
 }
 
 #[cfg(test)]

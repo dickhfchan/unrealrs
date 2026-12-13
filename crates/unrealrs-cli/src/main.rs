@@ -71,6 +71,10 @@ fn run(path: &str, frames_out: Option<&str>) -> ExitCode {
         }
     };
     let mut session = Session::new(World::new);
+    // Files a script names (mesh=) are found beside it.
+    if path != "-" {
+        session.base_dir = std::path::Path::new(path).parent().map(|d| d.to_path_buf());
+    }
     session.frame_log = frames_out.map(|_| Vec::new());
     let (output, error) = session.run_script(&source);
     for line in output {
