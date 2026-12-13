@@ -820,15 +820,27 @@ impl Session {
             let r = transform.rotation.rotator();
             transform.rotation =
                 Rotator::new(r.pitch + turn.x, r.yaw + turn.y, r.roll + turn.z).quaternion();
-            return Ok(self
+            let hit = self
                 .world
-                .move_actor_turning(id, delta, transform.rotation, sweep)
-                .map(|hit| self.describe(&hit))
-                .into_iter()
-                .collect());
+                .move_actor_turning(id, delta, transform.rotation, sweep);
+            return Ok(self.report_move(id, hit));
         }
-        let hit = self.world.move_actor(id, delta, sweep);
-        Ok(hit.map(|hit| self.describe(&hit)).into_iter().collect())
+        let hit = if sweep {
+            self.world.move_actor_leaving(id, delta)
+        } else {
+            self.world.move_actor(id, delta, false)
+        };
+        Ok(self.report_move(id, hit))
+    }
+
+    /// A blocked swept move raises a hit event, as `SetActorLocation` does
+    /// (UE 5.8.4, `penetration.ues`), and is described.
+    fn report_move(&mut self, id: crate::ActorId, hit: Option<crate::Hit>) -> Vec<String> {
+        let Some(hit) = hit else {
+            return Vec::new();
+        };
+        self.world.notify_hit(id, &hit);
+        vec![self.describe(&hit)]
     }
 
     fn describe(&self, hit: &crate::Hit) -> String {

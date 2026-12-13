@@ -1187,11 +1187,77 @@ impl World {
     /// and `distance` describing where the actor stopped, so `1 - time` is the
     /// share of the move left over. Without `sweep` the actor teleports.
     pub fn move_actor(&mut self, id: ActorId, delta: Vector, sweep: bool) -> Option<Hit> {
-        self.move_actor_with(id, delta, sweep, false)
+        self.move_actor_with(id, delta, sweep, false, &[id])
     }
 
-    /// `SetActorLocationAndRotation`: `move_actor`, and the actor takes
-    /// `rotation`. The sweep is of the shape as it stands, without turning.
+    /// How far clear (cm) of what it was inside a shape ends up when it is
+    /// pushed out (UE 5.8.4, `conformance/unreal/probes/penetration.ues`:
+    /// characters and bouncing projectiles 5, 8 or 30 cm into a wall end
+    /// 0.125 cm from its face, whatever the depth).
+    pub(crate) const DEPENETRATION_CLEARANCE: f64 = 0.125;
+
+    /// The deepest overlap of the actor's own blocking shape, as it stands,
+    /// with another blocking shape deeper than `TOUCHING` and whose push-out
+    /// direction `keep` accepts: the other actor, the unit normal to push out
+    /// along and the depth.
+    pub(crate) fn start_penetration(
+        &self,
+        id: ActorId,
+        keep: impl Fn(Vector) -> bool,
+    ) -> Option<(ActorId, Vector, f64)> {
+        self.penetrations(id, self.location(id))
+            .into_iter()
+            .find(|&(_, normal, depth)| depth > Self::TOUCHING && keep(normal))
+    }
+
+    /// Pushes the actor out of the overlaps `start_penetration` finds, each
+    /// along its normal to `DEPENETRATION_CLEARANCE` clear, deepest first, a
+    /// few times over for overlaps the pushes make. Returns the first overlap
+    /// pushed out of, if any.
+    pub(crate) fn depenetrate(
+        &mut self,
+        id: ActorId,
+        keep: impl Fn(Vector) -> bool,
+    ) -> Option<(ActorId, Vector, f64)> {
+        let mut first = None;
+        for _ in 0..4 {
+            let Some(found) = self.start_penetration(id, &keep) else {
+                break;
+            };
+            let (_, normal, depth) = found;
+            let at = self.location(id);
+            self.set_location(id, at + normal * (depth + Self::DEPENETRATION_CLEARANCE));
+            first.get_or_insert(found);
+        }
+        first
+    }
+
+    /// `SetActorLocation` with sweep, as a scene's `move ... sweep=true` makes
+    /// it: `move_actor`, except that shapes the actor starts inside and moves
+    /// out of (along their push-out normal) do not block it. Starting inside a
+    /// shape and moving along or into it, it does not move (UE 5.8.4,
+    /// `penetration.ues` `M*`: 5 cm into a wall, moves straight or diagonally
+    /// away are made in full, moves along and into it not at all, and hit).
+    pub fn move_actor_leaving(&mut self, id: ActorId, delta: Vector) -> Option<Hit> {
+        let mut leaving: Vec<ActorId> = self
+            .penetrations(id, self.location(id))
+            .into_iter()
+            .filter(|&(_, normal, depth)| depth > Self::TOUCHING && normal.dot(delta) > 0.0)
+            .map(|(other, _, _)| other)
+            .collect();
+        leaving.push(id);
+        self.move_actor_with(id, delta, true, false, &leaving)
+    }
+
+    /// `SetActorLocationAndRotation`: `move_actor_leaving` (or a teleport
+    /// without `sweep`), and the actor takes `rotation`. The sweep is of the
+    /// shape as it stands, without turning, and of its own shape only (UE
+    /// 5.8.4, `conformance/unreal/probes/sweep_shapes.ues`: a bar moved 100 cm
+    /// at a wall while turning 45 degrees stops where its unturned tips meet
+    /// the wall, one turning -90 from across the move goes the whole way into
+    /// it, one turning 90 degrees in place through a post is not stopped, and
+    /// a blocking box attached 60 cm ahead of a moved sphere passes into the
+    /// wall the sphere stops at).
     pub fn move_actor_turning(
         &mut self,
         id: ActorId,
@@ -1199,7 +1265,11 @@ impl World {
         rotation: Quat,
         sweep: bool,
     ) -> Option<Hit> {
-        let hit = self.move_actor_with(id, delta, sweep, false);
+        let hit = if sweep {
+            self.move_actor_leaving(id, delta)
+        } else {
+            self.move_actor(id, delta, false)
+        };
         let mut transform = self.world_transform(id);
         transform.rotation = rotation;
         self.set_world_transform(id, transform);
@@ -1211,7 +1281,7 @@ impl World {
     /// meets it however shallow its descent (UE 5.8.4, `swim_basics.ues`
     /// `Over`: descents of 1e-4 of the move still hit the bottom).
     pub(crate) fn move_actor_closing(&mut self, id: ActorId, delta: Vector) -> Option<Hit> {
-        self.move_actor_with(id, delta, true, true)
+        self.move_actor_with(id, delta, true, true, &[id])
     }
 
     fn move_actor_with(
@@ -1220,10 +1290,11 @@ impl World {
         delta: Vector,
         sweep: bool,
         closing: bool,
+        ignore: &[ActorId],
     ) -> Option<Hit> {
         let start = self.location(id);
         let hit = match self.blocking_solid(id) {
-            Some(solid) if sweep => self.cast_with(&solid, start, delta, &[id], false, closing),
+            Some(solid) if sweep => self.cast_with(&solid, start, delta, ignore, false, closing),
             _ => None,
         };
         let Some(hit) = hit else {

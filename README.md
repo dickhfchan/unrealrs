@@ -116,6 +116,15 @@ macro. The release binary is about 0.5 MB.
   with conservative advancement.
 - `move_actor` offsets an actor, optionally sweeping its first blocking shape so it stops at obstacles,
   short of them by a tenth of the move (0.1 to 1 cm) plus a thousandth, as measured in UE 5.8.4.
+  The scene script's `move <Name> d [rot=] sweep=true` is `SetActorLocationAndRotation`: it sweeps
+  the root shape without turning it (the turn is taken at the end, as in UE 5.8.4,
+  `conformance/unreal/probes/sweep_shapes.ues`), raises a hit when blocked, and a move out of a
+  shape it starts inside is not blocked by it, while one along or into it is not made.
+- Starting inside blocking geometry (spawned, teleported, or overlapped by a turning actor): a
+  character about to move is pushed out to 0.125 cm clear along the shortest way out, without a
+  hit, and its floor is then found by a line down from its centre; one that does not move stays
+  inside. A bouncing projectile is pushed out the same way, bouncing if it was moving in; one that
+  does not bounce stops with a hit (UE 5.8.4, `conformance/unreal/probes/penetration.ues`).
 - A sort-and-sweep broad phase on bounding boxes, so only nearby actors are tested shape by shape.
 - `ProjectileMovementComponent` sweeps its owner's blocking shape: it stops at the first blocking shape or
   bounces (bounciness, friction), raises a hit event on both actors, and comes to rest when slow enough.
@@ -226,8 +235,10 @@ not "a drop-in replacement for Unreal".
 
 ## Known simplifications
 
-- An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
-  inside each other are not pushed apart.
+- An actor moves by sweeping only its own (root) shape, without rotation, as UE 5.8.4 does; a spinning
+  box projectile still meets a wall up to 0.04 cm off Unreal's (`sweep_shapes.ues` `PSpin`). Only
+  characters and bouncing projectiles are pushed out of shapes they start inside (simulated bodies
+  are, by their contacts); a character only out of walls, not floors (those keep their own rules).
 - Swimming covers box-shaped water volumes only, and a character never jumps out of the water
   (`JumpOutOfWaterPitch`, `OutofWaterZ`, `MaxOutOfWaterStepHeight` are read but unused: in UE 5.8.4
   no swimmer was seen to, with no controller, an AI controller or a player controller at any

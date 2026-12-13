@@ -441,6 +441,40 @@ fn move_actor_sweeps_or_teleports() {
 }
 
 #[test]
+fn moves_that_start_inside_a_wall() {
+    // UE 5.8.4 (conformance/unreal/probes/penetration.ues): the wall's face is at x = 0.
+    let mut s = Session::new(World::new);
+    let setup = "spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block\n\
+                 spawn Actor Wall loc=100,0,200 box=100,2500,200 collision=block\n\
+                 spawn Actor Out loc=-5,-200,300 box=10,10,10 collision=block\n\
+                 spawn Actor Along loc=-5,200,300 box=10,10,10 collision=block\n\
+                 spawn Pawn Away loc=-15,-1000,52.15 capsule=20,50 collision=block walk=-1,0\n\
+                 spawn Pawn Still loc=-15,1000,52.15 capsule=20,50 collision=block walk=0,0\n\
+                 spawn Pawn Deep loc=10,1500,52.15 capsule=20,50 collision=block walk=0,0";
+    assert_eq!(s.run_script(setup).1, None);
+    let at = |s: &Session, name: &str| s.world.location(s.world.find_actor(name).unwrap());
+    // A swept move out of the wall is made in full; one along it not at all.
+    assert_eq!(s.exec_line("move Out -20,0,0 sweep=true"), Ok(vec![]));
+    assert!((at(&s, "Out").x + 25.0).abs() < 1e-9);
+    assert_eq!(
+        s.exec_line("move Along 0,20,0 sweep=true").unwrap().len(),
+        1
+    );
+    assert_eq!(at(&s, "Along"), Vector::new(-5.0, 200.0, 300.0));
+    s.exec_line("run 1").unwrap();
+    // Walking away, it is pushed out to 0.125 cm clear, then makes its move.
+    let away = at(&s, "Away");
+    assert!(
+        (away.x - (-20.125 - 2048.0 / 3600.0)).abs() < 1e-6,
+        "{away:?}"
+    );
+    // Standing still, it stays inside; its axis inside, it falls, pushed out.
+    assert_eq!(at(&s, "Still"), Vector::new(-15.0, 1000.0, 52.15));
+    let deep = at(&s, "Deep");
+    assert!((deep.x + 20.125).abs() < 1e-6 && deep.z < 52.15, "{deep:?}");
+}
+
+#[test]
 fn a_box_projectile_comes_to_rest_flat_on_the_floor() {
     let mut s = Session::new(World::new);
     let script = "spawn Actor Floor loc=0,0,-10 box=500,500,10 collision=block\n\

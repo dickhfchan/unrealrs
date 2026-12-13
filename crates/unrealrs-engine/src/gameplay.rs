@@ -521,6 +521,42 @@ impl Component for ProjectileMovementComponent {
             if remaining <= 1e-9 {
                 break;
             }
+            // A bouncing projectile that starts a move inside something is
+            // pushed out of it first, to 0.125 cm clear along the shortest
+            // way out; if it was moving into it, that is a hit and a bounce
+            // taking no time, otherwise it just moves on (UE 5.8.4,
+            // `penetration.ues` `PBounce`, `PBounceAlong`: 5 cm into a wall).
+            // One that does not bounce stops there, with a hit, as for any.
+            if self.should_bounce {
+                if let Some((other, normal, _)) = world.depenetrate(owner, |_| true) {
+                    let into = self.velocity.dot(normal);
+                    if into < 0.0 {
+                        let at = world.location(owner);
+                        let hit = Hit {
+                            actor: other,
+                            time: 0.0,
+                            impact_time: 0.0,
+                            location: at,
+                            normal,
+                            distance: 0.0,
+                            start_penetrating: true,
+                        };
+                        world.notify_hit(owner, &hit);
+                        reported = true;
+                        if !world.is_valid(owner) {
+                            return;
+                        }
+                        let along_normal = normal * into;
+                        let along_surface = self.velocity - along_normal;
+                        self.velocity = along_surface * (1.0 - self.friction).clamp(0.0, 1.0)
+                            - along_normal * self.bounciness;
+                        if self.velocity.size() < Self::BOUNCE_STOP_SPEED {
+                            self.stop(owner, world);
+                            return;
+                        }
+                    }
+                }
+            }
             let v0 = self.velocity;
             let delta = v0 * remaining + accel * (0.5 * remaining * remaining);
             let Some(hit) = world.move_actor(owner, delta, true) else {
@@ -1035,6 +1071,29 @@ impl CharacterMovementComponent {
             plane,
         };
         let hit = world.sweep_floor(owner, Vector::new(0.0, 0.0, -reach), stepped_up)?;
+        // A sweep that starts inside something the character could not stand
+        // on (a wall it overlaps) does not find the floor: a line straight
+        // down from the character's centre does, and none if that starts
+        // inside something too (UE 5.8.4, `penetration.ues`: 5 or 15 cm into
+        // a wall it stands on the floor 2.15 cm below, 5 cm into it 250 cm up
+        // it falls, its axis 10 cm inside it it falls; `sweep_shapes.ues`
+        // `RChar`: a bar turning through a standing character's middle).
+        if hit.start_penetrating
+            && world
+                .start_penetration(owner, |n| n.z < Self::WALKABLE_FLOOR_Z)
+                .is_some_and(|(actor, _, _)| actor == hit.actor)
+        {
+            let half = Self::half_height(owner, world);
+            let at = world.location(owner);
+            let line = world.line_trace(at, at - Vector::new(0.0, 0.0, half + reach), &[owner])?;
+            return (!line.start_penetrating && walkable(&line)).then_some(Floor {
+                gap: line.distance - half,
+                height: line.location.z,
+                actor: line.actor,
+                normal: line.normal,
+                plane: line.normal,
+            });
+        }
         let plane = if walkable(&hit) {
             Some(if world.hit_on_edge(&hit) {
                 world
@@ -1412,6 +1471,19 @@ impl CharacterMovementComponent {
         }
     }
 
+    /// A character about to make a move (`delta`) that starts inside
+    /// something it could not stand on is first pushed out of it, to 0.125 cm
+    /// clear along the shortest way out, without a hit; the push is not part
+    /// of the ground covered (UE 5.8.4, `conformance/unreal/probes/penetration.ues`:
+    /// 5 and 8 cm into a wall, walking into, away from, along or diagonally
+    /// at it, falling beside it, its axis 10 cm inside it, or teleported 90 cm
+    /// into it). One that does not move stays inside (`CStill*`, `CTele`, `CLid`).
+    fn push_out_to_move(owner: ActorId, world: &mut World, delta: Vector) {
+        if delta.size() >= 1e-9 {
+            world.depenetrate(owner, |normal| normal.z < Self::WALKABLE_FLOOR_Z);
+        }
+    }
+
     /// Moves by `delta`, sliding along whatever blocks the way. On landing, returns
     /// the fraction of the move made before touching down. What is left after the
     /// first blocking hit is that share of `after_hit` rather than of `delta`:
@@ -1683,6 +1755,7 @@ impl CharacterMovementComponent {
             None => self.next_lateral_velocity(&self.walking_settings(), dt),
         };
         let velocity = self.velocity;
+        Self::push_out_to_move(owner, world, velocity * dt);
         let before = world.location(owner);
         self.step_found_floor = false;
         // A tilted character that starts the frame with its upright capsule in the
@@ -1948,6 +2021,7 @@ impl CharacterMovementComponent {
         self.velocity = Vector::new(lateral.x, lateral.y, (v0.z + gravity * dt).max(-terminal));
         // A falling character moves by the average of its old and new velocity
         // (UE 5.8.4: half of each frame's change in speed shows in that frame's move).
+        Self::push_out_to_move(owner, world, (v0 + self.velocity) * (0.5 * dt));
         if let Some(used) = self.slide(
             owner,
             world,

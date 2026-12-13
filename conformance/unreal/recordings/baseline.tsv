@@ -9,8 +9,8 @@ probe/blocked_pullback	0.0001	0
 probe/blocked_redo	0.0000	0
 probe/blocked_repeat	0.8070	2
 probe/blocked_walk	0.8070	25
-probe/braking_stop	0.0001	0
 probe/braking_friction	0.0021	0
+probe/braking_stop	0.0001	0
 probe/character_block	0.0140	1
 probe/compound_dumbbell	4.4621	0
 probe/compound_hammer	87.5849	0
@@ -76,7 +76,7 @@ probe/perch_height	0.0791	1
 probe/press_floor_hits	0.0001	23
 probe/projectile_settle	0.0001	0
 probe/projectile_slide	0.0001	0
-probe/push_drop	51.1568	0
+probe/push_drop	31.3641	0
 probe/push_props	1466.0071	43
 probe/push_stand	1029.5099	5
 probe/push_walk	1178.6381	66
@@ -107,6 +107,7 @@ probe/step_fail	0.0004	1
 probe/step_limit	0.2500	0
 probe/step_touch	0.0001	0
 probe/step_up	0.0304	0
+probe/sweep_shapes	0.0544	1
 probe/swim_basics	0.0003	0
 probe/swim_jump	174.3195	52
 probe/swim_shore	19.3009	0
