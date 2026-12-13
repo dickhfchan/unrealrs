@@ -241,6 +241,27 @@ macro. The release binary is about 0.5 MB.
   (`conformance/unreal/probes/nav_*.ues`): polygons match Unreal's corner for corner on 18 of 19
   probes, and paths and walks frame for frame on most; tiles with several holes can still be cut
   into other regions (open difference 9 in `conformance/unreal/README.md`).
+- Focus (`focus <Pawn> <Actor | x,y,z> [priority=Default|Move|Gameplay]`, `clearfocus`,
+  `ai::set_focus`): the controller's control rotation follows the highest-priority focus (pitched
+  from the pawn's eyes, 64 cm up, to an actor; level for a point) and the pawn takes its yaw when
+  `bUseControllerRotationYaw` is set; `strafe=` on `moveto` (`bAllowStrafe`). Matches UE 5.8.4 frame
+  for frame (`probes/ai_focus.ues`).
+- Blackboards (`blackboard.rs`; `blackboard <BB> Key:type ...`, `bbset`, `bbclear`): bool, int,
+  float, vector, rotator, object, name, string and enum keys, observers told of each change.
+- Behaviour trees (`bt.rs`; `tree <Name> blackboard=<BB>` ... `end`, `runtree`, `stoptree`): a small
+  indented text format with selector, sequence and simple parallel; decorators (`@blackboard` with
+  observer aborts none/self/lower/both, `@cooldown`, `@loop`, `@timelimit`, `@forcesuccess`,
+  `@atlocation`); services (`+focus`, `+log`, Rust services) whose interval deviation comes from a
+  seeded generator; tasks `moveto`, `wait`, `waitbb`, `rotate`, `run` (subtree), `finish`, `log`
+  and Rust tasks (`AILibrary::register_task`) that may finish later (`bt::finish_latent_task`).
+  Frames list `BTActive <Pawn> <task>`, `BTLog` and `ServiceTick` events. Node semantics are from
+  Unreal's behaviour tree documentation; the timing (one task per tick, when a root restarts, when
+  aborts and services act) matches UE 5.8.4 frame for frame (`probes/ai_bt.ues`).
+- Perception (`perception.rs`; `perception <Pawn> sight|hearing [...]`, `noise <Instigator>`):
+  sight (`SightRadius`, `LoseSightRadius`, `PeripheralVisionAngleDegrees`, line of sight,
+  `AutoSuccessRangeFromLastSeenLocation`, `MaxAge`) and hearing (`ReportNoiseEvent`, `HearingRange`,
+  loudness, max range), with `TargetPerceptionUpdated <Listener> <Target> <Sense> Sensed|Lost` events,
+  each in UE 5.8.4's frame (`probes/ai_sight.ues`).
 
 ### Game framework and gameplay tags
 
@@ -309,7 +330,7 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
 - Collision queries on primitive shapes, and simulated rigid bodies (done here, matching UE 5.8.4 for
   spheres, balls hitting balls, free flight, boxes sliding flat, stacks, sleeping and head-on hits;
   boxes tumbling after they land out of square are approximate).
-- Navigation and AI movement (done here); behaviour trees, the replication *model* (roles, RPCs,
+- Navigation, AI movement, focus, blackboards, behaviour trees and perception (done here); the replication *model* (roles, RPCs,
   relevancy).
 - Deterministic, fast, embeddable simulation: the main thing real Unreal cannot offer headless.
 
@@ -375,8 +396,10 @@ not "a drop-in replacement for Unreal".
   end), and no per-agent navmeshes; a tile with several holes can be cut into other regions than
   Unreal's. Rebuilt tiles are used a fixed six frames after the change,
   where Unreal builds them in the background over a time that varies with the size of the change.
-  AI controllers
-  only move pawns: no focus API, no strafing setting, no behaviour trees or perception.
+  Perception detects every pawn (no teams or affiliation) and checks every target every frame:
+  Unreal's sight time-slicing (`MaxTracesPerTick`) was not seen with five pawns and is not modelled.
+  Blackboard decorators compare keys with constants only; there are no `BTTask_SetKeyValue`-style
+  key-to-key operations, EQS, or senses other than sight and hearing.
 - Class and actor names are case-insensitive strings rather than interned `FName`s.
 - Input: several explicit triggers on one mapping trigger when any one does (no implicit or blocker
   triggers, no chorded actions, no per-player input modifiers or `bConsumeInput` off); the highest
@@ -420,3 +443,6 @@ not "a drop-in replacement for Unreal".
 9. Game framework: where actors spawned mid-frame join their group's tick order (open difference 13),
    spectators and `bStartPlayersAsSpectators`, AI controllers with player states (`bWantsPlayerState`),
    several players, and `MinRespawnDelay`.
+10. AI: record sight with many targets to measure Unreal's trace time-slicing; teams and detection by
+   affiliation; damage and touch senses; behaviour tree observer aborts with `LowerPriority` alone
+   and nested parallels against recordings (only `Both` and one parallel are recorded).

@@ -270,6 +270,14 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 		return true;
 	}
 	const FString Command = Tokens[0];
+	// AI commands (SceneRecorderAI.cpp) come first: a behaviour tree's lines may
+	// start with words that are commands here too (run, set).
+	bool bHandled = false;
+	const bool bAIOk = AICommand(Line, Tokens, bHandled);
+	if (bHandled)
+	{
+		return bAIOk;
+	}
 	bool bFramework = false;
 	const bool bFrameworkOk = FrameworkCommand(Tokens, bFramework);
 	if (bFramework)
@@ -396,12 +404,6 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 		StartPendingBodies();
 		FramesLeft = FCString::Atoi(*Tokens[1]);
 		return true;
-	}
-	bool bHandled = false;
-	const bool bAIOk = AICommand(Line, Tokens, bHandled);
-	if (bHandled)
-	{
-		return bAIOk;
 	}
 	UE_LOG(LogUnrealRs, Error, TEXT("'%s' is not supported by the recorder"), *Command);
 	return false;

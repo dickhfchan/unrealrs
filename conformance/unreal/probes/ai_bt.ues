@@ -1,0 +1,81 @@
+# Probe: behaviour trees built at runtime (UBehaviorTree, UBlackboardData) and
+# run on AI controllers; each frame lists the task each tree has active
+# ("BTActive"), logging tasks ("BTLog") and logging services ("ServiceTick").
+# Flow: selector/sequence order, a failing branch, a wait, the root restarting.
+# Abort: a blackboard decorator aborting both ways, and a service's ticks.
+# Deco: loop, cooldown, time limit, force success.
+# Mover: a simple parallel (move with a background branch), rotate to face.
+# Sub: a tree run as a subtree.
+# Times are not whole numbers of 1/60 s frames, so that no wait ends on a tie.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+navmesh min=-3000,-3000,-100 max=3000,3000,600 AgentRadius=34 AgentHeight=176
+spawn Pawn Flow loc=-1000,-1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Abort loc=-1000,-500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Deco loc=-1000,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Mover loc=-1000,500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Sub loc=-1000,1000,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Target loc=-200,1500,90.15 capsule=34,88 collision=block walk=0,0
+blackboard BB Alert:bool Goal:vector Target:object Count:int
+tree Flow blackboard=BB
+selector
+  sequence
+    log name=A
+    finish failed name=F
+  sequence
+    log name=B
+    wait 0.51 name=W1
+    log name=C
+end
+tree Abort blackboard=BB
+selector
+  @blackboard Alert isset abort=both
+  sequence name=Alarm
+    log name=Alarmed
+    wait 5 name=AlarmWait
+  +log interval=0.27 deviation=0 name=Svc
+  sequence name=Calm
+    log name=Idle
+    wait 5 name=IdleWait
+end
+tree Deco blackboard=BB
+sequence
+  @loop 3
+  sequence name=Looped
+    log name=L
+    wait 0.11 name=LW
+  @forcesuccess
+  finish failed name=Forced
+  @cooldown 1.01
+  log name=Cool
+  @timelimit 0.31
+  wait 1 name=Limited
+end
+tree Mover blackboard=BB
+sequence
+  parallel
+    moveto Goal acceptance=10 name=Go
+    sequence name=BG
+      log name=Tick
+      wait 0.26 name=BGWait
+  rotate Target name=Face
+  wait 0.52 name=Rest
+end
+tree Sub blackboard=BB
+sequence
+  run Flow name=Inner
+  log name=AfterSub
+  wait 0.21 name=SubWait
+end
+runtree Flow Flow
+runtree Abort Abort
+runtree Deco Deco
+runtree Mover Mover
+runtree Sub Sub
+bbset Mover Goal -400,500,0
+bbset Mover Target Target
+run 30
+bbset Abort Alert true
+run 30
+bbset Abort Alert false
+run 240

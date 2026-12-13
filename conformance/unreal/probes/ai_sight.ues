@@ -1,0 +1,29 @@
+# Probe: AI perception. A guard looking along +x sees a walker cross its view
+# cone (45 deg half angle), lose it behind a wall and see it again, and loses a
+# second target walking away past LoseSightRadius; a second listener has an
+# auto-success range from where it last saw a target, so the wall does not hide
+# the walker from it (587 cm: the walker covers 5 cm a frame, so a multiple of 5 would be a tie); a third only hears, noises near and far, loud and quiet.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Actor Wall loc=500,400,100 box=20,200,100 collision=block
+spawn Pawn Guard loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Auto loc=0,-300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Ear loc=-1500,-1500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Walker loc=1000,-1600,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=300
+spawn Pawn Leaver loc=1300,-200,90.15 capsule=34,88 collision=block walk=1,0 MaxWalkSpeed=150
+perception Guard sight SightRadius=1500 LoseSightRadius=1800 PeripheralVisionAngleDegrees=45 MaxAge=2
+perception Auto sight SightRadius=1500 LoseSightRadius=1800 PeripheralVisionAngleDegrees=45 AutoSuccessRangeFromLastSeenLocation=587
+perception Ear hearing HearingRange=800 MaxAge=1
+run 30
+noise Walker loc=-1000,-1500,90
+run 30
+noise Leaver loc=-1500,-200,90
+run 30
+noise Leaver loc=-1500,-200,90 loudness=2
+run 30
+noise Walker loc=-1500,-900,90 range=500
+run 150
+input Walker walk=0,0
+run 30
+input Walker walk=0,1
+run 300
