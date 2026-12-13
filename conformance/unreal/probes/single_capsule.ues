@@ -1,0 +1,21 @@
+# Bodies of one capsule at their actor's origin (spawn capsule= physics=true),
+# 10 cm radius, 50 cm half height. Tip5 and Tip20: standing on end, tilted 5
+# and 20 deg about x, 0.01 cm up; Roll: lying along x, rolled sideways at 150
+# cm/s; Drop: tilted 10 deg from lying, dropped 20 cm so one end lands first;
+# Hit: standing, struck 30 cm above its centre by a 10 cm ball at 400 cm/s;
+# Side: lying along x, shot sideways 35 cm from its centre (point damage
+# with a 2000 kg cm/s impulse); Push: standing, shot 30 cm above its centre.
+set kill_z=-10000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Tip5 loc=-6000,-6000,49.8578 rot=0,0,5 capsule=10,50 collision=block physics=true
+spawn Actor Tip20 loc=-6000,-5600,47.5977 rot=0,0,20 capsule=10,50 collision=block physics=true
+spawn Actor Roll loc=-6000,-5200,10.01 rot=90,0,0 capsule=10,50 collision=block physics=true vel=0,150,0
+spawn Actor Drop loc=-6000,-4800,30 rot=80,0,0 capsule=10,50 collision=block physics=true
+spawn Actor Hit loc=-6000,-4400,50.01 capsule=10,50 collision=block physics=true
+spawn Actor HitBall loc=-6100,-4400,80 radius=10 collision=block physics=true vel=400,0,0
+spawn Actor Side loc=-6000,-4000,10.01 rot=90,0,0 capsule=10,50 collision=block physics=true
+spawn Actor Push loc=-6000,-3600,50.01 capsule=10,50 collision=block physics=true
+run 3
+pointdamage Side 10 from=-5965,-4300,10 to=-5965,-4000,10 DamageImpulse=2000
+pointdamage Push 10 from=-6300,-3600,80 to=-6000,-3600,80 DamageImpulse=2000
+run 177

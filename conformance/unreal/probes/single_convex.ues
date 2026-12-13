@@ -1,0 +1,19 @@
+# Bodies of one convex hull at their actor's origin (physics=true and one
+# convex shape added at the origin). A wedge (a right-angled prism 40 cm
+# along x, 30 cm high at its back, 60 cm wide) and a pyramid (50 cm square
+# base, 50 cm high) set on a 100 cm platform hanging over its edge, tipping
+# off it; Lean: the pyramid tilted 30 deg about x on a base edge, falling
+# back; Rock: a 12-corner rock dropped from 150 cm, turned and spinning.
+set kill_z=-10000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor PlatW loc=-6050,-6000,25 box=50,50,25 collision=block
+spawn Actor Wedge loc=-5985,-6000,50.01 physics=true
+add Wedge S convex=-20,-30,0;20,-30,0;-20,-30,30;-20,30,0;20,30,0;-20,30,30 collision=block
+spawn Actor PlatP loc=-6050,-5600,25 box=50,50,25 collision=block
+spawn Actor Pyramid loc=-5982,-5600,50.01 physics=true
+add Pyramid S convex=-25,-25,0;25,-25,0;25,25,0;-25,25,0;0,0,50 collision=block
+spawn Actor Lean loc=-6000,-5200,12.51 rot=0,0,30 physics=true
+add Lean S convex=-25,-25,0;25,-25,0;25,25,0;-25,25,0;0,0,50 collision=block
+spawn Actor Rock loc=-6000,-4800,150 rot=20,30,40 physics=true angvel=90,-60,30
+add Rock S convex=22,3,-5;-18,10,-8;5,-20,-12;0,4,21;-10,-12,15;14,16,10;-6,20,-2;10,-8,-18;-20,-6,6;16,-14,8;3,12,-17;-12,-2,-19 collision=block
+run 180
