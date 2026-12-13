@@ -12,6 +12,7 @@ mod collision;
 mod constraints;
 pub mod damage;
 mod gameplay;
+mod mass;
 pub mod nav;
 mod physics;
 pub mod script;

@@ -469,11 +469,11 @@ fn world_frames(bodies: &[Body], j: &JointSolve) -> (Transform, Transform) {
     let a = &bodies[j.a];
     let f1 = Transform {
         rotation: (a.rotation * j.c.frame1.rotation).normalized(),
-        translation: a.x + a.rotation.rotate_vector(j.c.frame1.translation),
+        translation: a.origin() + a.rotation.rotate_vector(j.c.frame1.translation),
         scale: Vector::ONE,
     };
     let (rot, pos) = match j.b {
-        Side::Body(b) => (bodies[b].rotation, bodies[b].x),
+        Side::Body(b) => (bodies[b].rotation, bodies[b].origin()),
         Side::Fixed(t) => (t.rotation, t.translation),
     };
     let f2 = Transform {

@@ -42,12 +42,17 @@ pub struct RigidBodyComponent {
     /// Velocity and spin (cm/s, deg/s) a steady force gives it over the next
     /// step (see `add_force_at`), cleared by the step.
     pressed: (Vector, Vector),
+    /// Whether `mass` follows its shapes: a body of several shapes, or of one
+    /// off its actor's origin, takes its mass from them each step unless it
+    /// was given one (`mass=`).
+    pub mass_from_shapes: bool,
 }
 
 /// How a body falls asleep, as UE 5.8.4's bodies with the default physical
-/// material do: its speed and spin, smoothed, under 1 cm/s and 0.05 rad/s
-/// (the material's `SleepLinearVelocityThreshold` and
-/// `SleepAngularVelocityThreshold` defaults) for a few steps in a row,
+/// material do: its speed and spin, smoothed, under 2.5 cm/s and 0.05 rad/s
+/// (the material's `SleepAngularVelocityThreshold` default; its
+/// `SleepLinearVelocityThreshold` default is 1, but bodies sleep faster than
+/// that) for a few steps in a row,
 /// together with every body it touches; asleep, it neither moves nor falls
 /// until something moving touches it.
 #[derive(Clone, Debug, Default)]
@@ -60,7 +65,12 @@ struct Sleep {
 }
 
 impl Sleep {
-    const LINEAR: f64 = 1.0;
+    /// cm/s, of its centre of mass. Fitted: a hammer standing on its
+    /// handle's edge falls asleep in UE 5.8.4 while its centre of mass, 65 cm
+    /// up, still moves 2.46 cm/s (`compound_hammer.ues` `Up`, frame 13; it
+    /// tips over here with 1 cm/s); every other probe is the same from 1 to
+    /// 4 cm/s.
+    const LINEAR: f64 = 2.5;
     const ANGULAR: f64 = 0.05 * 180.0 / std::f64::consts::PI;
     /// Fitted: the weight of each step's speed in the smoothed one and the
     /// steps it must stay under the thresholds (UE 5.8.4, every `rigid_*`
@@ -126,6 +136,7 @@ impl RigidBodyComponent {
             enable_gravity: true,
             sleep: Sleep::default(),
             pressed: (Vector::ZERO, Vector::ZERO),
+            mass_from_shapes: false,
         }
     }
 
@@ -175,6 +186,87 @@ impl RigidBodyComponent {
     }
 }
 
+/// A body's mass properties from its shapes, for a body that is not one
+/// box or sphere at its actor's origin.
+pub(crate) struct CompoundMass {
+    /// kg, by Unreal's rule (`compound_mass`).
+    pub(crate) mass: f64,
+    /// Principal moments of inertia of a unit mass (cm²), about `frame`'s axes.
+    pub(crate) unit_inertia: Vector,
+    /// The principal axes, from the actor's rotation.
+    pub(crate) frame: Quat,
+    /// The centre of mass, from the actor's origin, in its rotated frame.
+    pub(crate) com: Vector,
+    /// The farthest a shape's centre is from the centre of mass, plus its
+    /// size: what a joint's inertia conditioning takes as its extent.
+    pub(crate) extent: f64,
+}
+
+/// The mass properties of the simulated body of actor `id` worked out from
+/// all its blocking shapes, as Unreal works out a body's from its body
+/// setup: the shapes' volumes, centroids and inertias summed with the
+/// parallel-axis rule at a density of 1 g/cm³, and the summed tensor taken
+/// to its principal axes. None for a body of one shape at its actor's
+/// origin, whose own rules are older (`mass_of`, `step_bodies`): a convex
+/// one there does not turn (VR-Basic's pyramid, resting on a table on a base
+/// tilted 0.13 degrees, stays still in UE 5.8.4 but rocks on its corners
+/// here once it turns).
+///
+/// UE 5.8.4 (`compound_mass.ues`, read through `GetMass`,
+/// `GetMassSpaceLocal` and `GetBodyInertiaTensor`): the mass is the whole
+/// volume's, (ΣV / 1000 cm³)^0.75 kg, the material's `RaiseMassToPower`
+/// applied once to the sum (two 40 cm cubes: 128^0.75 = 38.05 kg, not
+/// 2 × 64^0.75); shapes that overlap count twice; the actor's scale scales
+/// the volume; the inertia is that mass times the volume-weighted inertia of
+/// a unit mass, so a `mass=` override scales it too; and it is kept as its
+/// principal moments about principal axes (an L of two boxes: 5709.6,
+/// 17741.6 and 22086.5 kg cm², the summed tensor's eigenvalues).
+pub(crate) fn compound_mass(world: &World, id: ActorId) -> Option<CompoundMass> {
+    use crate::collision::CollisionResponse;
+    use crate::mass::{principal, Spread};
+    let actor = world.world_transform(id);
+    let shapes: Vec<(Shape, Transform, bool)> = world
+        .shapes(id)
+        .into_iter()
+        .filter(|(s, _)| s.response == CollisionResponse::Block)
+        .filter_map(|(s, placed)| {
+            let identity = s.name.is_empty() && s.relative == Transform::IDENTITY;
+            Some((s.shape.clone(), placed?, identity))
+        })
+        .collect();
+    if shapes.is_empty() || matches!(shapes.as_slice(), [(_, _, true)]) {
+        return None;
+    }
+    let inv = actor.rotation.inverse();
+    let mut parts = Vec::new();
+    let mut reach = Vec::new();
+    for (shape, placed, _) in &shapes {
+        let local = Transform {
+            rotation: (inv * placed.rotation).normalized(),
+            translation: inv.rotate_vector(placed.translation - actor.translation),
+            scale: placed.scale,
+        };
+        let part = Spread::of(shape).placed(&local);
+        let size = 3.0_f64.sqrt()
+            * (part.second[0][0] + part.second[1][1] + part.second[2][2]).sqrt()
+            / part.volume.sqrt().max(1e-300);
+        parts.push(part);
+        reach.push((part.centroid, size));
+    }
+    let total = Spread::sum(&parts)?;
+    let (unit_inertia, frame) = principal(&total.unit_inertia());
+    let extent = reach.iter().fold(0.0_f64, |m, (c, size)| {
+        m.max((*c - total.centroid).size() + size)
+    });
+    Some(CompoundMass {
+        mass: (total.volume / 1000.0).powf(0.75),
+        unit_inertia,
+        frame,
+        com: total.centroid,
+        extent,
+    })
+}
+
 /// `AddImpulseAtLocation`: gives the simulated body of actor `id` an impulse
 /// (kg cm/s, world space) at `point`, changing its velocity by impulse / mass
 /// and its spin by its inverse inertia (a box's from its axes, a sphere's
@@ -219,6 +311,20 @@ fn impulse_response(
     point: Vector,
 ) -> Option<(Vector, Vector)> {
     let transform = world.world_transform(id);
+    if let Some(props) = compound_mass(world, id) {
+        let rb = world.component::<RigidBodyComponent>(id)?;
+        let mass = if rb.mass_from_shapes {
+            props.mass
+        } else {
+            rb.mass
+        };
+        let i = props.unit_inertia * mass;
+        let axes = transform.rotation * props.frame;
+        let com = transform.translation + transform.rotation.rotate_vector(props.com);
+        let local = axes.inverse().rotate_vector((point - com).cross(impulse));
+        let dw = axes.rotate_vector(Vector::new(local.x / i.x, local.y / i.y, local.z / i.z));
+        return Some((impulse * (1.0 / mass), dw * (1.0 / TO_RAD)));
+    }
     let shape = world
         .component::<ShapeComponent>(id)
         .map(|s| s.shape.clone());
@@ -297,6 +403,13 @@ pub(crate) struct Body {
     /// Held by a joint: its velocity comes from how far it moved and turned
     /// this step.
     jointed: bool,
+    /// Its centre of mass, from its actor's origin, in the actor's rotated
+    /// frame: where `x` is, and what it turns about.
+    com: Vector,
+    /// Its principal axes, from the actor's rotation: `inertia` is about them.
+    frame: Quat,
+    /// Of several shapes, or of one off its actor's origin (`compound_mass`).
+    compound: bool,
 }
 
 impl Body {
@@ -308,9 +421,10 @@ impl Body {
     /// axes, a sphere's 2/5 m r², nothing for other shapes.
     pub(crate) fn inv_inertia(&self, v: Vector) -> Vector {
         if let Some(i) = self.inertia {
-            let local = self.rotation.inverse().rotate_vector(v);
+            let axes = self.rotation * self.frame;
+            let local = axes.inverse().rotate_vector(v);
             let local = Vector::new(local.x / i.x, local.y / i.y, local.z / i.z);
-            self.rotation.rotate_vector(local)
+            axes.rotate_vector(local)
         } else if let Some(r) = self.radius {
             v * (2.5 / (self.rb.mass * r * r))
         } else {
@@ -380,6 +494,11 @@ impl Body {
     pub(crate) fn velocity_at(&self, r: Vector) -> Vector {
         self.rb.velocity + (self.rb.angular_velocity * TO_RAD).cross(r)
     }
+
+    /// Where its actor's origin is now.
+    pub(crate) fn origin(&self) -> Vector {
+        self.x - self.rotation.rotate_vector(self.com)
+    }
 }
 
 /// The rotation vector (radians) of `q`.
@@ -444,6 +563,43 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             continue;
         };
         if !world.check_still_in_world(id) {
+            continue;
+        }
+        if let Some(props) = compound_mass(world, id) {
+            let mut rb = rb;
+            if rb.mass_from_shapes {
+                rb.mass = props.mass;
+            }
+            let mut inertia = props.unit_inertia * rb.mass;
+            let jointed = joints
+                .iter()
+                .any(|(_, c)| c.actor1 == Some(id) || c.actor2 == Some(id));
+            if jointed {
+                let reach = constraints::joint_reach(&joints, id);
+                inertia = conditioned_inertia(inertia, rb.mass, reach, props.extent);
+            }
+            bodies.push(Body {
+                id,
+                rb,
+                approach: Vector::ZERO,
+                pressed: (Vector::ZERO, Vector::ZERO),
+                x: Vector::ZERO,
+                radius: None,
+                start_rotation: Quat::IDENTITY,
+                turned: Vector::ZERO,
+                free_spin: Vector::ZERO,
+                inertia: Some(inertia),
+                rotation: Quat::IDENTITY,
+                push_dx: Vector::ZERO,
+                push_dth: Vector::ZERO,
+                x0: Vector::ZERO,
+                pred_rotation: Quat::IDENTITY,
+                slept: false,
+                jointed,
+                com: props.com,
+                frame: props.frame,
+                compound: true,
+            });
             continue;
         }
         let shape = world
@@ -513,6 +669,9 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             pred_rotation: Quat::IDENTITY,
             slept: false,
             jointed,
+            com: Vector::ZERO,
+            frame: Quat::IDENTITY,
+            compound: false,
         });
     }
     for body in &mut bodies {
@@ -527,8 +686,8 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         }
         let start = world.world_transform(body.id);
         body.start_rotation = start.rotation;
-        body.x0 = start.translation;
-        body.x = start.translation;
+        body.x0 = start.translation + start.rotation.rotate_vector(body.com);
+        body.x = body.x0;
         body.rotation = start.rotation;
         body.pred_rotation = start.rotation;
         if !body.rb.sleep.asleep {
@@ -552,9 +711,9 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             });
             let touched = held
                 || world
-                    .contact_manifolds(me, CONTACT_REACH)
+                    .body_manifolds(me, CONTACT_REACH)
                     .iter()
-                    .any(|(other, _)| awake(*other));
+                    .any(|(other, ..)| awake(*other));
             if touched {
                 bodies[i].rb.sleep.wake();
                 fly(world, &mut bodies[i], dt);
@@ -570,24 +729,38 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     let mut manifolds: Vec<ManifoldContact> = Vec::new();
     for a in 0..bodies.len() {
         let me = bodies[a].id;
-        let mut found = world.contact_manifolds(me, CONTACT_REACH);
+        let mut found = world.body_manifolds(me, CONTACT_REACH);
         let deepest =
             |m: &crate::collision::Manifold| m.points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
-        found.sort_by(|x, y| deepest(&y.1).total_cmp(&deepest(&x.1)));
-        let mut taken = 0;
-        for (other, m) in found {
-            if taken == RigidBodyComponent::MAX_CONTACTS {
-                break;
-            }
-            if done.contains(&(me.min(other), me.max(other)))
+        found.sort_by(|x, y| deepest(&y.3).total_cmp(&deepest(&x.3)));
+        // A body of one shape meets each other actor once, at its deepest
+        // contact; a body of several shapes, or one meeting such a body, has a
+        // contact for each pair of shapes that touch.
+        let mut taken: Vec<(ActorId, usize, usize)> = Vec::new();
+        for (other, sa, sb, m) in found {
+            let per_shape =
+                bodies[a].compound || index_of(&bodies, other).is_some_and(|b| bodies[b].compound);
+            let key = if per_shape {
+                (other, sa, sb)
+            } else {
+                (other, usize::MAX, usize::MAX)
+            };
+            if taken.iter().filter(|k| k.1 == sa || !per_shape).count()
+                >= RigidBodyComponent::MAX_CONTACTS
+                || taken.contains(&key)
+                || done.contains(&(me.min(other), me.max(other)))
                 || constraints::collision_disabled(&joints, me, other)
             {
                 continue;
             }
-            done.push((me.min(other), me.max(other)));
-            taken += 1;
+            taken.push(key);
             let b = index_of(&bodies, other);
             manifolds.push(new_manifold_contact(&bodies, a, b, &m, dt));
+        }
+        for (other, _, _) in taken {
+            if !done.contains(&(me.min(other), me.max(other))) {
+                done.push((me.min(other), me.max(other)));
+            }
         }
     }
     manifolds.retain(|c| !bodies[c.a].rb.sleep.asleep);
@@ -681,10 +854,14 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
                 body.id,
                 Transform {
                     rotation: body.rotation,
-                    translation: body.x,
+                    translation: body.origin(),
                     ..start
                 },
             );
+            if let Some(rb) = world.component_mut::<RigidBodyComponent>(body.id) {
+                *rb = body.rb;
+            }
+            continue;
         } else if body.turned != Vector::ZERO {
             // Friction while pushing out turns a sphere in the same step
             // (UE 5.8.4, `rigid_pairs.ues` `Spin`).
@@ -740,14 +917,14 @@ fn fly(world: &mut World, body: &mut Body, dt: f64) {
     let rotation = RigidBodyComponent::spin(start.rotation, rb.angular_velocity, dt);
     body.approach = rb.velocity;
     body.free_spin = rb.angular_velocity;
-    body.x = start.translation + rb.velocity * dt;
+    body.x = start.translation + start.rotation.rotate_vector(body.com) + rb.velocity * dt;
     body.rotation = rotation;
     body.pred_rotation = rotation;
     world.set_world_transform(
         body.id,
         Transform {
             rotation,
-            translation: body.x,
+            translation: body.origin(),
             ..start
         },
     );

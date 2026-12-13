@@ -434,3 +434,81 @@ fn a_box_bouncing_flat_with_friction_drifts_and_turns() {
     assert!(near(v, Vector::new(-14.455, 1.463, 92.733)), "{v:?}");
     assert!(near(w, Vector::new(16.650, -13.583, -3.182)), "{w:?}");
 }
+
+#[test]
+fn a_body_off_its_origin_turns_about_its_centre_of_mass() {
+    // compound_offset.ues `Free`: the cube 30 cm out from the actor's origin
+    // spins in place while the origin circles round it.
+    let mut s = scene(
+        "set gravity_z=0\n\
+         spawn Actor B loc=0,0,3000 physics=true angvel=0,0,90\n\
+         add B S box=20,20,20 loc=30,0,0 collision=block",
+    );
+    s.exec_line("run 60").unwrap();
+    let id = s.world.find_actor("B").unwrap();
+    let t = s.world.world_transform(id);
+    let centre = t.translation + t.rotation.rotate_vector(Vector::new(30.0, 0.0, 0.0));
+    assert!(
+        centre.equals(Vector::new(30.0, 0.0, 3000.0), 1e-6),
+        "{centre:?}"
+    );
+    let yaw = t.rotation.rotator().yaw;
+    assert!((yaw - 90.0).abs() < 0.1, "{yaw}");
+}
+
+#[test]
+fn an_l_of_two_boxes_lands_and_rests_on_the_floor() {
+    let mut s = scene(
+        "spawn Actor L loc=0,0,100 rot=30,0,20 physics=true\n\
+         add L A box=40,10,10 collision=block\n\
+         add L B box=10,10,30 loc=30,0,40 collision=block",
+    );
+    s.exec_line("run 300").unwrap();
+    let rb = body(&s, "L");
+    assert!(rb.velocity.size() < 1.0, "{:?}", rb.velocity);
+    // It lies flat on a face: on its side, bar and post both on the floor.
+    let id = s.world.find_actor("L").unwrap();
+    let t = s.world.world_transform(id);
+    let up = t.rotation.rotate_vector(Vector::new(0.0, 0.0, 1.0));
+    let side = t.rotation.rotate_vector(Vector::new(0.0, 1.0, 0.0));
+    assert!(up.z.abs() < 0.01 && side.z.abs() > 0.99, "{up:?}");
+    assert!((t.translation.z - 10.0).abs() < 0.5, "{:?}", t.translation);
+}
+
+#[test]
+fn a_body_needs_no_shape_of_its_own() {
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script("spawn Actor B physics=true\nadd B S radius=10 collision=block");
+    assert_eq!(err, None);
+}
+
+#[test]
+fn a_cone_of_hulls_with_a_faceted_base_does_not_sink_into_the_floor() {
+    // conformance/unreal/export/cones.ues: the engine's cone, whose base is
+    // split in facets a few 1e-5 cm out of plane, tipping on its rim.
+    let mut points = vec!["0,0,50".to_string()];
+    for i in 0..16 {
+        let a = i as f64 * std::f64::consts::PI / 8.0;
+        let z = if i % 2 == 0 { -50.0 } else { -49.99995 };
+        points.push(format!("{},{},{z}", 50.0 * a.cos(), 50.0 * a.sin()));
+    }
+    let mut s = scene(&format!(
+        "spawn Actor C loc=0,0,120 rot=30,0,20 physics=true\n\
+         add C A convex={} collision=block\n\
+         add C B box=5,5,5 loc=0,0,40 collision=block",
+        points.join(";")
+    ));
+    let id = s.world.find_actor("C").unwrap();
+    for _ in 0..180 {
+        s.exec_line("run 1").unwrap();
+        let t = s.world.world_transform(id);
+        let lowest = (0..16)
+            .map(|i| {
+                let a = i as f64 * std::f64::consts::PI / 8.0;
+                let p = Vector::new(50.0 * a.cos(), 50.0 * a.sin(), -50.0);
+                t.transform_position(p).z
+            })
+            .fold(f64::MAX, f64::min);
+        assert!(lowest > -3.0, "{lowest}");
+    }
+}

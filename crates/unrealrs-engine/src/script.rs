@@ -39,7 +39,9 @@ One command per line; # starts a comment.
                          water volume swim
     attach <Child> <Parent>
     spawn ... physics=true [vel=x,y,z] [angvel=x,y,z] [mass=kg] [friction=] [restitution=]
-          [damping=] [angdamping=]   a simulated rigid body on its shape (collision=block)
+          [damping=] [angdamping=]   a simulated rigid body on its shape (collision=block),
+                         and on every blocking shape added to it (with no shape of
+                         its own, on those alone)
     spawn PhysicsConstraint <Name> actor1=<Name> [actor2=<Name>] [loc=] [rot=]
           [x=|y=|z=locked|limited|free] [limit=<cm>]      linear, default locked
           [swing1=|swing2=|twist=free|limited|locked]     angular, default free
@@ -577,7 +579,8 @@ impl Session {
             if projectile_only || character.is_some() {
                 return Err("physics: cannot be combined with gravity, bounce or walk".into());
             }
-            if shape.is_none() || response != Some(CollisionResponse::Block) {
+            // With no shape, its shapes are the blocking ones added to it.
+            if shape.is_some() && response != Some(CollisionResponse::Block) {
                 return Err("physics: needs a shape with collision=block".into());
             }
         } else if !body.is_empty() {
@@ -602,6 +605,7 @@ impl Session {
         }
         if physics {
             let mut rigid = RigidBodyComponent::new(mass);
+            rigid.mass_from_shapes = !body.iter().any(|&(k, _, _)| k == "mass");
             rigid.velocity = movement.take().map_or(Vector::ZERO, |m| m.velocity);
             for &(k, n, vector) in &body {
                 match k {

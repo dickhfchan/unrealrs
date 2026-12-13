@@ -16,6 +16,8 @@ pub struct Hull {
     /// Unit directions of its edges, one per direction (either sense).
     edges: Vec<Vector>,
     volume: f64,
+    /// Its faces' outlines, corners in order round each.
+    rings: Vec<Vec<Vector>>,
 }
 
 impl Hull {
@@ -68,6 +70,7 @@ impl Hull {
         let mut edges: Vec<Vector> = Vec::new();
         let mut volume = 0.0;
         let mut used: Vec<Vector> = Vec::new();
+        let mut rings = Vec::new();
         for (normal, on_face) in &faces {
             // The face's outline: the 2-D hull of its points, corners only.
             let mid = on_face.iter().fold(Vector::ZERO, |s, p| s + *p) / on_face.len() as f64;
@@ -93,6 +96,7 @@ impl Hull {
                 used.push(p);
             }
             volume += area * normal.dot(mid) / 3.0;
+            rings.push(ring);
         }
         let mut corners: Vec<Vector> = Vec::new();
         for p in used {
@@ -105,7 +109,48 @@ impl Hull {
             normals,
             edges,
             volume,
+            rings,
         })
+    }
+
+    /// Its volume, centroid and second moment, from the tetrahedra between
+    /// a point inside it and its faces' triangles.
+    pub(crate) fn spread(&self) -> crate::mass::Spread {
+        let o = self.points.iter().fold(Vector::ZERO, |s, p| s + *p) / self.points.len() as f64;
+        let mut volume = 0.0;
+        let mut first = Vector::ZERO;
+        let mut second = [[0.0; 3]; 3];
+        for ring in &self.rings {
+            let mid = ring.iter().fold(Vector::ZERO, |s, p| s + *p) / ring.len() as f64 - o;
+            for w in 0..ring.len() {
+                let (b, c) = (ring[w] - o, ring[(w + 1) % ring.len()] - o);
+                let v = mid.cross(b).dot(c).abs() / 6.0;
+                let sum = mid + b + c;
+                volume += v;
+                first = first + sum * (v / 4.0);
+                for (i, row) in second.iter_mut().enumerate() {
+                    for (j, out) in row.iter_mut().enumerate() {
+                        let g = crate::mass::get;
+                        *out += v / 20.0
+                            * (g(mid, i) * g(mid, j)
+                                + g(b, i) * g(b, j)
+                                + g(c, i) * g(c, j)
+                                + g(sum, i) * g(sum, j));
+                    }
+                }
+            }
+        }
+        let c = first / volume;
+        for (i, row) in second.iter_mut().enumerate() {
+            for (j, out) in row.iter_mut().enumerate() {
+                *out -= volume * crate::mass::get(c, i) * crate::mass::get(c, j);
+            }
+        }
+        crate::mass::Spread {
+            volume,
+            centroid: c + o,
+            second,
+        }
     }
 
     /// Its corner points, in its own space.
@@ -1074,6 +1119,18 @@ impl Solid {
             // Edge on edge: the closest points of my edge nearest to theirs.
             let (p, _) = closest_between(&mine_poly, &theirs_poly, n);
             return single(p);
+        }
+        // A hull's face nearest square to the normal can be one small facet
+        // of many nearly flat ones (the engine's cone, whose base is split in
+        // facets a few 1e-5 cm out of plane), away from its deepest corner:
+        // that corner is a point too.
+        let deepest = points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+        if matches!(self, Solid::Convex { .. }) {
+            let support = self.core_support(-n);
+            let overlap = (other.core_support(n) - support).dot(n) + other.margin();
+            if overlap > deepest + MANIFOLD_GAP {
+                points.push((support, overlap));
+            }
         }
         // Only corners about as deep as the deepest touch.
         let deepest = points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
