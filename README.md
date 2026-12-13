@@ -301,6 +301,21 @@ macro. The release binary is about 0.5 MB.
   sight takes a pawn without a team of its own as neutral, hearing and touch as NoTeam. Sight is
   time-sliced as UE 5.8.4 does it, at most `MaxTracesPerTick` (6) traces a frame for all
   listeners, queries taken by age plus a distance importance (fitted to `probes/ai_sight_slicing.ues`).
+- Headless animation (`anim.rs`), only what changes gameplay state (no skeleton, pose or skinning):
+  sequences as timed data (`animseq`, `animkey` root bone keys interpolated linearly and stored at
+  the sequence's frame rate, `animnotify` notifies and notify states), montages (`montage`,
+  `section`) with blends, rate scale and automatic blend out, an anim instance on characters
+  (`spawn ... walk= anim=true [RootMotionMode=]`), `playmontage`, `stopmontage`, `jumpsection`,
+  `nextsection` and `montagerate`, with `MontageStarted`, `MontageBlendedIn`, `MontageBlendingOut`,
+  `MontageEnded` (`Completed`/`Interrupted`), `AnimNotify`, `AnimNotifyBegin` and `AnimNotifyEnd`
+  events. With `RootMotionFromMontagesOnly` a montage's root motion moves and turns the character
+  in place of its velocity (horizontal only while walking, gravity kept while falling), and root
+  motion sources (`rootmotion <Pawn> constantforce|movetoforce|jumpforce`, override or additive,
+  `IgnoreZAccumulate`, finish velocity modes) do likewise. Section flow, the `Montage_*` calls and
+  the events are from Unreal's documentation; timing (single precision positions, cubic blends,
+  when blends out start and montages end, notify spans, root motion around stops) matches UE
+  5.8.4 frame for frame (`probes/anim_montage.ues`, `anim_rootmotion.ues`,
+  `rootmotion_sources.ues`).
 
 ### Game framework and gameplay tags
 
@@ -527,6 +542,12 @@ not "a drop-in replacement for Unreal".
   than gameplay events; `TryActivateAbilitiesByTag` takes abilities whose tags have all the given
   ones; gameplay cues are only logged (`GameplayCue <Actor> <Tag> Executed|OnActive|Removed`) and
   were not recorded. The ability system's attribute sets are not saved with the scene.
+- Animation keeps no pose: root motion comes from a root bone track only, rotations between keys
+  are interpolated component by component, a montage has one slot track playing one sequence, and
+  there are no blend spaces, anim graphs, curves, branching points, sync groups or montages
+  started from notifies. Sequences are defined in the scene script (no import). A step-up that
+  makes no headway against a wall is kept under a montage's root motion and not otherwise, fitted
+  to two recorded cases (`anim_rootmotion.ues` `R8`, `rootmotion_sources.ues` `S11`).
 - Class and actor names are case-insensitive strings rather than interned `FName`s.
 - Input: several explicit triggers on one mapping trigger when any one does (no implicit or blocker
   triggers, no chorded actions, no per-player input modifiers or `bConsumeInput` off); the highest
@@ -594,3 +615,7 @@ not "a drop-in replacement for Unreal".
    retriggered abilities, level-scaled magnitudes and executions; check whether every Unreal timer
    set before the timer manager ticks counts from the end of its frame, as the ability system's do
    (`World::set_timer` counts that frame).
+13. Animation: record sequences with several tracks blended, montages with several slots and
+   branching points, `RootMotionFromEverything`, root motion while swimming, on moving bases and
+   in multiplayer, more root motion sources (`RadialForce`, `MoveToDynamicForce`) and their
+   `Priority` and `AccumulateMode` interplay; an import of sequences from a JSON export.

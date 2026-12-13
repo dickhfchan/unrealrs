@@ -172,6 +172,23 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   reflection; `runtree`, `stoptree`, `bbset` and `bbclear` drive them. Two
   recorder-only nodes log (`log` task: `"BTLog <Pawn> <Name>"`; `+log` service: `"ServiceTick <Pawn>
   <Name>"`), and every frame in which `GetActiveNode` changes lists `"BTActive <Pawn> <Name|None>"`.
+- Animation (`SceneRecorderAnim.cpp`, `ConformanceAnim.h`): `animseq <Seq> length= [fps=30] [rate=]
+  [rootmotion=true]`, `animkey <Seq> <time> [loc=] [rot=]` and `animnotify <Seq|Montage> <Name> <time>
+  [duration=]` build a `UAnimSequence` at runtime on `/Engine/EngineMeshes/SkeletalCube`'s skeleton,
+  with one track on its root bone (keys turned into the bone's reference frame, sampled at the frame
+  rate and stored losslessly, as the default ACL compression rounds them) and `UAnimNotify` or
+  `UAnimNotifyState` events. `montage <Montage> <Seq> [blendin= blendout= rate= blendouttrigger=
+  autoblendout=]` makes a dynamic montage on `DefaultSlot` and `section <Montage> <Name> <time> [next=]`
+  adds sections. `spawn Pawn ... walk= anim=true [RootMotionMode=]` gives the character the cube as
+  its mesh (`AlwaysTickPoseAndRefreshBones`, so it ticks under `-nullrhi`) with a small anim
+  instance whose slot node takes the montages; `playmontage`, `stopmontage`, `jumpsection`,
+  `nextsection` and `montagerate` call `Montage_*`. Frames list the `OnMontage*` delegates
+  (`"MontageStarted|MontageBlendedIn <Pawn> <Montage>"`, `"MontageBlendingOut|MontageEnded <Pawn>
+  <Montage> Completed|Interrupted"`) and notifies (`"AnimNotify|AnimNotifyBegin|AnimNotifyEnd <Pawn>
+  <Name>"`); the log has each montage instance's position, weight and blend every frame. `rootmotion
+  <Pawn> constantforce force= | movetoforce target= [restrict=] | jumpforce rot= distance= height=`
+  with `duration= additive= ignorez= finish=maintain|set|clamp finishvel= clamp=` calls
+  `ApplyRootMotionSource` (no assets needed).
 - Each character's physics interaction properties (`bEnablePhysicsInteraction`, `PushForceFactor`,
   `InitialPushForceFactor`, `TouchForceFactor`, `RepulsionForce`, `StandingDownwardForceScale`,
   `Mass`, ...) are logged once after spawning, read back by reflection, and every frame
@@ -514,6 +531,14 @@ speed.
 | `ai_bt_aborts.ues` | `abort=lower` alone, `abort=self` alone, `@compare A == B abort=both` with either key changing, simple parallels nested in immediate and delayed parallels | lower: no abort when the condition stops holding; self: none when it starts; Compare BBEntries watches both keys and aborts like the Blackboard decorator, on the tick after the change; a parallel nested as a background restarts with it; a delayed parallel waits for its background branch's current run and the next node runs in the tick that branch finishes |
 | `ai_damage_sense.ues` | `ReportDamageEvent` with default and given locations and a tag, `ReportTouchEvent`, `ApplyDamage`, `MaxAge` | damage and touch are sensed in the frame they are reported (hearing a frame later), every event reported anew; `ApplyDamage` reports nothing to the damage sense; both forget on the 0.3 s aging step that reaches `MaxAge`, reported as `Lost` |
 
+### Animation and root motion
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `anim_montage.ues` | blends in and out, montage and sequence notifies and notify states, replaying, stopping, interrupting by another montage, play rate changed, jumping to a section, a looping section left by `SetNextSection`, no auto blend out, a 0/0 blend montage played backwards from its end | positions advance by `dt × rate` in single precision from the frame the montage is played; blends follow `3a² − 2a³`, the blend in advancing in the play frame; the automatic blend out starts once the time left (following the sections) is at most `BlendOut` or the position is within 1e-4 s of the end, and lasts only the time left; an ended blend ends the montage that update, a 0 s blend out only the update after, unless it was clamped at its end; a notify fires when `(previous, current]` passes it, a state is active while its window overlaps that span; a looping section wraps with its overshoot; an interrupted montage ends its states at once and fires no more notifies, a completed one keeps firing them while blending out; without auto blend out it holds 5e-5 s short of the end |
+| `anim_rootmotion.ues` | root motion forward with and without blends, a turned actor, a track that turns, one that rises, one that speeds up, walking off a ledge, falling, into a wall, rate 2, reverse, with walking input and a starting velocity, `IgnoreRootMotion`, stopped part way | the root's move over the update, in the actor's frame, becomes the velocity (not scaled by the blend weight), the turn is added to the actor's yaw; root motion counts from the play frame until the update after a stop or automatic blend out begins; walking uses only its horizontal part, falling keeps gravity's vertical speed; the velocity is kept through blocked moves and after the montage, then braked |
+| `rootmotion_sources.ues` | constant forces overriding and adding, upward, in the air with and without `IgnoreZAccumulate`, ending mid-frame, each finish mode; move-to forces, one into a wall, one rising with `bRestrictSpeedToExpected`; a jump force | a source runs while its single-precision time is below its duration (61 frames for 1 s); an override replaces the velocity (lifting a walker off when upward), an additive one adds to the move but not to the velocity kept; after it ends `MaintainLastRootMotionVelocity` keeps the velocity, `SetVelocity` and `ClampVelocity` set or cap it; a move-to force heads for where its path is at the end of the frame from where the character is, its last frame only 1e-4 s past its duration; a jump force follows `height × 4f(1 − f)` along its distance |
+
 ### Joints
 
 Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` far below).
@@ -710,6 +735,9 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/ai_teams.ues`, `probes/ai_damage_sense.ues` | 0 cm | none; every perception event in its frame |
 | `probes/ai_sight_slicing.ues` | 0.0000 cm | 55 event frames: the same 104 perception events, 47 in Unreal's frame, 90 within a frame, 98 within two (the fitted sight query order) |
 | `probes/ai_sight_many.ues` | 0.0037 cm | 101 event frames: 227 of 229 perception events the same, 73 in Unreal's frame, 171 within two frames, a few targets leaving the view up to 35 frames apart (the fitted sight query order) |
+| `probes/anim_montage.ues` | 0 cm | none; every montage event and notify in its frame |
+| `probes/anim_rootmotion.ues` | 0.21 cm | none; `R10` and `R11` bumping after their root motion ends (character movement), all others under 0.007 cm |
+| `probes/rootmotion_sources.ues` | 0.0079 cm | none |
 | `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
 | `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
 | `probes/joint_door.ues` | 35.7 cm | `SawBall` 35.7, `DoorBall` 20.0, `Door` 9.9 (after the ball hits: open difference 10); `Trap` 0.13 |
