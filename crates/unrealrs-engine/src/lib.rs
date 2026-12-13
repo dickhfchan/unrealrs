@@ -13,6 +13,7 @@ pub mod camera;
 mod collision;
 mod constraints;
 pub mod damage;
+pub mod framework;
 mod gameplay;
 pub mod input;
 mod mass;
@@ -21,6 +22,7 @@ pub mod nav_areas;
 mod physics;
 pub mod realtime;
 pub mod script;
+pub mod tags;
 mod trimesh;
 mod world;
 
@@ -29,9 +31,13 @@ pub use camera::{CameraComponent, SpringArmComponent, ViewInfo};
 pub use collision::{CollisionResponse, Shape};
 pub use constraints::{ConstraintMotion, PhysicsConstraintComponent};
 pub use damage::{DamageEvent, DamageHit, DamageType, PreventionChannel, RadialDamageParams};
+pub use framework::{
+    GameModeBase, GameModeRules, GameStateBase, MatchState, PlayerController, PlayerStart,
+    PlayerState,
+};
 pub use gameplay::{
-    CharacterMovementComponent, GameModeBase, ObjectType, PhysicsVolume, PlayerController,
-    ProjectileMovementComponent, RotatingMovementComponent, ShapeComponent,
+    CharacterMovementComponent, ObjectType, PhysicsVolume, ProjectileMovementComponent,
+    RotatingMovementComponent, ShapeComponent,
 };
 pub use input::{
     InputAction, InputAssets, InputMappingContext, InputModifier, InputTrigger, InputValueType,
@@ -41,6 +47,9 @@ pub use nav::{NavMesh, NavMeshSettings, NavPath};
 pub use nav_areas::{LinkDirection, NavArea, NavLinkDef, NavModifier, NavQueryFilter};
 pub use physics::RigidBodyComponent;
 pub use realtime::FixedStepClock;
+pub use tags::{
+    GameplayTag, GameplayTagContainer, GameplayTagQuery, GameplayTagQueryExpr, GameplayTagRegistry,
+};
 pub use trimesh::TriMesh;
 pub use unrealrs_core::{PropertyType, Value};
 pub use world::{

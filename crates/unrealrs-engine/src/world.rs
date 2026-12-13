@@ -8,6 +8,7 @@ use crate::collision::{
     Solid,
 };
 use crate::gameplay::{self, ShapeComponent};
+use crate::tags::{GameplayTagContainer, GameplayTagRegistry};
 
 /// A generational handle to an actor (the role `TWeakObjectPtr<AActor>` plays
 /// in Unreal): it becomes invalid when the actor is destroyed.
@@ -18,12 +19,39 @@ pub struct ActorId {
 }
 
 /// The subset of `ETickingGroup` this runtime schedules, in execution order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TickGroup {
     PrePhysics,
     DuringPhysics,
     PostPhysics,
     PostUpdateWork,
+}
+
+impl TickGroup {
+    pub const ALL: [TickGroup; 4] = [
+        TickGroup::PrePhysics,
+        TickGroup::DuringPhysics,
+        TickGroup::PostPhysics,
+        TickGroup::PostUpdateWork,
+    ];
+
+    /// The group's name without `TG_`.
+    pub fn name(self) -> &'static str {
+        match self {
+            TickGroup::PrePhysics => "PrePhysics",
+            TickGroup::DuringPhysics => "DuringPhysics",
+            TickGroup::PostPhysics => "PostPhysics",
+            TickGroup::PostUpdateWork => "PostUpdateWork",
+        }
+    }
+
+    /// Parses a name as `name` writes it (case-insensitive, `TG_` optional).
+    pub fn parse(text: &str) -> Option<TickGroup> {
+        let t = text.strip_prefix("TG_").unwrap_or(text);
+        TickGroup::ALL
+            .into_iter()
+            .find(|g| g.name().eq_ignore_ascii_case(t))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +204,11 @@ pub struct Actor {
     pub transient: bool,
     /// Whether damage reaches it (`bCanBeDamaged`; see `crate::damage`).
     pub can_be_damaged: bool,
+    /// Its gameplay tags (what `IGameplayTagAssetInterface::GetOwnedGameplayTags`
+    /// returns); unlike `tags`, only registered tags (see `crate::tags`).
+    pub gameplay_tags: GameplayTagContainer,
+    /// Actors whose tick this one's waits for (`AddTickPrerequisiteActor`).
+    tick_prerequisites: Vec<ActorId>,
     components: Vec<Option<Box<dyn Component>>>,
     behavior: Option<Box<dyn Behavior>>,
     begun: bool,
@@ -223,6 +256,8 @@ pub struct WorldSettings {
     pub kill_z: f64,
     pub game_mode_class: Option<String>,
     pub default_pawn_class: String,
+    /// `AGameMode::bDelayedStart`: the match waits for `StartMatch` (see `crate::framework`).
+    pub delayed_start: bool,
 }
 
 impl Default for WorldSettings {
@@ -232,6 +267,7 @@ impl Default for WorldSettings {
             kill_z: -1_048_575.0,
             game_mode_class: None,
             default_pawn_class: "Pawn".to_string(),
+            delayed_start: false,
         }
     }
 }
@@ -267,6 +303,8 @@ pub struct World {
     pub hud: String,
     /// Navigation area classes and query filters (`navarea`, `navfilter`).
     pub(crate) nav_defs: crate::nav_areas::NavDefinitions,
+    /// The valid gameplay tags (`UGameplayTagsManager`).
+    pub gameplay_tag_registry: GameplayTagRegistry,
 }
 
 impl Default for World {
@@ -295,6 +333,7 @@ impl World {
             input_assets: crate::input::InputAssets::default(),
             hud: String::new(),
             nav_defs: crate::nav_areas::NavDefinitions::default(),
+            gameplay_tag_registry: GameplayTagRegistry::default(),
         };
         gameplay::register_builtins(&mut world);
         world
@@ -445,14 +484,17 @@ impl World {
     pub fn player_controllers(&self) -> Vec<ActorId> {
         self.actor_ids()
             .into_iter()
-            .filter(|&id| self.behavior::<gameplay::PlayerController>(id).is_some())
+            .filter(|&id| {
+                self.behavior::<crate::framework::PlayerController>(id)
+                    .is_some()
+            })
             .collect()
     }
 
     /// The player controller possessing `pawn`, if any.
     pub fn player_controller_of(&self, pawn: ActorId) -> Option<ActorId> {
         self.player_controllers().into_iter().find(|&pc| {
-            self.behavior::<gameplay::PlayerController>(pc)
+            self.behavior::<crate::framework::PlayerController>(pc)
                 .is_some_and(|c| c.pawn == Some(pawn))
         })
     }
@@ -460,9 +502,10 @@ impl World {
     /// What the first player sees, if there is a player controller with a
     /// pawn or a view target.
     pub fn player_view(&self) -> Option<crate::camera::ViewInfo> {
-        self.player_controllers()
-            .into_iter()
-            .find_map(|pc| self.behavior::<gameplay::PlayerController>(pc)?.view(self))
+        self.player_controllers().into_iter().find_map(|pc| {
+            self.behavior::<crate::framework::PlayerController>(pc)?
+                .view(self)
+        })
     }
 
     pub fn actor_name(&self, id: ActorId) -> String {
@@ -518,6 +561,8 @@ impl World {
             life_span: 0.0,
             transient: false,
             can_be_damaged: true,
+            gameplay_tags: GameplayTagContainer::new(),
+            tick_prerequisites: Vec::new(),
             components: Vec::new(),
             behavior: Some(behavior),
             begun: false,
@@ -567,6 +612,7 @@ impl World {
             self.with_behavior(id, |b, w| b.end_play(id, w, reason));
         }
         self.log(format!("EndPlay {name} ({why})"));
+        crate::framework::on_destroyed(self, id);
         // Attached children are detached in place, keeping their world transform.
         let children: Vec<ActorId> = self
             .actor_ids()
@@ -608,6 +654,129 @@ impl World {
         if let Some(actor) = self.raw_mut(id) {
             actor.behavior = Some(behavior);
         }
+    }
+
+    /// Runs `f` with the actor's behaviour checked out and downcast to `T`;
+    /// `None` if it is not a `T` or is already running.
+    pub fn with_behavior_as<T: Behavior, R>(
+        &mut self,
+        id: ActorId,
+        f: impl FnOnce(&mut T, &mut World) -> R,
+    ) -> Option<R> {
+        self.behavior::<T>(id)?;
+        let mut result = None;
+        self.with_behavior(id, |b, w| {
+            let any: &mut dyn Any = b;
+            if let Some(t) = any.downcast_mut::<T>() {
+                result = Some(f(t, w));
+            }
+        });
+        result
+    }
+
+    /// `AddTickPrerequisiteActor`: `id` ticks after `prerequisite` within a tick
+    /// group, and no earlier than the group `prerequisite` ticks in (a tick
+    /// "may be delayed" by its prerequisites, as `FTickFunction::TickGroup`'s
+    /// documentation puts it). False if either is invalid or it would make a cycle.
+    pub fn add_tick_prerequisite_actor(&mut self, id: ActorId, prerequisite: ActorId) -> bool {
+        if id == prerequisite || !self.is_valid(prerequisite) || self.ticks_after(prerequisite, id)
+        {
+            return false;
+        }
+        let Some(actor) = self.actor_mut(id) else {
+            return false;
+        };
+        if !actor.tick_prerequisites.contains(&prerequisite) {
+            actor.tick_prerequisites.push(prerequisite);
+        }
+        true
+    }
+
+    /// `AddTickPrerequisiteComponent`. Here an actor's components tick with the
+    /// actor, so this waits for the component's owner.
+    pub fn add_tick_prerequisite_component(
+        &mut self,
+        id: ActorId,
+        component_owner: ActorId,
+    ) -> bool {
+        self.add_tick_prerequisite_actor(id, component_owner)
+    }
+
+    /// `RemoveTickPrerequisiteActor`.
+    pub fn remove_tick_prerequisite_actor(&mut self, id: ActorId, prerequisite: ActorId) {
+        if let Some(actor) = self.actor_mut(id) {
+            actor.tick_prerequisites.retain(|&p| p != prerequisite);
+        }
+    }
+
+    /// The actor's tick prerequisites that are still alive.
+    pub fn tick_prerequisites(&self, id: ActorId) -> Vec<ActorId> {
+        self.actor(id).map_or(Vec::new(), |a| {
+            a.tick_prerequisites
+                .iter()
+                .copied()
+                .filter(|&p| self.is_valid(p))
+                .collect()
+        })
+    }
+
+    /// Whether `a` waits, directly or not, for `b`.
+    fn ticks_after(&self, a: ActorId, b: ActorId) -> bool {
+        let mut stack = vec![a];
+        let mut seen = BTreeSet::new();
+        while let Some(x) = stack.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            for p in self.tick_prerequisites(x) {
+                if p == b {
+                    return true;
+                }
+                stack.push(p);
+            }
+        }
+        false
+    }
+
+    /// The order actors tick in, prerequisites first and otherwise in spawn
+    /// order, and the group each actor's own tick runs in, delayed to its
+    /// prerequisites' groups.
+    fn tick_schedule(&self, ids: &[ActorId]) -> (Vec<ActorId>, HashMap<ActorId, TickGroup>) {
+        let mut groups: HashMap<ActorId, TickGroup> = ids
+            .iter()
+            .filter_map(|&id| Some((id, self.raw(id)?.tick_group)))
+            .collect();
+        if !ids.iter().any(|&id| {
+            self.raw(id)
+                .is_some_and(|a| !a.tick_prerequisites.is_empty())
+        }) {
+            return (ids.to_vec(), groups);
+        }
+        let prereqs = |id: ActorId| -> Vec<ActorId> {
+            self.raw(id).map_or(Vec::new(), |a| {
+                a.tick_prerequisites
+                    .iter()
+                    .copied()
+                    .filter(|p| ids.contains(p))
+                    .collect()
+            })
+        };
+        let mut order = Vec::with_capacity(ids.len());
+        let mut left: Vec<ActorId> = ids.to_vec();
+        while !left.is_empty() {
+            let next = left
+                .iter()
+                .position(|&id| prereqs(id).iter().all(|p| order.contains(p)))
+                .unwrap_or(0);
+            let id = left.remove(next);
+            let group = prereqs(id)
+                .iter()
+                .filter_map(|p| groups.get(p).copied())
+                .fold(groups[&id], TickGroup::max);
+            groups.insert(id, group);
+            order.push(id);
+        }
+        (order, groups)
     }
 
     /// The actor's behaviour downcast to `T` (like `Cast<T>`). `None` while it is executing.
@@ -1596,7 +1765,13 @@ impl World {
         }
     }
 
-    fn run_tick_group(&mut self, ids: &[ActorId], group: TickGroup, dt: f64) {
+    fn run_tick_group(
+        &mut self,
+        ids: &[ActorId],
+        groups: &HashMap<ActorId, TickGroup>,
+        group: TickGroup,
+        dt: f64,
+    ) {
         for &id in ids {
             let Some(actor) = self.actor(id) else {
                 continue;
@@ -1604,7 +1779,8 @@ impl World {
             if !actor.begun {
                 continue;
             }
-            if actor.can_tick && actor.tick_group == group {
+            let actor_group = groups.get(&id).copied().unwrap_or(actor.tick_group);
+            if actor.can_tick && actor_group == group {
                 self.with_behavior(id, |b, w| b.tick(id, w, dt));
             }
             let count = self.actor(id).map_or(0, |a| a.components.len());
@@ -1706,14 +1882,15 @@ impl World {
             }
         }
         crate::input::process_players(self, dt);
-        self.run_tick_group(&ids, TickGroup::PrePhysics, dt);
+        let (order, groups) = self.tick_schedule(&ids);
+        self.run_tick_group(&order, &groups, TickGroup::PrePhysics, dt);
         crate::physics::step_bodies(self, dt);
         self.run_after_physics(&ids, dt);
         self.update_overlaps();
-        self.run_tick_group(&ids, TickGroup::DuringPhysics, dt);
-        self.run_tick_group(&ids, TickGroup::PostPhysics, dt);
+        self.run_tick_group(&order, &groups, TickGroup::DuringPhysics, dt);
+        self.run_tick_group(&order, &groups, TickGroup::PostPhysics, dt);
         self.tick_timers(dt);
-        self.run_tick_group(&ids, TickGroup::PostUpdateWork, dt);
+        self.run_tick_group(&order, &groups, TickGroup::PostUpdateWork, dt);
         for &id in &ids {
             let expired = match self.actor_mut(id) {
                 Some(a) if a.life_span > 0.0 => {
@@ -1811,6 +1988,17 @@ impl World {
                             | "TakeAnyDamage"
                             | "TakePointDamage"
                             | "TakeRadialDamage"
+                            | "TagValid"
+                            | "TagMatch"
+                            | "TagCheck"
+                            | "TagList"
+                            | "MatchState"
+                            | "Possess"
+                            | "UnPossess"
+                            | "ElapsedTime"
+                            | "FindPlayerStart"
+                            | "BeginPlay"
+                            | "Tick"
                     )
                 })
                 .map(|e| json_str(&e.message))
@@ -1878,8 +2066,16 @@ impl World {
                 None => "null".to_string(),
             };
             let tags: Vec<String> = a.tags.iter().map(|t| json_str(t)).collect();
+            // Only actors with gameplay tags list them, so other scenes read as before.
+            let gameplay_tags = if a.gameplay_tags.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<String> =
+                    a.gameplay_tags.iter().map(|t| json_str(t.name())).collect();
+                format!(",\"gameplay_tags\":[{}]", names.join(","))
+            };
             actors.push(format!(
-                "    {{\"name\":{},\"class\":{},\"location\":{},\"rotation\":[{},{},{}],\"scale\":{},\"parent\":{},\"tags\":[{}],\"life_span\":{},\"properties\":{},\"components\":[{}]}}",
+                "    {{\"name\":{},\"class\":{},\"location\":{},\"rotation\":[{},{},{}],\"scale\":{},\"parent\":{},\"tags\":[{}]{},\"life_span\":{},\"properties\":{},\"components\":[{}]}}",
                 json_str(&a.name),
                 json_str(&a.class),
                 t.translation.to_json(),
@@ -1889,6 +2085,7 @@ impl World {
                 t.scale.to_json(),
                 parent,
                 tags.join(","),
+                gameplay_tags,
                 num(a.life_span),
                 props(a.behavior.as_ref().map(|b| b.properties()).unwrap_or_default()),
                 components.join(",")
@@ -1898,14 +2095,29 @@ impl World {
             Some(class) => json_str(class),
             None => "null".to_string(),
         };
+        // Settings beyond the original four are written only when they are not the defaults.
+        let mut extra = String::new();
+        if !self.gameplay_tag_registry.is_empty() {
+            let names: Vec<String> = self
+                .gameplay_tag_registry
+                .explicit_tags()
+                .iter()
+                .map(|t| json_str(t))
+                .collect();
+            extra.push_str(&format!(",\"gameplay_tags\":[{}]", names.join(",")));
+        }
+        if self.settings.delayed_start {
+            extra.push_str(",\"delayed_start\":true");
+        }
         format!(
-            "{{\n  \"frame\":{},\n  \"time\":{},\n  \"settings\":{{\"gravity_z\":{},\"kill_z\":{},\"game_mode\":{},\"default_pawn_class\":{}}},\n  \"actors\":[\n{}\n  ]\n}}",
+            "{{\n  \"frame\":{},\n  \"time\":{},\n  \"settings\":{{\"gravity_z\":{},\"kill_z\":{},\"game_mode\":{},\"default_pawn_class\":{}{}}},\n  \"actors\":[\n{}\n  ]\n}}",
             self.frame,
             num(self.time),
             num(self.settings.gravity_z),
             num(self.settings.kill_z),
             game_mode,
             json_str(&self.settings.default_pawn_class),
+            extra,
             actors.join(",\n")
         )
     }
@@ -1942,7 +2154,23 @@ impl World {
                 }
                 settings.default_pawn_class = class.to_string();
             }
+            if let Some(d) = s.get("delayed_start") {
+                settings.delayed_start = match d {
+                    Json::Bool(b) => *b,
+                    _ => return Err("'delayed_start' must be true or false".to_string()),
+                };
+            }
         }
+        let mut registry = self.gameplay_tag_registry.clone();
+        for tag in doc
+            .get("settings")
+            .and_then(|s| s.get("gameplay_tags"))
+            .and_then(Json::as_array)
+            .unwrap_or(&[])
+        {
+            registry.register(tag.as_str().ok_or("gameplay tags must be strings")?)?;
+        }
+        let registry_before = std::mem::replace(&mut self.gameplay_tag_registry, registry);
         let mut spawned = Vec::new();
         let result = self.load_actors(actors, &mut spawned);
         if let Err(e) = result {
@@ -1952,6 +2180,7 @@ impl World {
                 }
             }
             self.collect_garbage();
+            self.gameplay_tag_registry = registry_before;
             return Err(e);
         }
         self.settings = settings;
@@ -2011,6 +2240,17 @@ impl World {
                 .iter()
                 .filter_map(|t| t.as_str().map(str::to_string))
                 .collect();
+            let mut gameplay_tags = GameplayTagContainer::new();
+            for tag in json
+                .get("gameplay_tags")
+                .and_then(Json::as_array)
+                .unwrap_or(&[])
+            {
+                let name = tag.as_str().ok_or("gameplay tags must be strings")?;
+                gameplay_tags.add_tag(crate::tags::request(name, &self.gameplay_tag_registry)?);
+            }
+            let actor = self.raw_mut(id).ok_or("actor vanished while loading")?;
+            actor.gameplay_tags = gameplay_tags;
             for (key, value) in json
                 .get("properties")
                 .and_then(Json::as_object)

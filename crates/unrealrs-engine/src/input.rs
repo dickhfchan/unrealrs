@@ -33,7 +33,8 @@ use std::collections::BTreeMap;
 
 use unrealrs_core::{num, Rotator, Transform, Vector};
 
-use crate::gameplay::{CharacterMovementComponent, PlayerController};
+use crate::framework::PlayerController;
+use crate::gameplay::CharacterMovementComponent;
 use crate::world::{ActorId, World};
 
 /// `EInputActionValueType`.

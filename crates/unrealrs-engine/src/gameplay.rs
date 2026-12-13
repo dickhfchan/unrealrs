@@ -18,14 +18,33 @@ fn plain() -> Box<dyn Behavior> {
 pub(crate) fn register_builtins(world: &mut World) {
     world.register_class("Actor", None, plain);
     world.register_class("StaticMeshActor", Some("Actor"), plain);
-    world.register_class("PlayerStart", Some("Actor"), plain);
+    world.register_class("PlayerStart", Some("Actor"), || {
+        Box::new(crate::framework::PlayerStart::default())
+    });
     world.register_class("Pawn", Some("Actor"), plain);
     world.register_class("Info", Some("Actor"), plain);
     world.register_class("Controller", Some("Actor"), plain);
     world.register_class("PlayerController", Some("Controller"), || {
-        Box::new(PlayerController::default())
+        Box::new(crate::framework::PlayerController::default())
     });
-    world.register_class("GameModeBase", Some("Info"), || Box::new(GameModeBase));
+    world.register_class("GameModeBase", Some("Info"), || {
+        Box::new(crate::framework::GameModeBase::new(false))
+    });
+    world.register_class("GameMode", Some("GameModeBase"), || {
+        Box::new(crate::framework::GameModeBase::new(true))
+    });
+    world.register_class("GameStateBase", Some("Info"), || {
+        Box::new(crate::framework::GameStateBase::default())
+    });
+    world.register_class("GameState", Some("GameStateBase"), || {
+        Box::new(crate::framework::GameStateBase::default())
+    });
+    world.register_class("PlayerState", Some("Info"), || {
+        Box::new(crate::framework::PlayerState::default())
+    });
+    world.register_class("TickProbe", Some("Actor"), || {
+        Box::new(crate::framework::TickProbe::default())
+    });
     world.register_class("PhysicsVolume", Some("Actor"), || {
         Box::new(PhysicsVolume::default())
     });
@@ -47,105 +66,6 @@ pub(crate) fn register_builtins(world: &mut World) {
     world.register_component("RotatingMovementComponent", || {
         Box::new(RotatingMovementComponent::new(Vector::ZERO))
     });
-}
-
-/// `APlayerController`: the pawn it possesses, its control rotation, its
-/// player's Enhanced Input state (see `crate::input`) and its view target
-/// (see `crate::camera`).
-#[derive(Default)]
-pub struct PlayerController {
-    pub pawn: Option<ActorId>,
-    pawn_name: String,
-    /// `GetControlRotation`.
-    pub control_rotation: Rotator,
-    /// Mapping contexts, held keys, action states and bindings.
-    pub input: crate::input::PlayerInput,
-    /// Script input held each frame (`input <Pawn> move=`): the value of a
-    /// `Move` binding, X right and Y forward.
-    pub held_move: Vector,
-    /// Script input held each frame (`input <Pawn> look=`): yaw and pitch
-    /// input, degrees per frame.
-    pub held_look: Vector,
-    /// A `Jump` binding fired and no `StopJumping` since.
-    pub(crate) jump_held: bool,
-    /// A crouch or uncrouch asked for by a binding this frame.
-    pub(crate) crouch: Option<bool>,
-    /// `SetViewTarget`'s target; the pawn when unset.
-    pub view_target: Option<ActorId>,
-    pub(crate) blend_from: Option<ActorId>,
-    pub(crate) blend_time: f64,
-    pub(crate) blend_elapsed: f64,
-}
-
-impl PlayerController {
-    /// `Possess`: takes control of `pawn` (a character's movement then counts
-    /// as controlled) and views it.
-    pub fn possess(world: &mut World, controller: ActorId, pawn: ActorId) {
-        let pawn_name = world.actor_name(pawn);
-        let rotation = world.world_transform(pawn).rotation.rotator();
-        if let Some(movement) = world.component_mut::<CharacterMovementComponent>(pawn) {
-            movement.controlled = true;
-        }
-        if let Some(pc) = world.behavior_mut::<PlayerController>(controller) {
-            pc.pawn = Some(pawn);
-            pc.pawn_name = pawn_name;
-            // Possessing takes the pawn's rotation as the control rotation.
-            pc.control_rotation = Rotator::new(rotation.pitch, rotation.yaw, 0.0);
-            pc.view_target = None;
-        }
-    }
-}
-
-impl Behavior for PlayerController {
-    fn properties(&self) -> Vec<(&'static str, Value)> {
-        vec![("Pawn", Value::Str(self.pawn_name.clone()))]
-    }
-}
-
-/// `AGameModeBase`: at startup, spawns a PlayerController and the default
-/// pawn at the first PlayerStart, and has the controller possess it.
-pub struct GameModeBase;
-
-impl GameModeBase {
-    /// `RestartPlayer`. Call this from a custom game mode to reuse the default flow.
-    /// The controller and pawn are transient: they are not written by `World::save_json`.
-    pub fn restart_player(world: &mut World) -> Option<ActorId> {
-        let start = world
-            .actors_of_class("PlayerStart")
-            .first()
-            .map(|&s| world.world_transform(s))
-            .unwrap_or(Transform::IDENTITY);
-        let pawn_class = world.settings.default_pawn_class.clone();
-        let controller = world
-            .spawn("PlayerController", Transform::IDENTITY, None)
-            .ok()?;
-        let pawn = match world.spawn(&pawn_class, start, None) {
-            Ok(p) => p,
-            Err(e) => {
-                world.log(format!("RestartPlayer failed: {e}"));
-                return None;
-            }
-        };
-        for id in [controller, pawn] {
-            if let Some(actor) = world.actor_mut(id) {
-                actor.transient = true;
-            }
-        }
-        let pawn_name = world.actor_name(pawn);
-        PlayerController::possess(world, controller, pawn);
-        world.log(format!(
-            "Possess {} -> {}",
-            world.actor_name(controller),
-            pawn_name
-        ));
-        Some(pawn)
-    }
-}
-
-impl Behavior for GameModeBase {
-    fn construct(&mut self, _me: ActorId, world: &mut World) {
-        GameModeBase::restart_player(world);
-    }
 }
 
 /// `APhysicsVolume`: a region, the actor's first shape (normally a box), that

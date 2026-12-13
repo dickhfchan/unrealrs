@@ -17,7 +17,15 @@ use crate::world::World;
 pub const HELP: &str = "\
 One command per line; # starts a comment.
     set gravity_z=<cm/s2> kill_z=<cm>
-    gamemode <Class> [pawn=<Class>]
+    gamemode <Class> [pawn=<Class>] [delayedstart=true]
+                         GameModeBase, or GameMode with match flow; delayedstart
+                         waits for startmatch
+    startmatch | endmatch | abortmatch | restartgame   GameMode match flow
+    restartplayer <Controller> [start=<PlayerStart> | tag=<PlayerStartTag>]
+                         spawn and possess a pawn (RestartPlayer...)
+    findplayerstart <Controller> [tag=<PlayerStartTag>]   FindPlayerStart
+    setscore <Controller> <score> | players     player states
+    prereq <Actor> <Prerequisite>    AddTickPrerequisiteActor: tick after it
     spawn <Class> [Name] [loc=x,y,z] [rot=pitch,yaw,roll] [scale=s|x,y,z]
           [radius=<cm> | box=hx,hy,hz | capsule=<radius>,<halfheight>
            | convex=x,y,z;x,y,z;...    a convex hull of four or more points
@@ -37,7 +45,8 @@ One command per line; # starts a comment.
           [bCanBeDamaged=false]   damage passes it by
           [object=worldstatic|worlddynamic|physicsbody|pawn]   its shape's object type;
                          radial damage reaches only the dynamic ones
-          [lifespan=<s>] [tag=<t>] [<Property>=<value> ...]
+          [lifespan=<s>] [tag=<t>] [tickgroup=PrePhysics|DuringPhysics|PostPhysics|PostUpdateWork]
+          [<Property>=<value> ...]
                          a property of the actor, else of its first component
                          that has it (such as MaxAcceleration=1000)
     spawn PhysicsVolume <Name> box=hx,hy,hz [bWaterVolume=true] [FluidFriction=]
@@ -126,6 +135,15 @@ One command per line; # starts a comment.
                          record its path as \"paths\" and its moves as events
     stopmove <Name>      abort the move under way
     navdump              print the navmesh's polygons, by tile
+    tags register <Tag> ...              make gameplay tags (and their parents) valid
+    tags add|remove|addleaf <Actor> <Tag> ...   change an actor's gameplay tags
+    tags check <Actor> has|hasexact <Tag>
+    tags check <Actor> hasany|hasanyexact|hasall|hasallexact <Tag,Tag,...|->
+    tags check <Actor> query <expr>      expr: any(A,B) all(..) none(..) anyexact(..)
+                         allexact(..) over tags, anyexpr(e,e) allexpr(..) noexpr(..)
+                         over expressions, or empty; each answer is an event
+    tags match <Tag> <Tag>               MatchesTag, MatchesTagExact, MatchesTagDepth
+    tags valid <Tag> | tags list <Actor> [parents=true] | tags dump
     move <Name> <dx,dy,dz> [rot=dpitch,dyaw,droll] [sweep=true]
                          offset (and turn) an actor; with sweep it stops at the
                          first blocking shape in the way
@@ -171,6 +189,11 @@ impl Args<'_> {
             None => Ok(()),
         }
     }
+}
+
+/// `true` or `false` for `key=`.
+pub(crate) fn parse_flag(key: &str, value: &str) -> Result<bool, String> {
+    flag(key, value)
 }
 
 fn flag(key: &str, value: &str) -> Result<bool, String> {
@@ -436,6 +459,40 @@ impl Session {
             ("impulse" | "radialimpulse", positional) => {
                 crate::damage::impulse_command(&mut self.world, command, positional, &args.pairs)?
             }
+            ("prereq", [actor, prerequisite]) => {
+                args.no_pairs()?;
+                let (a, p) = (self.find(actor)?, self.find(prerequisite)?);
+                if !self.world.add_tick_prerequisite_actor(a, p) {
+                    return Err(format!("'{actor}' cannot tick after '{prerequisite}'"));
+                }
+            }
+            ("startmatch" | "endmatch" | "abortmatch" | "restartgame", []) => {
+                args.no_pairs()?;
+                self.match_command(command)?
+            }
+            ("restartplayer", [controller]) => self.restart_player(controller, &args)?,
+            ("findplayerstart", [controller]) => {
+                out.push(self.find_player_start(controller, &args)?)
+            }
+            ("setscore", [controller, score]) => {
+                args.no_pairs()?;
+                let id = self.find(controller)?;
+                let score = number("setscore", score)?;
+                let ps = crate::framework::player_state_of(&self.world, id)
+                    .ok_or_else(|| format!("'{controller}' has no player state"))?;
+                if let Some(s) = self.world.behavior_mut::<crate::PlayerState>(ps) {
+                    s.score = score;
+                }
+            }
+            ("players", []) => {
+                args.no_pairs()?;
+                out.extend(self.players());
+            }
+            ("tags", positional) => out.extend(crate::tags::command(
+                &mut self.world,
+                positional,
+                &args.pairs,
+            )?),
             ("run", [frames]) => self.run(frames, &args)?,
             ("trace", [from, to]) => out.push(self.trace(from, to, &args)?),
             ("dump", []) => {
@@ -518,13 +575,19 @@ impl Session {
             return Err(format!("'{class}' is not a GameModeBase class"));
         }
         let mut pawn = None;
+        let mut delayed = false;
         for &(k, v) in &args.pairs {
             match k {
                 "pawn" if self.world.class_is_a(v, "Actor") => pawn = Some(v.to_string()),
                 "pawn" => return Err(format!("unknown class '{v}'")),
+                "delayedstart" => delayed = flag(k, v)?,
                 _ => return Err(format!("unknown gamemode option '{k}'")),
             }
         }
+        if delayed && !self.world.class_is_a(class, "GameMode") {
+            return Err("delayedstart: needs a GameMode (match flow) class".into());
+        }
+        self.world.settings.delayed_start = delayed;
         self.world.settings.game_mode_class = Some(class.to_string());
         if let Some(pawn) = pawn {
             self.world.settings.default_pawn_class = pawn;
@@ -609,6 +672,7 @@ impl Session {
         let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
         let mut projectile_only = false;
         let mut tags = Vec::new();
+        let mut tick_group = None;
         let mut props = Vec::new();
         let (mut dynamic_obstacle, mut obstacle_area) = (false, None);
         let mut set_shape = |s: ShapeComponent| match shape.replace(s) {
@@ -682,6 +746,12 @@ impl Session {
                 "tag" => tags.push(v.to_string()),
                 "bDynamicObstacle" => dynamic_obstacle = flag(k, v)?,
                 "AreaClassOverride" => obstacle_area = Some(v),
+                "tickgroup" => {
+                    tick_group = Some(
+                        crate::TickGroup::parse(v)
+                            .ok_or_else(|| format!("tickgroup: unknown tick group '{v}'"))?,
+                    )
+                }
                 _ => props.push((k, Value::parse(v))),
             }
         }
@@ -767,7 +837,7 @@ impl Session {
                 if let Some(actor) = world.actor_mut(pc) {
                     actor.transient = true;
                 }
-                crate::gameplay::PlayerController::possess(world, pc, id);
+                crate::framework::PlayerController::possess(world, pc, id);
             }
             if ai {
                 // After the movement, whose move it follows up each frame.
@@ -783,6 +853,9 @@ impl Session {
             actor.life_span = life_span;
             actor.can_be_damaged = damageable;
             actor.tags = tags;
+            if let Some(group) = tick_group {
+                actor.tick_group = group;
+            }
         }
         for (k, v) in props {
             if !world.set_property(id, k, &v) && !world.set_component_property(id, k, &v) {
@@ -793,6 +866,108 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    fn match_command(&mut self, command: &str) -> Result<(), String> {
+        let done = crate::framework::with_game_mode(&mut self.world, |mode, me, w| {
+            if !mode.match_flow {
+                return false;
+            }
+            match command {
+                "startmatch" => mode.start_match(me, w),
+                "endmatch" => mode.end_match(me, w),
+                "abortmatch" => mode.abort_match(me, w),
+                _ => mode.restart_game(me, w),
+            }
+            true
+        });
+        match done {
+            Some(true) => Ok(()),
+            _ => Err(format!(
+                "{command}: needs a GameMode (match flow) that has begun play"
+            )),
+        }
+    }
+
+    fn controller(&self, name: &str) -> Result<crate::ActorId, String> {
+        let id = self.find(name)?;
+        if self.world.behavior::<crate::PlayerController>(id).is_none() {
+            return Err(format!("'{name}' is not a player controller"));
+        }
+        Ok(id)
+    }
+
+    /// `restartplayer <Controller> [start=<PlayerStart> | tag=<PlayerStartTag>]`.
+    fn restart_player(&mut self, name: &str, args: &Args) -> Result<(), String> {
+        let pc = self.controller(name)?;
+        let start = match args.pairs.as_slice() {
+            [] => None,
+            [("start", s)] => Some(Ok(self.find(s)?)),
+            [("tag", t)] => Some(Err(t.to_string())),
+            [(k, _), ..] => return Err(format!("unknown restartplayer option '{k}'")),
+        };
+        let done = crate::framework::with_game_mode(&mut self.world, |mode, me, w| match start {
+            None => mode.restart_player(me, w, pc),
+            Some(Ok(start)) => mode.restart_player_at_player_start(me, w, pc, start),
+            Some(Err(tag)) => {
+                if let Some(start) = mode.find_player_start(me, w, pc, &tag) {
+                    mode.restart_player_at_player_start(me, w, pc, start);
+                }
+            }
+        });
+        done.ok_or_else(|| "restartplayer: no game mode".to_string())
+    }
+
+    /// `findplayerstart <Controller> [tag=<PlayerStartTag>]`: prints and logs
+    /// `FindPlayerStart <Controller> <Start>`.
+    fn find_player_start(&mut self, name: &str, args: &Args) -> Result<String, String> {
+        let pc = self.controller(name)?;
+        let tag = match args.pairs.as_slice() {
+            [] => String::new(),
+            [("tag", t)] => t.to_string(),
+            [(k, _), ..] => return Err(format!("unknown findplayerstart option '{k}'")),
+        };
+        let start = crate::framework::with_game_mode(&mut self.world, |mode, me, w| {
+            mode.find_player_start(me, w, pc, &tag)
+        })
+        .ok_or("findplayerstart: no game mode")?;
+        let line = format!(
+            "FindPlayerStart {name} {}",
+            start.map_or("None".to_string(), |s| self.world.actor_name(s))
+        );
+        self.world.log(line.clone());
+        Ok(line)
+    }
+
+    /// One line per player state: name, id, score and pawn.
+    fn players(&self) -> Vec<String> {
+        let Some(gs) = crate::framework::game_state(&self.world) else {
+            return vec!["no game state".to_string()];
+        };
+        let Some(state) = self.world.behavior::<crate::GameStateBase>(gs) else {
+            return Vec::new();
+        };
+        let mut out = vec![format!(
+            "{} {} ElapsedTime={} ServerWorldTimeSeconds={:.4}",
+            self.world.actor_name(gs),
+            state.match_state.name(),
+            state.elapsed_time,
+            self.world.time_seconds()
+        )];
+        for &ps in &state.player_array {
+            if let Some(p) = self.world.behavior::<crate::PlayerState>(ps) {
+                out.push(format!(
+                    "{} PlayerName={} PlayerId={} Score={} Pawn={}",
+                    self.world.actor_name(ps),
+                    p.player_name,
+                    p.player_id,
+                    p.score,
+                    p.pawn
+                        .map_or("None".to_string(), |x| self.world.actor_name(x))
+                ));
+            }
+        }
+        out
     }
 
     fn navmesh(&mut self, args: &Args) -> Result<(), String> {
@@ -891,7 +1066,7 @@ impl Session {
             if let Some(pc) = self.world.player_controller_of(id) {
                 let c = self
                     .world
-                    .behavior_mut::<crate::gameplay::PlayerController>(pc)
+                    .behavior_mut::<crate::framework::PlayerController>(pc)
                     .ok_or("player controller is busy")?;
                 if let Some(m) = held_move {
                     c.held_move = m;

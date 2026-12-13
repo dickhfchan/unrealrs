@@ -25,7 +25,8 @@
 use unrealrs_core::{json_str, num, Rotator, Transform, Vector};
 
 use crate::collision::{CollisionResponse, Shape};
-use crate::gameplay::{CharacterMovementComponent, PlayerController, ProjectileMovementComponent};
+use crate::framework::PlayerController;
+use crate::gameplay::{CharacterMovementComponent, ProjectileMovementComponent};
 use crate::world::{ActorId, Component, TickGroup, World};
 
 /// What the player sees (`FMinimalViewInfo`): location, rotation and the

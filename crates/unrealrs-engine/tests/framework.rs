@@ -335,7 +335,7 @@ fn game_mode_spawns_and_possesses_default_pawn() {
         w.behavior::<PlayerController>(pc).unwrap().pawn,
         Some(pawns[0])
     );
-    assert_eq!(w.events[0].message, "Possess PlayerController_0 -> Pawn_0");
+    assert_eq!(w.events[0].message, "Possess PlayerController_0 Pawn_0");
     assert!(w.to_json().contains("\"Pawn\":\"Pawn_0\""));
 }
 
