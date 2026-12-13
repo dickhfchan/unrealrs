@@ -260,6 +260,11 @@ pub struct World {
     pub events: Vec<Event>,
     /// The navmesh's bounds and settings, and the mesh once built (`navmesh`).
     pub(crate) navigation: Option<crate::nav::Navigation>,
+    /// Input actions and mapping contexts (see `crate::input`).
+    pub input_assets: crate::input::InputAssets,
+    /// Text game code shows the player (the stand-in for an `AHUD`'s text):
+    /// listed in the frame JSON as `"hud"` when not empty.
+    pub hud: String,
 }
 
 impl Default for World {
@@ -285,6 +290,8 @@ impl World {
             settings: WorldSettings::default(),
             events: Vec::new(),
             navigation: None,
+            input_assets: crate::input::InputAssets::default(),
+            hud: String::new(),
         };
         gameplay::register_builtins(&mut world);
         world
@@ -423,6 +430,36 @@ impl World {
                     .is_some_and(|a| self.class_is_a(&a.class, class))
             })
             .collect()
+    }
+
+    /// Whether the actor's class is `ancestor` or derives from it.
+    pub fn class_of_is_a(&self, id: ActorId, ancestor: &str) -> bool {
+        self.actor(id)
+            .is_some_and(|a| self.class_is_a(&a.class, ancestor))
+    }
+
+    /// The player controllers, in spawn order (`GetPlayerController(i)`).
+    pub fn player_controllers(&self) -> Vec<ActorId> {
+        self.actor_ids()
+            .into_iter()
+            .filter(|&id| self.behavior::<gameplay::PlayerController>(id).is_some())
+            .collect()
+    }
+
+    /// The player controller possessing `pawn`, if any.
+    pub fn player_controller_of(&self, pawn: ActorId) -> Option<ActorId> {
+        self.player_controllers().into_iter().find(|&pc| {
+            self.behavior::<gameplay::PlayerController>(pc)
+                .is_some_and(|c| c.pawn == Some(pawn))
+        })
+    }
+
+    /// What the first player sees, if there is a player controller with a
+    /// pawn or a view target.
+    pub fn player_view(&self) -> Option<crate::camera::ViewInfo> {
+        self.player_controllers()
+            .into_iter()
+            .find_map(|pc| self.behavior::<gameplay::PlayerController>(pc)?.view(self))
     }
 
     pub fn actor_name(&self, id: ActorId) -> String {
@@ -1665,6 +1702,7 @@ impl World {
                 actor.frame_start = start;
             }
         }
+        crate::input::process_players(self, dt);
         self.run_tick_group(&ids, TickGroup::PrePhysics, dt);
         crate::physics::step_bodies(self, dt);
         self.run_after_physics(&ids, dt);
@@ -1713,6 +1751,10 @@ impl World {
             .into_iter()
             .filter_map(|id| {
                 let actor = self.raw(id)?;
+                // Controllers have no place in the world worth recording.
+                if self.class_is_a(&actor.class, "Controller") {
+                    return None;
+                }
                 let t = self.world_transform(id);
                 let r = t.rotation.rotator();
                 Some(format!(
@@ -1745,7 +1787,8 @@ impl World {
                 })
                 .collect::<Vec<_>>()
         });
-        let actors: Vec<String> = actors.into_iter().chain(shapes).collect();
+        let cameras = crate::camera::camera_entries(self);
+        let actors: Vec<String> = actors.into_iter().chain(shapes).chain(cameras).collect();
         let events = first_event.map_or(String::new(), |first| {
             let listed: Vec<String> = self
                 .events
@@ -1771,12 +1814,20 @@ impl World {
                 .collect();
             format!(",\"events\":[{}]", listed.join(","))
         });
+        let mut extra = String::new();
+        if let Some(view) = self.player_view() {
+            extra.push_str(&format!(",\"view\":{}", view.to_json()));
+        }
+        if !self.hud.is_empty() {
+            extra.push_str(&format!(",\"hud\":{}", json_str(&self.hud)));
+        }
         format!(
-            "{{\"frame\":{},\"time\":{},\"actors\":{{{}}}{}}}",
+            "{{\"frame\":{},\"time\":{},\"actors\":{{{}}}{}{}}}",
             self.frame,
             num(self.time),
             actors.join(","),
-            events
+            events,
+            extra
         )
     }
 

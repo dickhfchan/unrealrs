@@ -64,6 +64,30 @@ One command per line; # starts a comment.
     destroy <Name>
     input <Name> [walk=x,y[,z]] [jump=true] [crouch=true|false]   steer a character
           [control=pitch,yaw,roll]   its controller's control rotation
+          [move=right,forward]   held each frame by a player=true character's
+                         controller: AddMovementInput along the control yaw
+          [look=yaw,pitch]       held each frame: AddYawInput, AddPitchInput (deg)
+    inputaction <Name> [type=bool|axis1d|axis2d|axis3d] [accumulate=highest|cumulative]
+    inputmap <Context> <Key> <Action> [negate=true|x|y|z|xy] [swizzle=yxz|zyx]
+          [scale=s|x,y,z] [deadzone=lower[,upper]]
+          [trigger=down|pressed|released|hold|holdandrelease|tap ...] [threshold=<s>]
+          [actuation=<0..1>]     map a key (an EKeys name: W, SpaceBar, Left,
+                                 Mouse2D, ...) to an action in a mapping context
+    inputcontext <Pawn|Controller> <Context> [priority=<n>] [remove=true]
+    inputbind <Pawn|Controller> <Action> move|look|jump|stopjumping|crouch|uncrouch
+          [on=triggered|started|ongoing|completed|canceled]
+    inputdefaults <Pawn|Controller>   WASD move, arrows and Mouse2D look,
+                                 SpaceBar jump, C crouch (IMC_Default)
+    press <Pawn|Controller> <Key> [value=x[,y[,z]]]   a key goes down (mouse keys
+                                 move for one frame); release <Pawn> <Key>
+    actions <Pawn|Controller>    print the input actions' states
+    camera <Actor> [Name] [loc=] [rot=] [fov=<deg>] [pawncontrol=true]
+          [arm=<cm>] [socket=x,y,z] [target=x,y,z] [probe=<cm>] [collision=false]
+          [lag=<speed>] [inherit=pyr]   a camera, on a spring arm if any arm
+                                 setting is given; recorded as <Actor>.<Name>
+    viewtarget <Pawn|Controller> <Actor> [blend=<s>]   SetViewTarget(WithBlend)
+    view                         print the player's view: location, rotation, fov
+    hud <text>                   text for the player's HUD (frames list it as \"hud\")
     damage <Target> <amount> [causer=<Actor>] [instigator=<Pawn>] [<DamageType property>=...]
                          generic damage (ApplyDamage); damage type properties by
                          their Unreal names: DamageImpulse=, bScaleMomentumByMass=,
@@ -306,6 +330,12 @@ impl Session {
     /// Runs one command and returns the lines it printed.
     pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
         let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(text) = line.strip_prefix("hud") {
+            if text.is_empty() || text.starts_with(char::is_whitespace) {
+                self.world.hud = text.trim().to_string();
+                return Ok(Vec::new());
+            }
+        }
         let mut words = line.split_whitespace();
         let Some(command) = words.next() else {
             return Ok(Vec::new());
@@ -343,6 +373,22 @@ impl Session {
                 self.world.destroy(id);
             }
             ("input", [name]) => self.input(name, &args)?,
+            (
+                "inputaction" | "inputmap" | "inputcontext" | "inputbind" | "inputdefaults"
+                | "press" | "release" | "actions",
+                positional,
+            ) => out.extend(crate::input::command(
+                &mut self.world,
+                command,
+                positional,
+                &args.pairs,
+            )?),
+            ("camera" | "viewtarget" | "view", positional) => out.extend(crate::camera::command(
+                &mut self.world,
+                command,
+                positional,
+                &args.pairs,
+            )?),
             ("navmesh", []) => self.navmesh(&args)?,
             ("navdump", []) => {
                 args.no_pairs()?;
@@ -677,6 +723,14 @@ impl Session {
             movement.walk_input = walk_input;
             movement.controlled = ai || player;
             world.add_component(id, movement);
+            if player {
+                // A player controller possesses it, ahead of its movement each frame.
+                let pc = world.spawn("PlayerController", Transform::IDENTITY, None)?;
+                if let Some(actor) = world.actor_mut(pc) {
+                    actor.transient = true;
+                }
+                crate::gameplay::PlayerController::possess(world, pc, id);
+            }
             if ai {
                 // After the movement, whose move it follows up each frame.
                 world.add_component(id, AIControllerComponent::default());
@@ -766,8 +820,11 @@ impl Session {
         let mut jump = false;
         let mut crouch = None;
         let mut control = None;
+        let (mut held_move, mut held_look) = (None, None);
         for &(k, v) in &args.pairs {
             match (k, v) {
+                ("move", _) => held_move = Some(crate::input::axes(k, v)?),
+                ("look", _) => held_look = Some(crate::input::axes(k, v)?),
                 ("walk", _) => walk = Some(walk_input(k, v)?),
                 ("crouch", "true") => crouch = Some(true),
                 ("crouch", "false") => crouch = Some(false),
@@ -777,6 +834,27 @@ impl Session {
                 ("jump", _) => return Err(format!("jump: expected true or false, got '{v}'")),
                 ("control", _) => control = Some(vec3(k, v)?),
                 _ => return Err(format!("unknown input option '{k}'")),
+            }
+        }
+        if held_move.is_some() || held_look.is_some() || control.is_some() {
+            if let Some(pc) = self.world.player_controller_of(id) {
+                let c = self
+                    .world
+                    .behavior_mut::<crate::gameplay::PlayerController>(pc)
+                    .ok_or("player controller is busy")?;
+                if let Some(m) = held_move {
+                    c.held_move = m;
+                }
+                if let Some(l) = held_look {
+                    c.held_look = l;
+                }
+                if let Some(r) = control {
+                    c.control_rotation = Rotator::new(r.x, r.y, r.z);
+                }
+            } else if held_move.is_some() || held_look.is_some() {
+                return Err(format!(
+                    "move, look: '{name}' has no player controller (spawn it with player=true)"
+                ));
             }
         }
         let character = self

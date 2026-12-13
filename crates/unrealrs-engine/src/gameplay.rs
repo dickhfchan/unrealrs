@@ -48,11 +48,51 @@ pub(crate) fn register_builtins(world: &mut World) {
     });
 }
 
-/// `APlayerController`: records the pawn it possesses.
+/// `APlayerController`: the pawn it possesses, its control rotation, its
+/// player's Enhanced Input state (see `crate::input`) and its view target
+/// (see `crate::camera`).
 #[derive(Default)]
 pub struct PlayerController {
     pub pawn: Option<ActorId>,
     pawn_name: String,
+    /// `GetControlRotation`.
+    pub control_rotation: Rotator,
+    /// Mapping contexts, held keys, action states and bindings.
+    pub input: crate::input::PlayerInput,
+    /// Script input held each frame (`input <Pawn> move=`): the value of a
+    /// `Move` binding, X right and Y forward.
+    pub held_move: Vector,
+    /// Script input held each frame (`input <Pawn> look=`): yaw and pitch
+    /// input, degrees per frame.
+    pub held_look: Vector,
+    /// A `Jump` binding fired and no `StopJumping` since.
+    pub(crate) jump_held: bool,
+    /// A crouch or uncrouch asked for by a binding this frame.
+    pub(crate) crouch: Option<bool>,
+    /// `SetViewTarget`'s target; the pawn when unset.
+    pub view_target: Option<ActorId>,
+    pub(crate) blend_from: Option<ActorId>,
+    pub(crate) blend_time: f64,
+    pub(crate) blend_elapsed: f64,
+}
+
+impl PlayerController {
+    /// `Possess`: takes control of `pawn` (a character's movement then counts
+    /// as controlled) and views it.
+    pub fn possess(world: &mut World, controller: ActorId, pawn: ActorId) {
+        let pawn_name = world.actor_name(pawn);
+        let rotation = world.world_transform(pawn).rotation.rotator();
+        if let Some(movement) = world.component_mut::<CharacterMovementComponent>(pawn) {
+            movement.controlled = true;
+        }
+        if let Some(pc) = world.behavior_mut::<PlayerController>(controller) {
+            pc.pawn = Some(pawn);
+            pc.pawn_name = pawn_name;
+            // Possessing takes the pawn's rotation as the control rotation.
+            pc.control_rotation = Rotator::new(rotation.pitch, rotation.yaw, 0.0);
+            pc.view_target = None;
+        }
+    }
 }
 
 impl Behavior for PlayerController {
@@ -91,10 +131,7 @@ impl GameModeBase {
             }
         }
         let pawn_name = world.actor_name(pawn);
-        if let Some(pc) = world.behavior_mut::<PlayerController>(controller) {
-            pc.pawn = Some(pawn);
-            pc.pawn_name = pawn_name.clone();
-        }
+        PlayerController::possess(world, controller, pawn);
         world.log(format!(
             "Possess {} -> {}",
             world.actor_name(controller),
@@ -879,6 +916,15 @@ pub struct CharacterMovementComponent {
     pub(crate) controlled: bool,
     /// The controller's control rotation (`AController::SetControlRotation`).
     pub control_rotation: Rotator,
+    /// The pawn turns to the controller's yaw, pitch and roll
+    /// (`APawn::bUseControllerRotationYaw`, `...Pitch`, `...Roll`; Unreal's
+    /// defaults: yaw only). Only a player controller turns it so here.
+    pub use_controller_rotation_pitch: bool,
+    pub use_controller_rotation_yaw: bool,
+    pub use_controller_rotation_roll: bool,
+    /// `AddMovementInput` since the last tick (`ControlInputVector`): added to
+    /// `walk_input` for one tick, then used up.
+    pending_input: Vector,
     /// Velocity changes from impulses since the last tick, applied at the
     /// start of the next (`AddImpulse`, see `crate::damage`).
     pub(crate) pending_impulse: Vector,
@@ -945,6 +991,10 @@ impl Default for CharacterMovementComponent {
             physics_carry: None,
             controlled: false,
             control_rotation: Rotator::ZERO,
+            use_controller_rotation_pitch: false,
+            use_controller_rotation_yaw: true,
+            use_controller_rotation_roll: false,
+            pending_input: Vector::ZERO,
             pending_impulse: Vector::ZERO,
         }
     }
@@ -1177,6 +1227,13 @@ impl CharacterMovementComponent {
     /// Whether a controller possesses the character.
     pub fn has_controller(&self) -> bool {
         self.controlled
+    }
+
+    /// `APawn::AddMovementInput`: `direction * scale` (world space) is added to
+    /// this tick's input, on top of the held `walk_input`, and used up by the
+    /// next tick. The sum is clamped to length 1, as `walk_input` is.
+    pub fn add_movement_input(&mut self, direction: Vector, scale: f64) {
+        self.pending_input = self.pending_input + direction * scale;
     }
 
     /// `AddImpulse`: an impulse (kg cm/s; with `velocity_change`, cm/s)
@@ -2545,21 +2602,8 @@ impl CharacterMovementComponent {
     }
 }
 
-impl Component for CharacterMovementComponent {
-    fn type_name(&self) -> &'static str {
-        "CharacterMovementComponent"
-    }
-
-    /// Notes what the character starts out standing on, so that the base's
-    /// first move is followed (UE 5.8.4, `moving_base.ues`: a character on a
-    /// platform is carried from the first frame).
-    fn begin_play(&mut self, owner: ActorId, world: &mut World) {
-        if let Some(floor) = self.find_floor(owner, world) {
-            self.set_base(world, floor.actor);
-        }
-    }
-
-    fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+impl CharacterMovementComponent {
+    fn tick_moving(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         if !world.check_still_in_world(owner) {
             return;
         }
@@ -2632,7 +2676,38 @@ impl Component for CharacterMovementComponent {
             (Vector::ZERO, Vector::ZERO)
         };
     }
+}
 
+impl Component for CharacterMovementComponent {
+    fn type_name(&self) -> &'static str {
+        "CharacterMovementComponent"
+    }
+
+    /// Notes what the character starts out standing on, so that the base's
+    /// first move is followed (UE 5.8.4, `moving_base.ues`: a character on a
+    /// platform is carried from the first frame).
+    fn begin_play(&mut self, owner: ActorId, world: &mut World) {
+        if let Some(floor) = self.find_floor(owner, world) {
+            self.set_base(world, floor.actor);
+        }
+    }
+
+    fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        let pending = std::mem::replace(&mut self.pending_input, Vector::ZERO);
+        if pending == Vector::ZERO {
+            self.tick_moving(owner, world, dt);
+        } else {
+            // This tick's movement input on top of the held input.
+            let held = self.walk_input;
+            let mut input = held + pending;
+            if input.size_squared() > 1.0 {
+                input = input / input.size();
+            }
+            self.walk_input = input;
+            self.tick_moving(owner, world, dt);
+            self.walk_input = held;
+        }
+    }
     /// A walking character on a simulated body is carried by it in the same
     /// frame, after the physics step (UE 5.8.4, `push_stand.ues` `Ride`: on a
     /// box sliding to a stop it keeps its place on the box every frame,
@@ -2682,6 +2757,9 @@ impl Component for CharacterMovementComponent {
         "PerchRadiusThreshold" => perch_radius_threshold,
         "PerchAdditionalHeight" => perch_additional_height,
         "bIgnoreBaseRotation" => ignore_base_rotation,
+        "bUseControllerRotationPitch" => use_controller_rotation_pitch,
+        "bUseControllerRotationYaw" => use_controller_rotation_yaw,
+        "bUseControllerRotationRoll" => use_controller_rotation_roll,
         "bEnablePhysicsInteraction" => physics.enabled,
         "PushForceFactor" => physics.push_force_factor,
         "InitialPushForceFactor" => physics.initial_push_force_factor,

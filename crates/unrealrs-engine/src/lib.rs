@@ -3,23 +3,28 @@
 //! collision shapes with overlap and hit events, traces, scene save/load,
 //! the GameMode / PlayerStart / Pawn / Controller flow, and navigation: a
 //! navmesh built from static collision, and AI controllers that walk characters
-//! along paths over it.
+//! along paths over it; player input (Enhanced Input style), cameras and
+//! the player's view, and a fixed-step clock for running in real time.
 //!
 //! Clean-room: written from Unreal's public documentation, not its source.
 
 pub mod ai;
+pub mod camera;
 mod collision;
 mod constraints;
 pub mod damage;
 mod gameplay;
+pub mod input;
 mod mass;
 pub mod nav;
 mod physics;
+pub mod realtime;
 pub mod script;
 mod trimesh;
 mod world;
 
 pub use ai::{AIControllerComponent, MoveGoal, MoveRequest, MoveRequestResult, MoveResult};
+pub use camera::{CameraComponent, SpringArmComponent, ViewInfo};
 pub use collision::{CollisionResponse, Shape};
 pub use constraints::{ConstraintMotion, PhysicsConstraintComponent};
 pub use damage::{DamageEvent, DamageHit, DamageType, PreventionChannel, RadialDamageParams};
@@ -27,8 +32,13 @@ pub use gameplay::{
     CharacterMovementComponent, GameModeBase, ObjectType, PhysicsVolume, PlayerController,
     ProjectileMovementComponent, RotatingMovementComponent, ShapeComponent,
 };
+pub use input::{
+    InputAction, InputAssets, InputMappingContext, InputModifier, InputTrigger, InputValueType,
+    KeyMapping, PawnCommand, PlayerInput, TriggerEvent, TriggerKind,
+};
 pub use nav::{NavMesh, NavMeshSettings, NavPath};
 pub use physics::RigidBodyComponent;
+pub use realtime::FixedStepClock;
 pub use trimesh::TriMesh;
 pub use unrealrs_core::{PropertyType, Value};
 pub use world::{
