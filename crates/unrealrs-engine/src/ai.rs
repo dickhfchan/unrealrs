@@ -55,6 +55,13 @@ const FOCAL_DISTANCE: f64 = 500.0;
 /// end, and by how much it must have to find a new path.
 const REPATH_INTERVAL: f64 = 0.5;
 const REPATH_DISTANCE: f64 = 100.0;
+/// Frames between a path being dropped because the navmesh under it was
+/// rebuilt and a new one being found.
+const REPATH_FRAMES: u32 = 2;
+/// How near a path point (other than the last) the character must come to
+/// leave it behind before passing it. UE 5.8.4 leaves a corner 1.64 cm away
+/// (`nav_concave.ues`, B) and keeps one 1.77 cm away (`nav_regions.ues`, E).
+const WAYPOINT_RADIUS: f64 = 1.7;
 
 /// Where a move goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,6 +127,15 @@ struct ActiveMove {
     goal: MoveGoal,
     path: Vec<Vector>,
     partial: bool,
+    /// The tiles the path crosses, and the navmesh generation it was found on.
+    tiles: Vec<(i32, i32)>,
+    generation: u64,
+    /// Whether the path was found over the navmesh (not straight at the goal).
+    uses_navmesh: bool,
+    /// Frames until a path dropped after a rebuild is found again, and the
+    /// velocity last requested, requested again meanwhile.
+    repath_wait: Option<u32>,
+    last_request: Option<Vector>,
     /// The path point being walked to.
     segment: usize,
     /// The acceptance radius, with the agent's radius if stopping on overlap.
@@ -145,7 +161,10 @@ pub struct AIControllerComponent {
 impl AIControllerComponent {
     /// The path being followed (empty when idle).
     pub fn path(&self) -> &[Vector] {
-        self.active.as_ref().map_or(&[], |m| m.path.as_slice())
+        match &self.active {
+            Some(m) if m.repath_wait.is_none() => m.path.as_slice(),
+            _ => &[],
+        }
     }
 
     /// Whether a move is under way.
@@ -315,12 +334,19 @@ pub fn move_to(
         NavPath {
             points: vec![from, goal],
             partial: false,
+            tiles: Vec::new(),
         }
     };
+    let generation = world.navmesh_changes().0;
     let mv = ActiveMove {
         goal: goal_spec,
         partial: path.partial,
         path: path.points,
+        tiles: path.tiles,
+        generation,
+        uses_navmesh: request.use_pathfinding,
+        repath_wait: None,
+        last_request: None,
         segment: 1,
         acceptance,
         end_acceptance,
@@ -451,9 +477,42 @@ impl AIControllerComponent {
                     {
                         mv.path = path.points;
                         mv.partial = path.partial;
+                        mv.tiles = path.tiles;
                         mv.segment = 1;
                     }
                 }
+            }
+        }
+        // A path over tiles the navmesh has rebuilt is dropped, and found again
+        // from where the pawn is two frames later; meanwhile it goes on as it
+        // was going (UE 5.8.4: `nav_rebuild.ues`).
+        let (generation, rebuilt) = world.navmesh_changes();
+        if generation != mv.generation {
+            mv.generation = generation;
+            if mv.uses_navmesh && mv.tiles.iter().any(|t| rebuilt.contains(t)) {
+                mv.repath_wait = Some(REPATH_FRAMES);
+            }
+        }
+        if let Some(wait) = mv.repath_wait {
+            if wait > 0 {
+                mv.repath_wait = Some(wait - 1);
+                let again = mv.last_request;
+                if let Some(cmc) = world.component_mut::<CharacterMovementComponent>(owner) {
+                    cmc.requested_velocity = again;
+                }
+                return None;
+            }
+            mv.repath_wait = None;
+            let from = nav_location(world, owner);
+            let goal = goal_location(world, mv.goal)?;
+            if let Some(path) = world
+                .navmesh()
+                .and_then(|m| m.find_path(from, goal, mv.allow_partial))
+            {
+                mv.path = path.points;
+                mv.partial = path.partial;
+                mv.tiles = path.tiles;
+                mv.segment = 1;
             }
         }
         // Block detection.
@@ -483,7 +542,7 @@ impl AIControllerComponent {
             let (from, to) = (mv.path[mv.segment - 1], mv.path[mv.segment]);
             let dir = Vector::new(to.x - from.x, to.y - from.y, 0.0);
             let ahead = Vector::new(to.x - at.x, to.y - at.y, 0.0);
-            if ahead.dot(dir) > 0.0 {
+            if ahead.dot(dir) > 0.0 && ahead.size() > WAYPOINT_RADIUS {
                 break;
             }
             mv.segment += 1;
@@ -527,6 +586,7 @@ impl AIControllerComponent {
             top
         };
         cmc.requested_velocity = (distance > 1e-9).then(|| towards / distance * speed);
+        mv.last_request = cmc.requested_velocity;
         None
     }
 }
@@ -633,6 +693,55 @@ mod tests {
             log[0]
         );
         assert!(!out.iter().any(|l| l.contains("Hit Bot Wall")), "{out:?}");
+    }
+
+    #[test]
+    fn a_path_over_rebuilt_tiles_is_found_again() {
+        // The wall goes: the path straightens. A gate moves in: it bends round
+        // (UE 5.8.4: `nav_rebuild.ues`).
+        let (_, session) = play(
+            "spawn Actor Wall loc=0,-750,100 box=20,650,100 collision=block\n\
+             spawn Actor Gate loc=0,5000,100 box=20,400,100 collision=block\n\
+             spawn Pawn A loc=-600,-600,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+             spawn Pawn B loc=-1500,800,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+             moveto A 600,-600,0\n\
+             moveto B 1500,800,0\n\
+             run 10\n\
+             destroy Wall\n\
+             run 10\n\
+             move Gate 0,-4200,0\n\
+             run 12\n",
+        );
+        let log = session.frame_log.as_ref().expect("log");
+        let paths = |frame: usize| {
+            log[frame - 1]
+                .split("\"paths\":")
+                .nth(1)
+                .map(str::to_owned)
+                .unwrap_or_default()
+        };
+        assert!(
+            paths(1).contains("\"A\":[[-600,-600,10],[-76,-76,10]"),
+            "{}",
+            paths(1)
+        );
+        assert!(
+            paths(1).contains("\"B\":[[-1500,800,10],[1500,800,10]]"),
+            "{}",
+            paths(1)
+        );
+        // The change is seen in the next frame (11) and the rebuilt tiles used
+        // six frames later (17), when the path is dropped; it is found again,
+        // from where the pawn is, two frames after that (19).
+        assert!(!paths(16).contains("\"A\""), "{}", paths(16));
+        assert!(paths(17).contains("\"A\":[]"), "{}", paths(17));
+        assert!(!paths(18).contains("\"A\""), "{}", paths(18));
+        assert!(paths(19).contains("\"A\":[["), "{}", paths(19));
+        assert!(paths(19).contains(",[600,-600,10]]"), "{}", paths(19));
+        assert_eq!(paths(19).matches("],[").count(), 1, "{}", paths(19));
+        assert!(paths(27).contains("\"B\":[]"), "{}", paths(27));
+        assert!(paths(29).contains("\"B\":[["), "{}", paths(29));
+        assert!(paths(29).contains("[0,361,10]"), "{}", paths(29));
     }
 
     #[test]

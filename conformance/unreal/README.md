@@ -78,7 +78,11 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   the `ARecastNavMesh`, which `Config/DefaultEngine.ini` makes build at runtime
   (`RuntimeGeneration=Dynamic`). The recorder waits for the build before frame 1, with projectiles and
   other non-character movement stopped meanwhile, and writes the built polygons to `<out>.nav`
-  (`tile <i> poly x,y,z ...`); `unrealrs`'s `navdump` prints its own in the same form.
+  (`tile <i> poly x,y,z ...`); `unrealrs`'s `navdump` prints its own in the same form. `navdump` in a
+  scene appends the mesh as it is then to `<out>.nav` after a `# frame <n>` line (`(building)` while
+  a rebuild is under way), and each frame in which a build starts or finishes is logged.
+- `destroy <Name>` destroys an actor and `move <Name> dx,dy,dz` teleports it by an offset
+  (`SetActorLocation`); both wait while the navmesh is building.
 - `spawn Pawn ... walk= ai=true` possesses the character with an `AConformanceAIController`.
   `moveto <Pawn> <x,y,z | Actor> [acceptance= overlap= pathfinding= partial= project= strafe=]` calls
   `MoveToLocation` or `MoveToActor` and `stopmove <Pawn>` `StopMovement`. Frames list
@@ -270,6 +274,12 @@ navmesh settings stock (cell 19 × 10 cm, tiles of 52 cells, step 35 cm, slope 4
 | `nav_actor_goal.ues` | moving to a bare actor, one with an overlapping box (which the mesh leaves out), one 20 cm without stop-on-overlap, and a drone flying away | no radius is added for the goal actor; the pawn faces the actor itself on the last segment |
 | `nav_blocked.ues` | a corridor blocked by a standing character | the mesh ignores characters; ten samples 0.5 s apart all within 10 cm of their centre end the move `Blocked` |
 | `nav_bounds.ues` | bounds ending inside the floor; a goal 30 cm past them | the mesh stops at the cells the bounds touch, not eroded there; the goal is found within the query extent and the path ends at the edge, where the move succeeds |
+| `nav_concave.ues` | a U, a C across a tile border, an L room with a door | regions are a watershed over each tile's distance field, the tile's edge counting as a wall; levels go down 2 at a time, regions growing (8 steps) before new ones start; ties go to the last span; a corner is left 1.64 cm before it, not 1.77 |
+| `nav_holes.ues` | five pillars, a pen, a cube and two cubes in a row | holes are joined to their region's outline; a tile with several holes is cut into other regions than unrealrs's (open difference 9) |
+| `nav_regions.ues` | `nav_holes` with `MinRegionArea=150 MergeRegionSize=0` | the region settings, in cm, are squared into cells |
+| `nav_corridor.ues` | corridors 120 to 300 cm wide, one narrowing | a cell takes in its upper boundary, so a face on y = 190 does not block the cell above it |
+| `nav_rampfoot.ues` | ramps of 18.4° and 30° crossing a tile border, one turned 90° | the step is rounded up (4 cells); a polygon's heights come from cutting it along its shortest diagonals, an even pair through the higher corner |
+| `nav_rebuild.ues` | a wall destroyed under one path, a gate moved into another | the change is built in the background: the wall's tiles are used 6 frames later, the path dropped (`[]`) and found again 2 frames after that, the pawn keeping on meanwhile; the gate's 7 tiles took 47 frames, one by one, with paths found again on each |
 
 The controller turns the pawn at the start of each frame toward a focal point 500 cm on along the
 current segment (or the goal actor), from where the pawn began the frame; nothing moves in the frame a
@@ -391,9 +401,15 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/nav_blocked.ues` | 0 | none; `Blocked` in the same frame |
 | `probes/nav_bounds.ues` | 0.0001 cm | none |
 | `probes/nav_actor_goal.ues` | 1.96 cm | 2 (`S3`, following the drone, open difference 9) |
-| `probes/nav_ramp.ues` | 11.1 cm | 1 (`Side`: one corner differs, the path up to 10.5 cm from Unreal's, open difference 9); `Up` and `S` match |
-| `probes/nav_unreachable.ues` | 37.4 cm | 1 (`Climb`, `Part`, `Pen`: paths 18, 9 and 5 cm from Unreal's, open difference 9); `Climb` misses the hits Unreal's makes grazing the slope |
-| `probes/nav_lwall.ues` | 975 cm | 1 (`P` goes round the other end of the L, open difference 9); `Q` matches |
+| `probes/nav_ramp.ues` | 0.13 cm (was 11.1) | 130 (`Up` standing on the platform's top, a character floor height); polygons and paths match, heights too |
+| `probes/nav_unreachable.ues` | 0.0009 cm (was 37.4) | none; every path and event in its frame |
+| `probes/nav_lwall.ues` | 0.0002 cm (was 975) | none |
+| `probes/nav_concave.ues` | 0.073 cm | 92 (`D` grazing a wall corner: hits differ in 5 frames, open difference 6); polygons and paths match |
+| `probes/nav_corridor.ues` | 0.0001 cm | none |
+| `probes/nav_rampfoot.ues` | 0.23 cm | 73 (`B` and `C` bumping on the ramp, character movement); paths match, heights too; 4 slivers of mesh on the ramps' tops that Unreal leaves out |
+| `probes/nav_holes.ues` | 10.5 cm | 1 (`A`, through tile (1, 0), whose regions differ, open difference 9); the other lanes 0.0001 cm; 52 of 63 polygons match |
+| `probes/nav_regions.ues` | 10.5 cm | 68 (`A`, likewise); 65 of 69 polygons match |
+| `probes/nav_rebuild.ues` | 894 cm | 70 (`B`: Unreal took 47 frames, tile by tile, to rebuild round the gate and then went over it, unrealrs 6 frames and under it); `A` 0.0001 cm, its path dropped and found in Unreal's frames; the rebuilt mesh matches |
 | `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
 | `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
 | `probes/joint_door.ues` | 35.7 cm | `SawBall` 35.7, `DoorBall` 20.0, `Door` 9.9 (after the ball hits: open difference 10); `Trap` 0.13 |
@@ -612,18 +628,14 @@ Open differences:
    ledge out of step (19 cm). Swimming down into a wall (`swim_steps.ues` `Dn`) is out by 0.42 cm in
    the frame after it reaches it and steady after. Neither rule is clear from the recordings yet.
 9. **Navigation mesh regions.** The mesh is built as Recast-style meshes are generally described
-   (rasterise, filter, erode, regions, contours, convex polygons), from that description and from the
-   recorder's dumps of Unreal's polygons, not from Recast. Where a tile's walkable area has no holes, or
-   where the regions Unreal makes are simple, the polygons are the same as Unreal's corner for corner
-   (`nav_open`, `nav_box`, `nav_actor`, `nav_blocked`, `nav_bounds`), and so are paths and walks. Unreal
-   cuts a tile into regions by a watershed over the distance to walls, which unrealrs does not copy: it
-   floods each tile's walkable area into connected regions and splits one round a hole along a row
-   through its middle. Where Unreal's regions differ (a ramp's foot, a concave corner, a hole), the
-   contours keep other corners, so polygons and their A* costs differ: paths turn at corners up to about
-   20 cm from Unreal's (`nav_ramp`, `nav_unreachable`), and where two ways round are close in cost the
-   other one can win (`nav_lwall` `P`: unrealrs's path is 1313 cm long, Unreal's 1438). Path heights
-   between polygon corners are interpolated on the polygons, not on a detail mesh, so path points may be
-   a few cm off Unreal's in z; walks are not affected. `nav_actor_goal` `S3`: in the frame after the
+   (rasterise, filter, erode, watershed regions, contours, convex polygons), from that description
+   and from the recorder's dumps of Unreal's polygons, not from Recast. Polygons match Unreal's corner
+   for corner, heights included, on 12 of the 15 probes, and all of Unreal's on `nav_rampfoot`. In a tile with several holes
+   (`nav_holes`, `nav_regions`, tile (1, 0)) the watershed ties differently, so the regions, their
+   polygons and a path through them differ (10.5 cm); `nav_rampfoot` keeps four slivers 2 cells wide
+   on the ramps' tops that Unreal leaves out. Rebuilds are applied a fixed 6 frames after a change,
+   which matches a small one (`nav_rebuild` `A`); Unreal builds a larger one tile by tile over a
+   variable time, so paths in between differ (`B`). `nav_actor_goal` `S3`: in the frame after the
    order Unreal still faces where the drone started, a frame later than unrealrs, probably from the
    recorder restarting the drone's movement after the build; 1.96 cm at most.
 10. **Joints.** Pendulums, hinges, limits, chains, fixed pairs, breaking and drives follow Unreal

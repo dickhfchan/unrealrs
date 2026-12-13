@@ -107,8 +107,10 @@ macro. The release binary is about 0.5 MB.
   blocking shapes inside its bounds, with `ARecastNavMesh`'s settings and defaults (`AgentRadius`,
   `AgentHeight`, `AgentMaxStepHeight`, `AgentMaxSlope`, `CellSize`, `CellHeight`, `TileSizeUU`): the
   shapes are rasterised into a height field, steps, ledges and low ceilings are filtered, the walkable
-  area is eroded by the agent's radius, cut into tiles and regions, outlined, simplified and split into
-  convex polygons (`nav.rs`). Characters and simulated bodies are left out, as in Unreal.
+  area is eroded by the agent's radius, cut into tiles and into regions by a watershed
+  (`MinRegionArea`, `MergeRegionSize`), outlined, simplified and split into convex polygons
+  (`nav.rs`). Characters and simulated bodies are left out, as in Unreal. When a static shape is
+  spawned, destroyed or moved, the tiles it touches are built again and paths over them found again.
 - Paths by A* over the polygons and the funnel algorithm (`NavMesh::find_path`), partial paths to
   unreachable goals, and `navdump` to print the polygons.
 - AI controllers (`spawn ... ai=true`, `AIControllerComponent`) with `moveto <Pawn> <x,y,z | Actor>`
@@ -116,8 +118,9 @@ macro. The release binary is about 0.5 MB.
   and `stopmove`. Path following steers the character's movement with requested velocities, turns the
   pawn to its focal point, follows a moving goal actor, and detects being blocked; frames list
   `MoveRequest` and `MoveCompleted` events and each pawn's `"paths"` (`ai.rs`). Measured in UE 5.8.4
-  (`conformance/unreal/probes/nav_*.ues`): open floor, boxes, a moving goal and blocking match frame
-  for frame; elsewhere the polygons can differ (open difference 9 in `conformance/unreal/README.md`).
+  (`conformance/unreal/probes/nav_*.ues`): polygons match Unreal's corner for corner on 12 of 15
+  probes (and every one of Unreal's on a 13th), and paths and walks frame for frame on most; tiles with several holes can still be cut
+  into other regions (open difference 9 in `conformance/unreal/README.md`).
 
 ### Game logic in Rust
 
@@ -198,9 +201,10 @@ not "a drop-in replacement for Unreal".
   there is no rolling or angular motion.
 - Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`; tick prerequisites are not
   modelled, and actors spawned mid-frame first tick on the next frame.
-- The navmesh is built once, when it is first needed, and not rebuilt when things move; it has no
-  areas, query filters, links or detail mesh, and its regions are not Unreal's watershed regions, so
-  polygons can differ from Unreal's where a tile has concave corners, holes or slopes. AI controllers
+- The navmesh has no areas, query filters, links or detail mesh; a tile with several holes can be
+  cut into other regions than Unreal's. Rebuilt tiles are used a fixed six frames after the change,
+  where Unreal builds them in the background over a time that varies with the size of the change.
+  AI controllers
   only move pawns: no focus API, no strafing setting, no behaviour trees or perception.
 - Class and actor names are case-insensitive strings rather than interned `FName`s.
 - Saved scenes round numbers to 1e-4, leave out timers and transient framework actors, and can only be
@@ -218,5 +222,5 @@ not "a drop-in replacement for Unreal".
    the floor.
 4. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
    as static.
-5. Navigation: regions by a watershed over the distance field, closer to Unreal's (open difference 9),
-   and rebuilding tiles when the static geometry changes.
+5. Navigation: the watershed's ties in tiles with several holes (open difference 9), and Unreal's
+   time-sliced tile rebuilds.

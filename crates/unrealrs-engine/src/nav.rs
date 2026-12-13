@@ -9,25 +9,41 @@
 //!
 //! 1. The static blocking collision inside the bounds is cut into triangles and
 //!    rasterised into a height field of columns `cell_size` wide, made of solid
-//!    spans `cell_height` thick. A span is walkable where the surface that tops it
-//!    is no steeper than `max_slope`.
+//!    spans `cell_height` thick, each topped at the cell height at or below the
+//!    highest point of its surface. A span is walkable where the surface that
+//!    tops it is no steeper than `max_slope`; a cell takes in its upper
+//!    boundary, not its lower one, so a face exactly on a boundary marks the
+//!    cell below it.
 //! 2. Spans are filtered: an obstacle low enough to step onto becomes walkable, a
 //!    walkable span next to a drop of more than `max_step_height` (or the end of
 //!    the geometry) is a ledge and is not, nor is one without `agent_height` of room
-//!    above it.
+//!    above it. Heights are compared in whole cells, the step rounded up.
 //! 3. The open space above each walkable span is joined to its four neighbours
 //!    where the agent can step between them, and the walkable area is eroded by
 //!    `agent_radius` with a chamfer distance transform, so the mesh keeps the
 //!    agent's centre that far from walls and edges.
 //! 4. The area is cut into square tiles (`tile_size`, at a whole number of cells,
-//!    from the world origin) and, in each, into connected regions without holes
-//!    (a region around an obstacle is split along a row through it). Each region's
-//!    outline is traced along cell edges and simplified, keeping the points where
-//!    it meets another region or tile and letting walls deviate by at most
-//!    `max_simplification_error` cells; the outline is cut into triangles and
-//!    those are merged into convex polygons of up to six corners.
+//!    from the world origin) and each tile into regions by a watershed: over the
+//!    distance of each span from the edge of the tile's walkable area (the tile's
+//!    own edge counting as one), regions start at the furthest spans and grow
+//!    outwards level by level, spans visited from the last back; regions smaller than `merge_region_size` squared
+//!    are merged into a neighbour, and islands smaller than `min_region_area`
+//!    squared dropped. Each region's outline is traced along cell edges and
+//!    simplified, keeping the points where it meets another region or tile and
+//!    letting walls deviate by at most `max_simplification_error` cells; holes
+//!    are joined to the outline, which is cut into triangles that are merged
+//!    into convex polygons of up to six corners.
 //! 5. Polygons are joined where their edges overlap, within a tile and across
-//!    tile borders.
+//!    tile borders (across one, to the nearest 255th of the edge).
+//!
+//! When the static collision changes (an actor spawned, destroyed or moved),
+//! the tiles it touched and touches are built again and used six frames later;
+//! a path over them is then dropped and found again two frames after that, the
+//! pawn going on as it was meanwhile. UE builds in the background, time-sliced,
+//! so a larger change there takes longer and is applied tile by tile.
+//!
+//! Heights on a polygon are those of the triangles it is cut into by its
+//! shortest diagonals (an even pair through the higher corner).
 //!
 //! A path is found with A* over the polygons, each reached at the middle of the
 //! edge it is entered by, then pulled straight through the corridor of polygon
@@ -43,7 +59,7 @@ use unrealrs_core::{Transform, Vector};
 use crate::collision::{CollisionResponse, Shape};
 use crate::gameplay::CharacterMovementComponent;
 use crate::physics::RigidBodyComponent;
-use crate::world::World;
+use crate::world::{ActorId, World};
 
 /// The `ARecastNavMesh` generation settings this mesh uses, by their Unreal names.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +82,12 @@ pub struct NavMeshSettings {
     pub max_simplification_error: f64,
     /// `DefaultQueryExtent`: half the size of the box a point is looked for in.
     pub query_extent: Vector,
+    /// `MinRegionArea`: the size (cm) below which an island of regions away
+    /// from a tile's edge is dropped (as an area, this squared).
+    pub min_region_area: f64,
+    /// `MergeRegionSize`: the size (cm) below which a region is merged into a
+    /// neighbour (as an area, this squared).
+    pub merge_region_size: f64,
 }
 
 impl Default for NavMeshSettings {
@@ -81,6 +103,8 @@ impl Default for NavMeshSettings {
             tile_size: 1000.0,
             max_simplification_error: 1.3,
             query_extent: Vector::new(50.0, 50.0, 250.0),
+            min_region_area: 0.0,
+            merge_region_size: 400.0,
         }
     }
 }
@@ -99,6 +123,8 @@ impl NavMeshSettings {
             "CellHeight" if positive => &mut self.cell_height,
             "TileSizeUU" if positive => &mut self.tile_size,
             "MaxSimplificationError" if value >= 0.0 => &mut self.max_simplification_error,
+            "MinRegionArea" if value >= 0.0 => &mut self.min_region_area,
+            "MergeRegionSize" if value >= 0.0 => &mut self.merge_region_size,
             _ => return false,
         };
         *slot = value;
@@ -111,11 +137,22 @@ impl NavMeshSettings {
     }
     /// Spans an agent can step up or down.
     fn walkable_climb(&self) -> i32 {
-        (self.max_step_height / self.cell_height + 1e-9).floor() as i32
+        (self.max_step_height / self.cell_height - 1e-9).ceil() as i32
     }
     /// Cells the walkable area is eroded by.
     fn walkable_radius(&self) -> i32 {
         (self.agent_radius / self.cell_size - 1e-9).ceil() as i32
+    }
+    /// The region settings in cells.
+    fn region_params(&self) -> RegionParams {
+        let area = |size: f64| {
+            let cells = size / self.cell_size;
+            (cells * cells + 1e-9).floor() as usize
+        };
+        RegionParams {
+            min_area: area(self.min_region_area),
+            merge_area: area(self.merge_region_size),
+        }
     }
     /// Cells along a tile's side.
     fn tile_cells(&self) -> i32 {
@@ -150,6 +187,9 @@ pub struct NavPath {
     pub points: Vec<Vector>,
     /// The goal could not be reached: the path ends as near it as the mesh allows.
     pub partial: bool,
+    /// The tiles of the polygons the path crosses (a rebuild of any of them
+    /// invalidates it).
+    pub tiles: Vec<(i32, i32)>,
 }
 
 /// A built navigation mesh.
@@ -396,7 +436,16 @@ fn divide(poly: &[Vector], axis: usize, at: f64) -> (Vec<Vector>, Vec<Vector>) {
     for i in 0..n {
         let j = (i + n - 1) % n;
         let (pi, pj) = (poly[i], poly[j]);
-        let (di, dj) = (coord(&pi) - at, coord(&pj) - at);
+        // A point within rounding of the line is on it (a face exactly on a
+        // cell boundary marks the cells on both sides: `nav_unreachable.ues`).
+        let snap = |d: f64| {
+            if d.abs() <= 1e-9 * at.abs().max(1.0) {
+                0.0
+            } else {
+                d
+            }
+        };
+        let (di, dj) = (snap(coord(&pi) - at), snap(coord(&pj) - at));
         if (di < 0.0 && dj > 0.0) || (di > 0.0 && dj < 0.0) {
             let t = dj / (dj - di);
             let cross = pj + (pi - pj) * t;
@@ -426,10 +475,14 @@ fn rasterize(hf: &mut Heightfield, settings: &NavMeshSettings, tri: &Triangle) {
     let max_x = tri.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
     let min_y = tri.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
     let max_y = tri.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
-    let x0 = ((min_x / cs).floor() as i32).max(hf.ox);
-    let x1 = ((max_x / cs).floor() as i32).min(hf.ox + hf.w - 1);
-    let y0 = ((min_y / cs).floor() as i32).max(hf.oy);
-    let y1 = ((max_y / cs).floor() as i32).min(hf.oy + hf.h - 1);
+    // A cell takes in its upper boundary, not its lower one (UE 5.8.4: a wall
+    // face at x = 380, a multiple of the 19 cm cell, blocks the cell below it,
+    // `nav_unreachable.ues`; one at y = 190 does not block the cell above it,
+    // `nav_corridor.ues`).
+    let x0 = (((min_x / cs - 1e-9).ceil() as i32) - 1).max(hf.ox);
+    let x1 = (((max_x / cs - 1e-9).ceil() as i32) - 1).min(hf.ox + hf.w - 1);
+    let y0 = (((min_y / cs - 1e-9).ceil() as i32) - 1).max(hf.oy);
+    let y1 = (((max_y / cs - 1e-9).ceil() as i32) - 1).min(hf.oy + hf.h - 1);
     if x0 > x1 || y0 > y1 {
         return;
     }
@@ -453,7 +506,7 @@ fn rasterize(hf: &mut Heightfield, settings: &NavMeshSettings, tri: &Triangle) {
             let zmin = cell.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
             let zmax = cell.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
             let smin = ((zmin - hf.bz) / ch + 1e-9).floor() as i32;
-            let smax = ((zmax - hf.bz) / ch - 1e-9).ceil() as i32;
+            let smax = ((zmax - hf.bz) / ch + 1e-9).floor() as i32;
             if smax < 0 || smin > hf.max_height {
                 continue;
             }
@@ -873,7 +926,7 @@ fn simplify(raw: &[Corner], max_error: f64) -> Vec<usize> {
             let mut c = start;
             while c != end {
                 let d = dist_to_segment(raw[c], pa, pb);
-                if d > best_d {
+                if d >= best_d && d > 0.0 {
                     best_d = d;
                     best = Some(c);
                 }
@@ -911,6 +964,34 @@ fn dist_to_segment(p: Corner, a: Corner, b: Corner) -> f64 {
 
 fn cross2(o: Vector, a: Vector, b: Vector) -> f64 {
     (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+}
+
+/// A convex polygon cut into triangles for its heights: each cut is the
+/// shortest (in plan) diagonal left, an even pair going through the higher
+/// corner (UE 5.8.4: `nav_ramp.ues`, S; `nav_rampfoot.ues`, B and C).
+fn cut_into_triangles(v: &[Vector]) -> Vec<[usize; 3]> {
+    let mut left: Vec<usize> = (0..v.len()).collect();
+    let mut tris = Vec::new();
+    while left.len() > 3 {
+        let n = left.len();
+        let key = |k: usize| {
+            let (a, c) = (v[left[(k + n - 1) % n]], v[left[(k + 1) % n]]);
+            let d = ((c.x - a.x).powi(2) + (c.y - a.y).powi(2)).sqrt();
+            (d, -a.z.max(c.z))
+        };
+        let mut best = 0;
+        for k in 1..n {
+            let (d, h) = key(k);
+            let (bd, bh) = key(best);
+            if d < bd - 1e-6 || (d < bd + 1e-6 && h < bh - 1e-9) {
+                best = k;
+            }
+        }
+        tris.push([left[(best + n - 1) % n], left[best], left[(best + 1) % n]]);
+        left.remove(best);
+    }
+    tris.push([left[0], left[1], left[2]]);
+    tris
 }
 
 /// Whether `p` is inside or on triangle `abc` (anticlockwise).
@@ -976,6 +1057,79 @@ fn triangulate(verts: &[Vector]) -> Vec<[usize; 3]> {
         }
     }
     tris
+}
+
+/// Joins each hole (clockwise) into the outline (anticlockwise) by a cut from
+/// the hole's leftmost corner to the nearest outline corner it can see, so the
+/// outline goes round the hole and back along the cut.
+fn bridge_holes(mut outline: Vec<Vector>, mut holes: Vec<Vec<Vector>>) -> Vec<Vector> {
+    let leftmost = |h: &[Vector]| {
+        (0..h.len())
+            .min_by(|&a, &b| {
+                (h[a].x, h[a].y)
+                    .partial_cmp(&(h[b].x, h[b].y))
+                    .unwrap_or(Ordering::Equal)
+            })
+            .unwrap_or(0)
+    };
+    holes.sort_by(|a, b| {
+        let (pa, pb) = (a[leftmost(a)], b[leftmost(b)]);
+        (pa.x, pa.y)
+            .partial_cmp(&(pb.x, pb.y))
+            .unwrap_or(Ordering::Equal)
+    });
+    for (hi, hole) in holes.iter().enumerate() {
+        let h = leftmost(hole);
+        let p = hole[h];
+        // Every edge the cut must not cross: the outline's and the other holes'.
+        let mut edges: Vec<(Vector, Vector)> = Vec::new();
+        for ring in std::iter::once(&outline).chain(holes.iter().skip(hi)) {
+            for k in 0..ring.len() {
+                edges.push((ring[k], ring[(k + 1) % ring.len()]));
+            }
+        }
+        let crosses = |a: Vector, b: Vector| {
+            edges.iter().any(|&(c, d)| {
+                let same = |u: Vector, v: Vector| u.x == v.x && u.y == v.y;
+                if same(a, c) || same(a, d) || same(b, c) || same(b, d) {
+                    return false;
+                }
+                let (d1, d2) = (cross2(a, b, c), cross2(a, b, d));
+                let (d3, d4) = (cross2(c, d, a), cross2(c, d, b));
+                ((d1 > 0.0) != (d2 > 0.0)) && ((d3 > 0.0) != (d4 > 0.0))
+            })
+        };
+        let n = outline.len();
+        let mut best: Option<(usize, f64)> = None;
+        for k in 0..n {
+            let o = outline[k];
+            // The cut must leave the outline corner into the region.
+            let (prev, next) = (outline[(k + n - 1) % n], outline[(k + 1) % n]);
+            let inside = if cross2(prev, o, next) >= 0.0 {
+                cross2(prev, o, p) >= 0.0 && cross2(o, next, p) >= 0.0
+            } else {
+                !(cross2(prev, o, p) < 0.0 && cross2(o, next, p) < 0.0)
+            };
+            if !inside || crosses(o, p) {
+                continue;
+            }
+            let d = (o.x - p.x).powi(2) + (o.y - p.y).powi(2);
+            if best.is_none_or(|(_, b)| d < b) {
+                best = Some((k, d));
+            }
+        }
+        let Some((k, _)) = best else {
+            continue;
+        };
+        let mut joined = Vec::with_capacity(n + hole.len() + 2);
+        joined.extend_from_slice(&outline[..=k]);
+        for j in 0..=hole.len() {
+            joined.push(hole[(h + j) % hole.len()]);
+        }
+        joined.extend_from_slice(&outline[k..]);
+        outline = joined;
+    }
+    outline
 }
 
 /// Merges triangles into convex polygons of up to `max_verts` corners, each time
@@ -1116,9 +1270,16 @@ impl NavMesh {
             .iter()
             .map(|s| s.cx >= cx0 && s.cx < cx1 && s.cy >= cy0 && s.cy < cy1)
             .collect();
-        retain(&mut field, &inside);
         let tile_cells = settings.tile_cells();
-        assign_regions(&mut field, tile_cells);
+        assign_regions(
+            &mut field,
+            (ox, oy, w),
+            tile_cells,
+            &inside,
+            settings.region_params(),
+        );
+        let keep: Vec<bool> = field.spans.iter().map(|s| s.region != NO_REGION).collect();
+        retain(&mut field, &keep);
 
         let to_world = |c: &Corner| {
             Vector::new(
@@ -1141,12 +1302,12 @@ impl NavMesh {
         for id in ids {
             let members = &region_members[&id];
             let tile = regions.tile_of(&field.spans[members[0]]);
+            // The outline anticlockwise and any holes clockwise, simplified and
+            // without repeated points.
+            let mut outline: Vec<Vector> = Vec::new();
+            let mut holes: Vec<Vec<Vector>> = Vec::new();
             for raw in regions.loops(members) {
-                if loop_area(&raw) >= 0 {
-                    continue;
-                }
                 let kept = simplify(&raw, settings.max_simplification_error);
-                // Anticlockwise, without repeated points.
                 let mut verts: Vec<Vector> =
                     kept.iter().rev().map(|&k| to_world(&raw[k])).collect();
                 verts.dedup_by(|a, b| a.x == b.x && a.y == b.y);
@@ -1159,15 +1320,35 @@ impl NavMesh {
                 if verts.len() < 3 {
                     continue;
                 }
-                let tris = triangulate(&verts);
-                let merged = merge_polys(&verts, tris.iter().map(|t| t.to_vec()).collect(), 6);
-                for p in merged {
-                    polys.push(NavPoly {
-                        verts: p.iter().map(|&k| verts[k]).collect(),
-                        tile,
-                        links: Vec::new(),
-                    });
+                if loop_area(&raw) < 0 {
+                    outline = verts;
+                } else {
+                    holes.push(verts);
                 }
+            }
+            if outline.len() < 3 {
+                continue;
+            }
+            let verts = bridge_holes(outline, holes);
+            // Triangles over the outline, with the corners a bridge repeats welded.
+            let weld: Vec<usize> = (0..verts.len())
+                .map(|k| {
+                    (0..k)
+                        .find(|&j| verts[j].x == verts[k].x && verts[j].y == verts[k].y)
+                        .unwrap_or(k)
+                })
+                .collect();
+            let tris: Vec<Vec<usize>> = triangulate(&verts)
+                .iter()
+                .map(|t| t.iter().map(|&k| weld[k]).collect())
+                .collect();
+            let merged = merge_polys(&verts, tris, 6);
+            for p in merged {
+                polys.push(NavPoly {
+                    verts: p.iter().map(|&k| verts[k]).collect(),
+                    tile,
+                    links: Vec::new(),
+                });
             }
         }
         polys.sort_by_key(|p| (p.tile.1, p.tile.0));
@@ -1219,10 +1400,18 @@ impl NavMesh {
                         }
                         let t = |p: Vector| ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len2;
                         let (tc, td) = (t(c), t(d));
-                        let lo = tc.min(td).max(0.0);
-                        let hi = tc.max(td).min(1.0);
+                        let mut lo = tc.min(td).max(0.0);
+                        let mut hi = tc.max(td).min(1.0);
                         if (hi - lo) * len2.sqrt() < 0.5 {
                             continue;
+                        }
+                        // A way into another tile covers the stretch of edge to
+                        // the nearest 255th of the edge (UE 5.8.4 turns a partial
+                        // path at 132/255 of a 988 cm tile edge, 511.44 cm, not
+                        // at the corner at 513: `nav_unreachable.ues`, `Part`).
+                        if q.tile != p.tile {
+                            lo = (lo * 255.0).round() / 255.0;
+                            hi = (hi * 255.0).round() / 255.0;
                         }
                         let pa = a + ab * lo;
                         let pb = a + ab * hi;
@@ -1255,12 +1444,13 @@ impl NavMesh {
 
     // ---- queries -------------------------------------------------------------
 
-    /// The mesh height under `(x, y)` on a polygon (its corners' plane, piece by piece).
+    /// The mesh height under `(x, y)` on a polygon: the plane of the triangle
+    /// it is over, the polygon cut by [`cut_into_triangles`].
     fn height_on(&self, poly: usize, x: f64, y: f64) -> f64 {
         let v = &self.polys[poly].verts;
         let p = Vector::new(x, y, 0.0);
-        for k in 1..v.len() - 1 {
-            let (a, b, c) = (v[0], v[k], v[k + 1]);
+        for [a, b, c] in cut_into_triangles(v) {
+            let (a, b, c) = (v[a], v[b], v[c]);
             if in_triangle(p, a, b, c) {
                 let area = cross2(a, b, c);
                 if area.abs() < 1e-12 {
@@ -1369,9 +1559,12 @@ impl NavMesh {
         } else {
             self.closest_point(last, end_pt).0
         };
+        let mut tiles: Vec<(i32, i32)> = corridor.iter().map(|&p| self.polys[p].tile).collect();
+        tiles.dedup();
         Some(NavPath {
             points: self.straighten(&corridor, start_pt, goal),
             partial: !reached,
+            tiles,
         })
     }
 
@@ -1581,49 +1774,173 @@ pub(crate) struct Navigation {
     pub min: Vector,
     pub max: Vector,
     pub mesh: Option<Arc<NavMesh>>,
+    /// The static collision the mesh was built from, by actor.
+    shapes: Vec<(ActorId, Vec<Triangle>)>,
+    /// The frame the collision was last compared with `shapes`.
+    checked: Option<u64>,
+    /// How many times the mesh has been rebuilt, and the tiles rebuilt last.
+    generation: u64,
+    rebuilt: Vec<(i32, i32)>,
+    /// A rebuild under way: the mesh it makes, its tiles, and the frame it is
+    /// done in.
+    pending: Option<PendingRebuild>,
+}
+
+/// A rebuilt mesh, the tiles rebuilt, and the frame it is used from.
+type PendingRebuild = (NavMesh, Vec<(i32, i32)>, u64);
+
+/// Frames from the one in which a change of the static collision is first
+/// seen to the one in which the rebuilt tiles are used. UE 5.8.4 builds them
+/// in the background, time-sliced: a wall destroyed between frames 30 and 31
+/// is gone from the mesh in frame 37 (`nav_rebuild.ues`, `A`), but a gate moved
+/// in over more tiles takes until frame 92 to 108, tile by tile (`B`).
+const REBUILD_FRAMES: u64 = 6;
+
+impl NavMesh {
+    /// The tiles a box (with `margin` round it) overlaps.
+    fn tiles_over(&self, lo: Vector, hi: Vector, margin: f64) -> Vec<(i32, i32)> {
+        let size = self.settings.tile_cells() as f64 * self.settings.cell_size;
+        let span = |a: f64, b: f64| {
+            ((a - margin) / size).floor() as i32..=((b + margin) / size - 1e-9).floor() as i32
+        };
+        let mut tiles = Vec::new();
+        for ty in span(lo.y, hi.y) {
+            for tx in span(lo.x, hi.x) {
+                tiles.push((tx, ty));
+            }
+        }
+        tiles
+    }
+
+    /// This mesh with the polygons of `tiles` replaced by those of `fresh`.
+    fn with_tiles(&self, fresh: &NavMesh, tiles: &[(i32, i32)]) -> NavMesh {
+        let mut polys: Vec<NavPoly> = self
+            .polys
+            .iter()
+            .filter(|p| !tiles.contains(&p.tile))
+            .chain(fresh.polys.iter().filter(|p| tiles.contains(&p.tile)))
+            .cloned()
+            .collect();
+        polys.sort_by_key(|p| (p.tile.1, p.tile.0));
+        let mut mesh = NavMesh {
+            settings: self.settings.clone(),
+            polys,
+        };
+        mesh.connect();
+        mesh
+    }
 }
 
 impl World {
     /// Gives the world a navmesh over the box `min`..`max`, built from its static
-    /// collision when a path or the mesh is first asked for, and not rebuilt
-    /// after that (scene files do not save it).
+    /// collision when a path or the mesh is first asked for (scene files do not
+    /// save it).
     pub fn set_navmesh(&mut self, settings: NavMeshSettings, min: Vector, max: Vector) {
         self.navigation = Some(Navigation {
             settings,
             min: Vector::new(min.x.min(max.x), min.y.min(max.y), min.z.min(max.z)),
             max: Vector::new(min.x.max(max.x), min.y.max(max.y), min.z.max(max.z)),
             mesh: None,
+            shapes: Vec::new(),
+            checked: None,
+            generation: 0,
+            rebuilt: Vec::new(),
+            pending: None,
         });
     }
 
     /// The world's navmesh, built now if it has not been yet; `None` without a
     /// `set_navmesh`.
+    ///
+    /// Once a frame the static collision is compared with what the mesh was
+    /// last built from; where an actor's has changed (spawned, destroyed or
+    /// moved), the tiles its old and new shapes touch, with the border of cells
+    /// a tile is built with, are built again (`RuntimeGeneration=Dynamic`), and
+    /// used [`REBUILD_FRAMES`] frames later.
     pub fn navmesh(&mut self) -> Option<Arc<NavMesh>> {
         let nav = self.navigation.as_ref()?;
-        if let Some(mesh) = &nav.mesh {
-            return Some(mesh.clone());
+        let frame = self.frame();
+        if nav.mesh.is_some() && nav.checked == Some(frame) {
+            return nav.mesh.clone();
         }
         let (settings, min, max) = (nav.settings.clone(), nav.min, nav.max);
-        let tris = self.static_collision();
-        let mesh = Arc::new(NavMesh::build(&settings, min, max, &tris));
-        if let Some(nav) = &mut self.navigation {
+        let shapes = self.static_collision();
+        let nav = self.navigation.as_mut()?;
+        nav.checked = Some(frame);
+        let Some(live) = nav.mesh.clone() else {
+            let tris: Vec<Triangle> = shapes.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+            let mesh = Arc::new(NavMesh::build(&settings, min, max, &tris));
+            nav.shapes = shapes;
             nav.mesh = Some(mesh.clone());
+            return Some(mesh);
+        };
+        if nav.shapes != shapes {
+            let changed: Vec<&Triangle> = shapes
+                .iter()
+                .filter(|s| !nav.shapes.contains(s))
+                .chain(nav.shapes.iter().filter(|s| !shapes.contains(s)))
+                .flat_map(|(_, t)| t.iter())
+                .collect();
+            let (mut lo, mut hi) = (changed[0][0], changed[0][0]);
+            for p in changed.iter().flat_map(|t| t.iter()) {
+                lo = Vector::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+                hi = Vector::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+            }
+            let margin = (settings.walkable_radius() + 3) as f64 * settings.cell_size;
+            let mut tiles = live.tiles_over(lo, hi, margin);
+            let tris: Vec<Triangle> = shapes.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+            let fresh = NavMesh::build(&settings, min, max, &tris);
+            // A rebuild under way takes the new change in, and its tiles.
+            if let Some((_, earlier, _)) = &nav.pending {
+                for t in earlier {
+                    if !tiles.contains(t) {
+                        tiles.push(*t);
+                    }
+                }
+            }
+            nav.pending = Some((
+                live.with_tiles(&fresh, &tiles),
+                tiles,
+                frame + REBUILD_FRAMES,
+            ));
+            nav.shapes = shapes;
         }
-        Some(mesh)
+        if nav
+            .pending
+            .as_ref()
+            .is_some_and(|(_, _, due)| *due <= frame)
+        {
+            if let Some((mesh, tiles, _)) = nav.pending.take() {
+                nav.generation += 1;
+                nav.rebuilt = tiles;
+                nav.mesh = Some(Arc::new(mesh));
+            }
+        }
+        nav.mesh.clone()
     }
 
-    /// The triangles of every blocking shape that can shape the navmesh: those of
-    /// actors that are not characters or simulated bodies (a character's capsule
-    /// does not affect navigation in UE 5.8.4, and an overlapping shape does not
-    /// either: `nav_actor_goal.ues`).
-    fn static_collision(&self) -> Vec<Triangle> {
-        let mut tris = Vec::new();
+    /// How many times the navmesh has been rebuilt, and the tiles rebuilt last
+    /// (after bringing the mesh up to date).
+    pub fn navmesh_changes(&mut self) -> (u64, Vec<(i32, i32)>) {
+        self.navmesh();
+        self.navigation
+            .as_ref()
+            .map_or((0, Vec::new()), |n| (n.generation, n.rebuilt.clone()))
+    }
+
+    /// The triangles of every blocking shape that can shape the navmesh, by
+    /// actor: those of actors that are not characters or simulated bodies (a
+    /// character's capsule does not affect navigation in UE 5.8.4, and an
+    /// overlapping shape does not either: `nav_actor_goal.ues`).
+    fn static_collision(&self) -> Vec<(ActorId, Vec<Triangle>)> {
+        let mut out = Vec::new();
         for id in self.actor_ids() {
             if self.component::<CharacterMovementComponent>(id).is_some()
                 || self.component::<RigidBodyComponent>(id).is_some()
             {
                 continue;
             }
+            let mut tris = Vec::new();
             for (shape, placed) in self.shapes(id) {
                 if shape.response != CollisionResponse::Block {
                     continue;
@@ -1632,8 +1949,11 @@ impl World {
                     tris.extend(shape_triangles(&shape.shape, &t));
                 }
             }
+            if !tris.is_empty() {
+                out.push((id, tris));
+            }
         }
-        tris
+        out
     }
 }
 
@@ -1642,78 +1962,409 @@ fn round(v: f64) -> String {
     format!("{}", r + 0.0)
 }
 
-/// Assigns each open span a region: connected spans of one tile, split until no
-/// region surrounds a hole.
-fn assign_regions(field: &mut OpenField, tile_cells: i32) {
+/// Region parameters, in cells (`MinRegionArea` and `MergeRegionSize` squared
+/// over the cell size).
+#[derive(Clone, Copy, Debug)]
+struct RegionParams {
+    min_area: usize,
+    merge_area: usize,
+}
+
+const BORDER_REGION: usize = usize::MAX - 1;
+
+/// Assigns each open span inside the bounds a region, tile by tile, by a
+/// watershed over the distance to the edge of the walkable area.
+///
+/// Each tile is partitioned on its own, and its distance field counts the
+/// tile's edge as an edge of the walkable area (UE 5.8.4's regions only match
+/// so: `nav_lwall.ues`, `nav_unreachable.ues`). Spans of the tile outside the
+/// bounds have no region but stop regions growing.
+fn assign_regions(
+    field: &mut OpenField,
+    grid: (i32, i32, i32),
+    tile_cells: i32,
+    inside: &[bool],
+    params: RegionParams,
+) {
+    let (ox, oy, w) = grid;
+    let n = field.spans.len();
+    for s in &mut field.spans {
+        s.region = NO_REGION;
+    }
     let tile = |s: &Open| (s.cx.div_euclid(tile_cells), s.cy.div_euclid(tile_cells));
-    // Spans are flooded by tile and by a "band" key a split can change.
-    let mut band = vec![0i32; field.spans.len()];
-    let mut next = 0usize;
-    let flood = |field: &mut OpenField, band: &[i32], members: &[usize], next: &mut usize| {
-        let set: HashMap<usize, ()> = members.iter().map(|&m| (m, ())).collect();
-        for &m in members {
-            field.spans[m].region = NO_REGION;
+    let mut tiles: Vec<(i32, i32)> = (0..n)
+        .filter(|&i| inside[i])
+        .map(|i| tile(&field.spans[i]))
+        .collect();
+    tiles.sort_unstable_by_key(|&(x, y)| (y, x));
+    tiles.dedup();
+    let h = field.columns.len() as i32 / w.max(1);
+    let mut local = vec![usize::MAX; n];
+    let mut next_id = 0usize;
+    for (tx, ty) in tiles {
+        let (x0, y0) = (tx * tile_cells, ty * tile_cells);
+        let (x1, y1) = (x0 + tile_cells, y0 + tile_cells);
+        // The tile's spans, in column order (rows of y, then x).
+        let mut idx = Vec::new();
+        for cy in y0.max(oy)..y1.min(oy + h) {
+            for cx in x0.max(ox)..x1.min(ox + w) {
+                let (a, e) = field.columns[((cy - oy) * w + (cx - ox)) as usize];
+                idx.extend(a..e);
+            }
         }
-        let mut made = Vec::new();
-        for &m in members {
-            if field.spans[m].region != NO_REGION {
+        for (k, &g) in idx.iter().enumerate() {
+            local[g] = k;
+        }
+        let links: Vec<[Option<usize>; 4]> = idx
+            .iter()
+            .map(|&g| {
+                field.spans[g]
+                    .links
+                    .map(|l| l.and_then(|j| (local[j] != usize::MAX).then_some(local[j])))
+            })
+            .collect();
+        let candidate: Vec<bool> = idx.iter().map(|&g| inside[g]).collect();
+        let regions = watershed(&links, &candidate, params);
+        // Local region ids to global ones, in order of first appearance.
+        let mut map: HashMap<usize, usize> = HashMap::new();
+        for (k, &g) in idx.iter().enumerate() {
+            let r = regions[k];
+            if candidate[k] && r != NO_REGION && r != BORDER_REGION {
+                let id = *map.entry(r).or_insert_with(|| {
+                    next_id += 1;
+                    next_id - 1
+                });
+                field.spans[g].region = id;
+            }
+        }
+        for &g in &idx {
+            local[g] = usize::MAX;
+        }
+    }
+}
+
+/// The chamfer distance (2 along a side, 3 diagonally) of each span from the
+/// edge of the walkable area, then smoothed by a 3 x 3 box blur.
+fn distance_field(links: &[[Option<usize>; 4]]) -> Vec<u16> {
+    let n = links.len();
+    let mut dist: Vec<u16> = links
+        .iter()
+        .map(|l| {
+            if l.iter().any(Option::is_none) {
+                0
+            } else {
+                u16::MAX
+            }
+        })
+        .collect();
+    let relax = |dist: &mut Vec<u16>, i: usize, j: usize, add: u16| {
+        let nd = dist[j].saturating_add(add);
+        if nd < dist[i] {
+            dist[i] = nd;
+        }
+    };
+    for i in 0..n {
+        if let Some(a) = links[i][0] {
+            relax(&mut dist, i, a, 2);
+            if let Some(c) = links[a][3] {
+                relax(&mut dist, i, c, 3);
+            }
+        }
+        if let Some(a) = links[i][3] {
+            relax(&mut dist, i, a, 2);
+            if let Some(c) = links[a][2] {
+                relax(&mut dist, i, c, 3);
+            }
+        }
+    }
+    for i in (0..n).rev() {
+        if let Some(a) = links[i][2] {
+            relax(&mut dist, i, a, 2);
+            if let Some(c) = links[a][1] {
+                relax(&mut dist, i, c, 3);
+            }
+        }
+        if let Some(a) = links[i][1] {
+            relax(&mut dist, i, a, 2);
+            if let Some(c) = links[a][0] {
+                relax(&mut dist, i, c, 3);
+            }
+        }
+    }
+    // Box blur, leaving the spans near the edge as they are; a missing
+    // neighbour counts as the span itself.
+    const BLUR_THRESHOLD: u16 = 2;
+    (0..n)
+        .map(|i| {
+            let d = dist[i];
+            if d <= BLUR_THRESHOLD {
+                return d;
+            }
+            let mut sum = d as u32;
+            for dir in 0..4 {
+                match links[i][dir] {
+                    Some(a) => {
+                        sum += dist[a] as u32;
+                        sum += links[a][(dir + 1) % 4].map_or(d, |c| dist[c]) as u32;
+                    }
+                    None => sum += 2 * d as u32,
+                }
+            }
+            ((sum + 5) / 9) as u16
+        })
+        .collect()
+}
+
+/// The order spans and directions are visited in while regions grow: spans
+/// from the last (highest y, then x) back, directions from +x, so a tie goes the
+/// way it does in UE 5.8.4 (`nav_concave.ues`: the U's two regions meet left of
+/// its middle).
+const GROW_DIRS: [usize; 4] = [2, 3, 0, 1];
+
+/// Partitions a tile's spans into regions by a watershed: regions start at the
+/// spans furthest from the edge and grow outwards level by level (two distance
+/// units at a time, down to 2), a new region starting wherever a level reaches
+/// spans no region has grown into; what is left joins the nearest region, or
+/// starts one of its own. Each level grows the regions first and then starts
+/// new ones, before dropping to the next (UE 5.8.4: `nav_holes.ues`,
+/// `nav_regions.ues`).
+fn watershed(links: &[[Option<usize>; 4]], candidate: &[bool], params: RegionParams) -> Vec<usize> {
+    let n = links.len();
+    let dist = distance_field(links);
+    let mut region: Vec<usize> = candidate
+        .iter()
+        .map(|&c| if c { NO_REGION } else { BORDER_REGION })
+        .collect();
+    let mut cost = vec![0u16; n];
+    let order: Vec<usize> = (0..n).rev().collect();
+    let max_dist = (0..n)
+        .filter(|&i| candidate[i])
+        .map(|i| dist[i])
+        .max()
+        .unwrap_or(0);
+    let mut next = 0usize;
+    let mut level = (max_dist + 1) & !1;
+    while level > 0 {
+        grow(links, &dist, &order, &mut region, &mut cost, level, 8);
+        start_regions(
+            links,
+            &dist,
+            &order,
+            &mut region,
+            &mut cost,
+            level,
+            &mut next,
+        );
+        level = level.saturating_sub(2);
+    }
+    // Spans no region reached (cut off by the edge) start regions of their own.
+    grow(links, &dist, &order, &mut region, &mut cost, 0, 0);
+    start_regions(links, &dist, &order, &mut region, &mut cost, 0, &mut next);
+    grow(links, &dist, &order, &mut region, &mut cost, 0, 0);
+    merge_small_regions(links, &mut region, next, params);
+    region
+}
+
+fn is_region(r: usize) -> bool {
+    r != NO_REGION && r != BORDER_REGION
+}
+
+/// Grows regions into the free spans at or above `level`, a span at a time
+/// from the neighbour reached by the shortest growth, `max_iter` times (or
+/// until nothing changes, for 0).
+fn grow(
+    links: &[[Option<usize>; 4]],
+    dist: &[u16],
+    order: &[usize],
+    region: &mut [usize],
+    cost: &mut [u16],
+    level: u16,
+    max_iter: usize,
+) {
+    let mut todo: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&i| region[i] == NO_REGION && dist[i] >= level)
+        .collect();
+    let mut iter = 0;
+    loop {
+        let mut changes = Vec::new();
+        for &i in &todo {
+            let mut best = (NO_REGION, u16::MAX);
+            for l in GROW_DIRS.iter().filter_map(|&d| links[i][d]) {
+                if is_region(region[l]) && cost[l].saturating_add(2) < best.1 {
+                    best = (region[l], cost[l] + 2);
+                }
+            }
+            if best.0 != NO_REGION {
+                changes.push((i, best.0, best.1));
+            }
+        }
+        if changes.is_empty() {
+            break;
+        }
+        for &(i, r, c) in &changes {
+            region[i] = r;
+            cost[i] = c;
+        }
+        todo.retain(|&i| region[i] == NO_REGION);
+        iter += 1;
+        if max_iter > 0 && iter >= max_iter {
+            break;
+        }
+    }
+}
+
+/// Starts a region at each free span at or above `level`, flooding the free
+/// spans down to two below it that it reaches without touching (even
+/// diagonally) another region.
+fn start_regions(
+    links: &[[Option<usize>; 4]],
+    dist: &[u16],
+    order: &[usize],
+    region: &mut [usize],
+    cost: &mut [u16],
+    level: u16,
+    next: &mut usize,
+) {
+    let low = level.saturating_sub(2);
+    for &seed in order {
+        if region[seed] != NO_REGION || dist[seed] < level {
+            continue;
+        }
+        let id = *next;
+        region[seed] = id;
+        cost[seed] = 0;
+        let mut stack = vec![seed];
+        let mut count = 0;
+        while let Some(i) = stack.pop() {
+            let beside_other = (0..4).any(|d| {
+                links[i][d].is_some_and(|a| {
+                    let other = |r: usize| is_region(r) && r != id;
+                    other(region[a]) || links[a][(d + 1) % 4].is_some_and(|c| other(region[c]))
+                })
+            });
+            if beside_other {
+                region[i] = NO_REGION;
                 continue;
             }
-            let id = *next;
-            *next += 1;
-            made.push(id);
-            field.spans[m].region = id;
-            let mut stack = vec![m];
-            while let Some(i) = stack.pop() {
-                for d in 0..4 {
-                    let Some(j) = field.spans[i].links[d] else {
-                        continue;
-                    };
-                    if set.contains_key(&j)
-                        && field.spans[j].region == NO_REGION
-                        && tile(&field.spans[j]) == tile(&field.spans[i])
-                        && band[j] == band[i]
-                    {
-                        field.spans[j].region = id;
-                        stack.push(j);
-                    }
+            count += 1;
+            for a in GROW_DIRS.iter().filter_map(|&d| links[i][d]) {
+                if region[a] == NO_REGION && dist[a] >= low {
+                    region[a] = id;
+                    cost[a] = 0;
+                    stack.push(a);
                 }
             }
         }
-        made
-    };
-    let all: Vec<usize> = (0..field.spans.len()).collect();
-    let mut pending = flood(field, &band, &all, &mut next);
-    let mut splits = 0;
-    while let Some(id) = pending.pop() {
-        let members: Vec<usize> = (0..field.spans.len())
-            .filter(|&i| field.spans[i].region == id)
-            .collect();
-        if members.is_empty() {
+        if count > 0 {
+            *next += 1;
+        }
+    }
+}
+
+/// Removes regions (with those they touch) smaller than `min_area` that do not
+/// reach the tile's edge, and merges regions smaller than `merge_area` into
+/// their smallest neighbour.
+fn merge_small_regions(
+    links: &[[Option<usize>; 4]],
+    region: &mut [usize],
+    count: usize,
+    params: RegionParams,
+) {
+    let real = |r: usize| r != NO_REGION && r != BORDER_REGION;
+    let mut size = vec![0usize; count];
+    let mut touches_edge = vec![false; count];
+    let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for i in 0..region.len() {
+        let r = region[i];
+        if !real(r) {
             continue;
         }
-        let regions = Regions { field, tile_cells };
-        let hole = regions
-            .loops(&members)
-            .into_iter()
-            .find(|l| loop_area(l) > 0);
-        let Some(hole) = hole else {
-            continue;
-        };
-        splits += 1;
-        if splits > 100_000 {
-            break;
-        }
-        let ymin = hole.iter().map(|c| c.y).min().unwrap_or(0);
-        let ymax = hole.iter().map(|c| c.y).max().unwrap_or(0);
-        let split = ymin + (ymax - ymin) / 2;
-        let fresh = band.iter().copied().max().unwrap_or(0) + 1;
-        for &m in &members {
-            if field.spans[m].cy >= split {
-                band[m] = fresh;
+        size[r] += 1;
+        for l in &links[i] {
+            match l.map(|j| region[j]) {
+                Some(BORDER_REGION) => touches_edge[r] = true,
+                Some(o) if real(o) && o != r && !neighbours[r].contains(&o) => {
+                    neighbours[r].push(o);
+                }
+                _ => {}
             }
         }
-        pending.extend(flood(field, &band, &members, &mut next));
+    }
+    // Small islands of regions away from the tile's edge go.
+    let mut removed = vec![false; count];
+    let mut seen = vec![false; count];
+    for r in 0..count {
+        if seen[r] || size[r] == 0 {
+            continue;
+        }
+        let mut group = vec![r];
+        seen[r] = true;
+        let mut k = 0;
+        while k < group.len() {
+            for &o in &neighbours[group[k]] {
+                if !seen[o] {
+                    seen[o] = true;
+                    group.push(o);
+                }
+            }
+            k += 1;
+        }
+        let area: usize = group.iter().map(|&g| size[g]).sum();
+        if area < params.min_area && !group.iter().any(|&g| touches_edge[g]) {
+            for &g in &group {
+                removed[g] = true;
+            }
+        }
+    }
+    // Small regions merge into a neighbour, smallest neighbour first.
+    let mut target: Vec<usize> = (0..count).collect();
+    let find = |target: &Vec<usize>, mut r: usize| {
+        while target[r] != r {
+            r = target[r];
+        }
+        r
+    };
+    loop {
+        let mut merged = false;
+        for r in 0..count {
+            if target[r] != r || removed[r] || size[r] == 0 || size[r] >= params.merge_area {
+                continue;
+            }
+            let mut best: Option<usize> = None;
+            for &o in &neighbours[r] {
+                let o = find(&target, o);
+                if o == r || removed[o] {
+                    continue;
+                }
+                if best.is_none_or(|b| size[o] < size[b]) {
+                    best = Some(o);
+                }
+            }
+            let Some(into) = best else { continue };
+            target[r] = into;
+            size[into] += size[r];
+            let moved = std::mem::take(&mut neighbours[r]);
+            for o in moved {
+                if !neighbours[into].contains(&o) {
+                    neighbours[into].push(o);
+                }
+            }
+            merged = true;
+        }
+        if !merged {
+            break;
+        }
+    }
+    for r in region.iter_mut() {
+        if real(*r) {
+            *r = if removed[*r] {
+                NO_REGION
+            } else {
+                find(&target, *r)
+            };
+        }
     }
 }
 
@@ -1760,7 +2411,7 @@ mod tests {
         let s = settings();
         assert_eq!(s.walkable_radius(), 2);
         assert_eq!(s.walkable_height(), 18);
-        assert_eq!(s.walkable_climb(), 3);
+        assert_eq!(s.walkable_climb(), 4);
         assert_eq!(s.tile_cells(), 52);
         let mut t = NavMeshSettings::default();
         assert!(t.set("AgentRadius", 50.0) && t.agent_radius == 50.0);
@@ -2014,6 +2665,182 @@ mod tests {
             .expect("path");
         assert_eq!(path.points.len(), 2, "{:?}", path.points);
         assert_eq!(path.points[0], Vector::new(-1000.0, -500.0, 10.0));
+    }
+
+    /// The corners of a tile's polygons, each polygon's from its lowest
+    /// (x, y), in cm.
+    fn tile_polys(mesh: &NavMesh, tile: (i32, i32)) -> Vec<Vec<(i64, i64)>> {
+        let mut polys: Vec<Vec<(i64, i64)>> = mesh
+            .polys
+            .iter()
+            .filter(|p| p.tile == tile)
+            .map(|p| {
+                let mut v: Vec<(i64, i64)> = p
+                    .verts
+                    .iter()
+                    .map(|v| (v.x.round() as i64, v.y.round() as i64))
+                    .collect();
+                let k = (0..v.len()).min_by_key(|&k| v[k]).unwrap_or(0);
+                v.rotate_left(k);
+                v
+            })
+            .collect();
+        polys.sort();
+        polys
+    }
+
+    #[test]
+    fn regions_are_a_watershed_over_each_tiles_distance_to_its_edges() {
+        // UE 5.8.4 (`nav_lwall.ues`): the tile left of the L's long arm and
+        // under its short one is three regions, cut at y = -589 and from
+        // (-323, -551) up to (-342, 0), and so six polygons.
+        let mut tris = floor(2000.0);
+        tris.extend(block(
+            Vector::new(0.0, -1000.0, 100.0),
+            Vector::new(20.0, 400.0, 100.0),
+            0.0,
+        ));
+        tris.extend(block(
+            Vector::new(-210.0, -620.0, 100.0),
+            Vector::new(190.0, 20.0, 100.0),
+            0.0,
+        ));
+        let mesh = build(&tris, 2000.0);
+        let expected: Vec<Vec<(i64, i64)>> = vec![
+            vec![(-988, -988), (-76, -988), (-437, -684), (-988, -589)],
+            vec![(-988, -589), (-437, -684), (-456, -589)],
+            vec![
+                (-988, -589),
+                (-456, -589),
+                (-437, -551),
+                (-342, 0),
+                (-988, 0),
+            ],
+            vec![(-437, -684), (-76, -988), (-76, -684)],
+            vec![(-437, -551), (-323, -551), (-342, 0)],
+            vec![(-342, 0), (-323, -551), (0, -551), (0, 0)],
+        ];
+        let mut expected = expected;
+        expected.sort();
+        assert_eq!(tile_polys(&mesh, (-1, -1)), expected);
+    }
+
+    #[test]
+    fn a_hole_inside_a_tile_is_bridged_into_its_region() {
+        let mut tris = floor(2000.0);
+        // 100 cm tall: too low to have mesh inside, as a 200 cm box does.
+        tris.extend(block(
+            Vector::new(-500.0, -500.0, 50.0),
+            Vector::new(120.0, 120.0, 50.0),
+            0.0,
+        ));
+        let mesh = build(&tris, 2000.0);
+        // No floor polygon covers the cube (its top, at 110, is mesh).
+        for p in [(-500.0, -500.0), (-380.0, -500.0), (-500.0, -620.0)] {
+            let hit = mesh.find_nearest(Vector::new(p.0, p.1, 10.0));
+            assert!(
+                hit.is_none_or(|(_, q)| q.z > 100.0 || (q.x, q.y) != p),
+                "{p:?}"
+            );
+        }
+        // The floor round it is whole: a path goes round the cube.
+        let path = mesh
+            .find_path(
+                Vector::new(-900.0, -500.0, 0.0),
+                Vector::new(-100.0, -500.0, 0.0),
+                false,
+            )
+            .expect("path");
+        assert!(path.points.len() >= 3, "{:?}", path.points);
+        assert_eq!(path.tiles, vec![(-1, -1)]);
+    }
+
+    #[test]
+    fn a_polygon_is_cut_through_its_higher_corner_where_both_diagonals_are_even() {
+        // UE 5.8.4's polygons beside a step (`nav_ramp.ues`), with S's path
+        // ends 15.83 cm high in both.
+        let v = |x: f64, y: f64, z: f64| Vector::new(x, y, z);
+        for (corners, at) in [
+            (
+                [
+                    v(0.0, -988.0, 30.0),
+                    v(0.0, -1957.0, 10.0),
+                    v(-988.0, -1957.0, 10.0),
+                    v(-988.0, -988.0, 10.0),
+                ],
+                (-700.0, -1000.0),
+            ),
+            (
+                [
+                    v(988.0, -988.0, 10.0),
+                    v(988.0, -1957.0, 10.0),
+                    v(0.0, -1957.0, 10.0),
+                    v(0.0, -988.0, 30.0),
+                ],
+                (700.0, -1000.0),
+            ),
+        ] {
+            for turn in 0..4 {
+                let mut verts = corners.to_vec();
+                verts.rotate_left(turn);
+                verts.reverse();
+                let mesh = NavMesh {
+                    polys: vec![NavPoly {
+                        verts,
+                        links: Vec::new(),
+                        tile: (0, 0),
+                    }],
+                    settings: NavMeshSettings::default(),
+                };
+                let z = mesh.height_on(0, at.0, at.1);
+                assert!((z - 15.83).abs() < 0.01, "{z}");
+            }
+        }
+    }
+
+    #[test]
+    fn ways_into_another_tile_are_cut_to_255ths_of_the_edge() {
+        // UE 5.8.4 (`nav_unreachable.ues`, `Part`): a path turns at 132/255 of a
+        // 988 cm tile edge (511.44 cm), not at the corner at 513 cm.
+        let v = |x: f64, y: f64| Vector::new(x, y, 10.0);
+        let poly = |verts: Vec<Vector>, tile| NavPoly {
+            verts,
+            tile,
+            links: Vec::new(),
+        };
+        let mut mesh = NavMesh {
+            settings: settings(),
+            polys: vec![
+                poly(
+                    vec![
+                        v(0.0, -1100.0),
+                        v(988.0, -1100.0),
+                        v(988.0, -988.0),
+                        v(0.0, -988.0),
+                    ],
+                    (0, -2),
+                ),
+                poly(
+                    vec![
+                        v(513.0, -988.0),
+                        v(988.0, -988.0),
+                        v(988.0, -500.0),
+                        v(532.0, -500.0),
+                    ],
+                    (0, -1),
+                ),
+            ],
+        };
+        mesh.connect();
+        let link = mesh.polys[0].links[0];
+        let xs = (link.a.x.min(link.b.x), link.a.x.max(link.b.x));
+        assert!((xs.0 - 988.0 * 132.0 / 255.0).abs() < 1e-9, "{xs:?}");
+        assert_eq!(xs.1, 988.0);
+        // Within a tile, the stretch is exact.
+        mesh.polys[1].tile = (0, -2);
+        mesh.connect();
+        let link = mesh.polys[0].links[0];
+        assert_eq!(link.a.x.min(link.b.x), 513.0);
     }
 
     #[test]
