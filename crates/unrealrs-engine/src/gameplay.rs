@@ -387,10 +387,14 @@ pub struct ProjectileMovementComponent {
     /// Without it a ball with sideways speed would skim along a floor for ever.
     pub friction: f64,
     /// Scale friction by the angle of impact, more for head-on hits and less
-    /// for glancing ones (`bBounceAngleAffectsFriction`, documented).
+    /// for glancing ones (`bBounceAngleAffectsFriction`, documented): a bounce
+    /// then takes `friction` times the speed into the surface off the speed
+    /// along it, never more than `friction` of it (see `bounce`).
     pub bounce_angle_affects_friction: bool,
     /// With `bounce_angle_affects_friction`, at least this fraction of
-    /// `friction` is applied (`MinFrictionFraction`, documented).
+    /// `friction` is applied (`MinFrictionFraction`, documented; UE 5.8.4's
+    /// default is 0). A slide then also keeps only `1 - friction *
+    /// min_friction_fraction` of its speed each frame.
     pub min_friction_fraction: f64,
     /// Below this speed (cm/s) after a bounce the projectile stops simulating
     /// (`BounceVelocityStopSimulatingThreshold`; UE 5.8.4 uses 5).
@@ -473,11 +477,17 @@ impl ProjectileMovementComponent {
         let downhill = Vector::new(0.0, 0.0, gravity) - n * (gravity * n.z);
         let pulled = along + downhill * dt;
         let speed = pulled.size();
-        let next = if speed > 0.0 {
+        let mut next = if speed > 0.0 {
             pulled * ((speed - self.friction * pressing * dt).max(0.0) / speed)
         } else {
             pulled
         };
+        // Observed on a level floor (`projectile_slope_opts.ues` `O0_AM5`: each
+        // frame's speed is (v - 3.267) × 0.9); on slopes Unreal does it only in
+        // some frames (`O10_AM5`, `O30_AM5`), which is not modelled.
+        if self.bounce_angle_affects_friction {
+            next = next * (1.0 - self.friction * self.min_friction_fraction).clamp(0.0, 1.0);
+        }
         if next.size() < self.bounce_stop_speed {
             self.stop(owner, world);
         } else {
@@ -493,10 +503,13 @@ impl ProjectileMovementComponent {
     /// that even with no speed into the surface, so a ball resting 0.01 cm above
     /// a floor and pushed along it loses 20% at once (UE 5.8.4,
     /// `projectile_settle.ues` lane S100). With `by_impact` (a sliding
-    /// projectile meeting something), it loses `friction` times the speed
-    /// into the surface instead, never more than all of it (UE 5.8.4,
+    /// projectile meeting something) or `bounce_angle_affects_friction`, it
+    /// loses `friction` times the speed into the surface instead, never more
+    /// than `friction` of itself, and with the latter never less than
+    /// `friction * min_friction_fraction` of itself (UE 5.8.4,
     /// `projectile_slope_edges.ues`: a ball sliding down a 30° slope onto the
-    /// floor at its foot at 462 cm/s along x and 267 down leaves at 408.8 along x).
+    /// floor at its foot at 462 cm/s along x and 267 down leaves at 408.8 along x;
+    /// `projectile_slope_opts.ues` lanes `*_AF*`, `*_AM*`).
     fn bounce(&self, incoming: Vector, normal: Vector, by_impact: bool) -> Vector {
         let into = incoming.dot(normal);
         if into > 0.0 {
@@ -505,12 +518,18 @@ impl ProjectileMovementComponent {
         let along_normal = normal * into;
         let along_surface = incoming - along_normal;
         let speed = along_surface.size();
-        let kept = if by_impact {
-            if speed > 0.0 {
-                1.0 - self.friction * -into / speed
+        let kept = if by_impact || self.bounce_angle_affects_friction {
+            let share = if speed > 0.0 {
+                (-into / speed).min(1.0)
             } else {
-                0.0
-            }
+                1.0
+            };
+            let share = if self.bounce_angle_affects_friction {
+                share.max(self.min_friction_fraction)
+            } else {
+                share
+            };
+            1.0 - self.friction * share
         } else {
             1.0 - self.friction
         };

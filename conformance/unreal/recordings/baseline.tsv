@@ -90,7 +90,8 @@ probe/perch_height	0.0791	1
 probe/press_floor_hits	0.0001	23
 probe/projectile_settle	0.0001	0
 probe/projectile_slide	0.0001	0
-probe/projectile_slope_edges	162.4188	10
+probe/projectile_slope_edges	162.4188	3
+probe/projectile_slope_opts	44.3696	40
 probe/projectile_slope	0.1274	0
 probe/push_drop	31.3641	0
 probe/push_props	1466.0071	43

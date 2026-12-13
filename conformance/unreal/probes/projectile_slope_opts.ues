@@ -1,0 +1,47 @@
+# Probe: projectile settings on box slopes (falling toward +x): lanes O<deg>_<lane>, 100 cm apart in y,
+# radius 10, dropped from 40 cm above the face with bounce=0.3 unless said:
+#  AF / AF6  bBounceAngleAffectsFriction=true, Friction 0.2 / 0.6
+#  AM0 / AM5  bBounceAngleAffectsFriction=true, MinFrictionFraction 0 / 0.5
+#  T20 / T100  BounceVelocityStopSimulatingThreshold 20 / 100
+#  K0 / K8  bounce=0 / 0.8 (dropped from 40)     G5  ProjectileGravityScale 0.5 (gravity=0.5)
+# On the level floor (O0_*) every lane also moves 100 cm/s along +x.
+#  AFR  bBounceAngleAffectsFriction=true left 0.05 cm above the face at rest
+#  AFS  bBounceAngleAffectsFriction=true 0.05 cm above the face moving 150 cm/s across (+y)
+set kill_z=-6000
+spawn Actor S0 loc=0,500,0 box=1500,600,10 rot=0,0,0 collision=block
+spawn Actor O0_AF loc=-1300,0,60 radius=10 collision=block vel=100,0,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor O0_AF6 loc=-1300,100,60 radius=10 collision=block vel=100,0,0 bounce=0.3 bBounceAngleAffectsFriction=true Friction=0.6
+spawn Actor O0_AM0 loc=-1300,200,60 radius=10 collision=block vel=100,0,0 bounce=0.3 bBounceAngleAffectsFriction=true MinFrictionFraction=0
+spawn Actor O0_AM5 loc=-1300,300,60 radius=10 collision=block vel=100,0,0 bounce=0.3 bBounceAngleAffectsFriction=true MinFrictionFraction=0.5
+spawn Actor O0_T20 loc=-1300,400,60 radius=10 collision=block vel=100,0,0 bounce=0.3 BounceVelocityStopSimulatingThreshold=20
+spawn Actor O0_T100 loc=-1300,500,60 radius=10 collision=block vel=100,0,0 bounce=0.3 BounceVelocityStopSimulatingThreshold=100
+spawn Actor O0_K0 loc=-1300,600,60 radius=10 collision=block vel=100,0,0 bounce=0
+spawn Actor O0_K8 loc=-1300,700,60 radius=10 collision=block vel=100,0,0 bounce=0.8
+spawn Actor O0_G5 loc=-1300,800,60 radius=10 collision=block vel=100,0,0 bounce=0.3 gravity=0.5
+spawn Actor O0_AFR loc=-1300,900,20.05 radius=10 collision=block vel=100,0,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor O0_AFS loc=-1300,1000,20.05 radius=10 collision=block vel=100,150,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor S10 loc=0,1900,0 box=1500,600,10 rot=-10,0,0 collision=block
+spawn Actor O10_AF loc=-1269.8312,1400,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor O10_AF6 loc=-1269.8312,1500,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true Friction=0.6
+spawn Actor O10_AM0 loc=-1269.8312,1600,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true MinFrictionFraction=0
+spawn Actor O10_AM5 loc=-1269.8312,1700,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true MinFrictionFraction=0.5
+spawn Actor O10_T20 loc=-1269.8312,1800,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 BounceVelocityStopSimulatingThreshold=20
+spawn Actor O10_T100 loc=-1269.8312,1900,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 BounceVelocityStopSimulatingThreshold=100
+spawn Actor O10_K0 loc=-1269.8312,2000,284.8311 radius=10 collision=block vel=0,0,0 bounce=0
+spawn Actor O10_K8 loc=-1269.8312,2100,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.8
+spawn Actor O10_G5 loc=-1269.8312,2200,284.8311 radius=10 collision=block vel=0,0,0 bounce=0.3 gravity=0.5
+spawn Actor O10_AFR loc=-1276.7684,2300,245.488 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor O10_AFS loc=-1276.7684,2400,245.488 radius=10 collision=block vel=0,150,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor S30 loc=0,3300,0 box=1500,600,10 rot=-30,0,0 collision=block
+spawn Actor O30_AF loc=-1095.833,2800,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor O30_AF6 loc=-1095.833,2900,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true Friction=0.6
+spawn Actor O30_AM0 loc=-1095.833,3000,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true MinFrictionFraction=0
+spawn Actor O30_AM5 loc=-1095.833,3100,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true MinFrictionFraction=0.5
+spawn Actor O30_T20 loc=-1095.833,3200,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 BounceVelocityStopSimulatingThreshold=20
+spawn Actor O30_T100 loc=-1095.833,3300,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 BounceVelocityStopSimulatingThreshold=100
+spawn Actor O30_K0 loc=-1095.833,3400,701.9615 radius=10 collision=block vel=0,0,0 bounce=0
+spawn Actor O30_K8 loc=-1095.833,3500,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.8
+spawn Actor O30_G5 loc=-1095.833,3600,701.9615 radius=10 collision=block vel=0,0,0 bounce=0.3 gravity=0.5
+spawn Actor O30_AFR loc=-1115.808,3700,667.3638 radius=10 collision=block vel=0,0,0 bounce=0.3 bBounceAngleAffectsFriction=true
+spawn Actor O30_AFS loc=-1115.808,3800,667.3638 radius=10 collision=block vel=0,150,0 bounce=0.3 bBounceAngleAffectsFriction=true
+run 150

@@ -645,7 +645,10 @@ fn a_ball_sliding_off_the_end_of_a_slope_falls_freely() {
     for _ in 0..120 {
         s.world.tick(DT);
     }
-    let movement = s.world.component::<ProjectileMovementComponent>(id).unwrap();
+    let movement = s
+        .world
+        .component::<ProjectileMovementComponent>(id)
+        .unwrap();
     assert!(!movement.stopped);
     assert!(s.world.location(id).z < -200.0);
 }
