@@ -175,6 +175,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 		PollConstraints();
 		PollAI();
 		PollGAS();
+		PollAnim();
 		RecordFrame();
 		LogMotion();
 		// Log when a navmesh rebuild (after a `destroy` or `move`) starts and ends.
@@ -285,6 +286,12 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 	if (bGAS)
 	{
 		return bGASOk;
+	}
+	bool bAnim = false;
+	const bool bAnimOk = AnimCommand(Tokens, bAnim);
+	if (bAnim)
+	{
+		return bAnimOk;
 	}
 	bool bFramework = false;
 	const bool bFrameworkOk = FrameworkCommand(Tokens, bFramework);
@@ -573,6 +580,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	FString ObjectType;
 	TArray<TPair<FString, FString>> MovementProps;
 	TArray<TPair<FString, FString>> PawnProps;
+	TArray<TPair<FString, FString>> AnimProps;
 	TArray<TPair<FString, FString>> VolumeProps;
 	TArray<TPair<FString, FString>> NavShapeProps;
 	TArray<TPair<FString, FString>> ProjectileProps;
@@ -622,6 +630,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("object")) { ObjectType = Value; }
 		else if (Key == TEXT("bDynamicObstacle") || Key == TEXT("AreaClassOverride")) { NavShapeProps.Emplace(Key, Value); }
 		else if (Key == TEXT("bCanBeDamaged")) { bDamageable = Value == TEXT("true"); bOk = bDamageable || Value == TEXT("false"); }
+		else if (IsAnimSpawnKey(Key)) { AnimProps.Emplace(Key, Value); }
 		else if (IsPawnProperty(Key)) { PawnProps.Emplace(Key, Value); }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key) ||
 			FindFProperty<FBoolProperty>(APawn::StaticClass(), *Key))
@@ -679,7 +688,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: angvel=, mass=, friction=, restitution=, damping= and angdamping= need physics=true"));
 		return false;
 	}
-	if ((MovementProps.Num() > 0 || PawnProps.Num() > 0 || bAI || bPlayer) && !(Class == TEXT("Pawn") && bHasWalk))
+	if ((MovementProps.Num() > 0 || PawnProps.Num() > 0 || AnimProps.Num() > 0 || bAI || bPlayer) && !(Class == TEXT("Pawn") && bHasWalk))
 	{
 		UE_LOG(LogUnrealRs, Error, TEXT("spawn: movement properties need a walking Pawn"));
 		return false;
@@ -761,6 +770,10 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		if (Movement->MovementMode == MOVE_None)
 		{
 			UE_LOG(LogUnrealRs, Error, TEXT("spawn: '%s' has no movement mode, so it would never move"), *Name);
+			return false;
+		}
+		if (AnimProps.Num() > 0 && !SetupAnim(Name, Character, AnimProps))
+		{
 			return false;
 		}
 		// Input must be applied before the movement component consumes it.

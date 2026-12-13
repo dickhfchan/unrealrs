@@ -239,6 +239,16 @@ private:
 	TMap<FString, UClass*> NavAreas;
 	TMap<FString, UClass*> NavFilters;
 
+	/** Animation (SceneRecorderAnim.cpp): animseq, animkey, animnotify, montage, section,
+	 * playmontage, stopmontage, jumpsection, nextsection, montagerate and rootmotion;
+	 * bHandled is set for those commands. */
+	bool AnimCommand(const TArray<FString>& Tokens, bool& bHandled);
+	/** anim= and RootMotionMode= on a spawned character. */
+	static bool IsAnimSpawnKey(const FString& Key);
+	bool SetupAnim(const FString& Name, ACharacter* Character, const TArray<TPair<FString, FString>>& Props);
+	/** Logs the montages playing and the root motion sources (LogUnrealRsAnim). */
+	void PollAnim();
+
 	/** focus, clearfocus, perception, noise, blackboard, tree, runtree and bbset
 	 * (SceneRecorderAI.cpp); bHandled is set for those commands. */
 	bool AICommand(const FString& Line, const TArray<FString>& Tokens, bool& bHandled);
