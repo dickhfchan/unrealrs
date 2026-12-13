@@ -176,7 +176,34 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 - `impulse <Actor> x,y,z [velchange=true]` and `radialimpulse <Actor> origin=x,y,z radius= strength=
   [falloff=linear|constant] [velchange=true]` call `AddImpulse` / `AddRadialImpulse` on a character's
   movement component, or on a simulated actor's root shape.
-- `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
+- `gamemode GameMode [pawn=Pawn] [delayedstart=true]` makes `record.sh` replay the scene in
+  `/Engine/Maps/Entry` under `AConformanceMatchGameMode` (`ConformanceFramework.h`,
+  `SceneRecorderFramework.cpp`), a stock `AGameMode` whose default pawn is `AConformancePawn` (a
+  pawn with a scene component for its root, unrealrs's `Pawn`). In `InitGame`, before the player
+  logs in, it removes the map's player starts and spawns the scene's (`spawn PlayerStart <Name>
+  [loc=] [rot=] [PlayerStartTag=]` before the first `run`; later ones when the recorder reaches
+  them) and sets `bDelayedStart`; in `StartPlay` it spawns the recorder.
+  Frames list `MatchState <State>` (`OnMatchStateSet`), `Possess <Controller> <Pawn>` and
+  `UnPossess ...` (the pawn's `PossessedBy` / `UnPossessed`) and `ElapsedTime <n>` events; the
+  player's pawns are recorded as `Pawn_0`, `Pawn_1`, ... and its controller is
+  `PlayerController_0`, the names unrealrs gives them. `startmatch`, `endmatch`, `abortmatch`,
+  `restartplayer <Controller> [start=|tag=]` (`RestartPlayer`, or `RestartPlayerAtPlayerStart` at
+  the start or at `FindPlayerStart(tag)`), `findplayerstart <Controller> [tag=]` (a
+  `FindPlayerStart <Controller> <Start>` event) and `setscore <Controller> <n>` call the stock
+  functions. `LogUnrealRsFramework` logs the game mode's hooks, the game state's server time,
+  `ElapsedTime` and `PlayerArray` (each player state's name, id and score) every frame.
+- `spawn TickProbe <Name> [tickgroup=] [spawnon=<n> spawnname= spawngroup=] [prereqon=<n>
+  prereqname=]` spawns an `AConformanceTickProbe`, which adds `BeginPlay <Name>` and, each tick,
+  `Tick <Name> <Group> <i>` (i counting the frame's probe ticks before it) to the frame's events; on
+  its n-th tick it spawns another probe, or calls `AddTickPrerequisiteActor` on the one named.
+  `prereq <A> <B>` calls it from the script (taking effect the frame after, since the recorder
+  runs commands inside a frame). Events from the game mode and probes are stamped with
+  `GFrameCounter` and filed into the frame of that engine frame.
+- `tags register|add|remove|addleaf|check|match|valid|list ...` (`SceneRecorderTags.cpp`) evaluate
+  the stock `FGameplayTag`, `FGameplayTagContainer` and `FGameplayTagQuery` and add each answer
+  (`TagCheck ...`, `TagMatch ...`, `TagValid ...`, `TagList ...`) to the frame's events; the tags
+  must be listed in `Config/DefaultGameplayTags.ini`.
+- `gamemode GameModeBase`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
 ## Level exporter
@@ -491,6 +518,16 @@ their triangles as simple collision (`SceneRecorderMesh.cpp`). The OBJ files are
 | `mesh_bounce.ues` | bouncing projectiles on a 30° slope, terrain and a flat panel (one shot up at it from below); rigid spheres and boxes dropped, thrown and slid on the slope, the terrain and a two-triangle floor, one landing across the seam | projectiles bounce off triangles as off box faces, from either side; bodies rest and roll on them |
 | `mesh_back_walk.ues`, `mesh_back_bounce.ues` | the same scenes with every triangle facing down or in | a triangle a, b, c faces along (c − a) × (b − a): that is the `ImpactNormal` Unreal reports (and points down here). Casts meet a triangle from either side, but a character judges whether it can walk on a hit by its `ImpactNormal`: a ramp facing down blocks it as a wall, and a step-up onto stairs facing down fails, while a floor facing down is walked on (the floor check's line trace finds it, its normal toward the tracer). Rigid bodies fall through triangles facing away from them |
 
+### Game framework, gameplay tags and tick order
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `framework_auto.ues` | `AGameMode` without a delayed start, one player start (yaw 30), 130 frames | before frame 1: `WaitingToStart`, then (the player has logged in) `InProgress`, the pawn spawned at the start and possessed, then actors' BeginPlay; `ElapsedTime` 1 at frame 60 and 2 at 120; `PlayerId` 256; the player's name is the computer's, cut to 20 characters |
+| `framework_match.ues` | `bDelayedStart`, `startmatch` after 5 frames, the pawn destroyed and restarted, restarted at a tagged start, `findplayerstart` with and without the tag, `endmatch` | `WaitingToStart` before frame 1 (actors begin play and tick), `InProgress` and the pawn in the frame of `startmatch`; the pawn's rotation is the start's yaw only (start 10, 45, 5: pawn 0, 45, 0); a destroyed pawn is unpossessed before its EndPlay and the controller keeps its player state; `RestartPlayer` and `FindPlayerStart` without a tag go back to the start found when the player logged in, also after a restart elsewhere; `ElapsedTime` counts from the game state's spawn (1 at frame 60, though the match started at 6) and stops after `WaitingPostMatch`. Which start the player gets at login, `ChoosePlayerStart`, is random as documented: with two starts one run took the first and another the second, and of four untagged starts one took the last; so the probe spawns its tagged start after the login (the recorder spawns player starts that come after the first `run` when it reaches them). A tag no start has gives the login start |
+| `gameplay_tags.ues` | 58 tag matches, container tests and queries, implicit parent tags, `AddLeafTag`, `RemoveTag`, `GetGameplayTagParents` | as documented: `A.1` matches `A`, not the reverse; `{A.1}` has `A`; an empty set gives false except for the `All` forms; an empty query matches nothing; `all()`, `none()`, `allexpr()`, `noexpr()` match; parents of registered tags are valid tags; `AddLeafTag` drops the tag's parents and adds nothing if a child is there; unrealrs agrees on every answer |
+| `tick_prereq.ues` | probes in all four groups; at their 4th–8th ticks three add prerequisites in the same, a later and an earlier group | without prerequisites, a group ticks in spawn order; a prerequisite added during a frame counts from the next; when the walk through a group reaches an actor whose prerequisite has not ticked, the prerequisite is queued at once and the actor ticks after the rest of the group (A after C in A B C E gives C B E A); a prerequisite in a later group delays the actor to the end of that group; one in an earlier group changes nothing |
+| `tick_spawn.ues` | probes spawning probes during PrePhysics and PostPhysics, into PrePhysics and PostPhysics | an actor spawned while the frame ticks ticks in that frame, at the end of its own group or of the group after the spawning one, whichever is later (spawned in PrePhysics: a PrePhysics one after the DuringPhysics ticks, a PostPhysics one last in PostPhysics; spawned in PostPhysics: both after PostUpdateWork); from the next frame on, those spawned during PrePhysics tick first in their group and those spawned during PostPhysics last (fitted in unrealrs) |
+
 ## Results against UE 5.8.4
 
 Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
@@ -620,6 +657,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/mesh_bounce.ues` | 1207 cm | `B3` and `B1`, projectiles whose bounces die out on the 30° slope: unrealrs slows them to a stop on the slope, Unreal lets them slide down it (open difference 12, not particular to meshes); `K1` 242 cm, a ball rolling down the slope 8% slower in Unreal than on a box slope (`rigid_spheres.ues` `SlopeBall` matches); `K4` 42, a box landing on terrain; `K6` 2.4, a box landing flat across the seam; every other lane within 0.1 cm |
 | `probes/mesh_back_walk.ues` | 1061 cm | the terrain lanes, whose walkers stall and slide on faces turned over; `R1`/`R3` 4.7 and 9.9 cm pressed against the ramp; every other lane within 0.05 cm |
 | `probes/mesh_back_bounce.ues` | 1207 cm | as `mesh_bounce.ues` for the projectiles; the bodies fall through as in Unreal (`K3` 45 cm, `K7` 77 cm on the way, turned by the contacts they still meet) |
+| `probes/framework_auto.ues`, `probes/framework_match.ues` | 0 | none; every event in its frame (the game mode, game state, controller and player state are not recorded) |
+| `probes/gameplay_tags.ues`, `probes/tick_prereq.ues`, `probes/tick_spawn.ues` | 0 | none; every event (each answer, each tick in its place) in its frame |
 | `probes/swim_jump.ues` | 174 cm | `Adeep` 174 (leaves the water at 420 cm/s in Unreal) and `Aupm20` 155 (steps out onto the ledge below the surface), open difference 8; `Aup03` 19.4 (steps while rising at the surface); every other lane 0.0004 cm or less; events differ in 52 frames (hits at the ledges) |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
@@ -904,3 +943,8 @@ Open differences:
      in unrealrs (`B1`, `B3`); this is the projectile slide, not the mesh;
    - which triangle's face is reported at an edge two triangles share is fitted from one stair
      edge; walking on terrain facing down, which way characters stall and slide differs.
+13. **Tick order of actors spawned mid-frame.** Where an actor spawned while the frame ticked joins
+   its group's order from the next frame on is fitted to `tick_spawn.ues` (spawned during
+   PrePhysics: first; later: last); how Unreal's tick lists order them is not known, and other
+   cases (spawned during DuringPhysics, several spawned in one group) are not measured. An actor's
+   components tick with it in unrealrs, while Unreal schedules them separately.

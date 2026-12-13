@@ -1,0 +1,25 @@
+# AGameMode match flow with a delayed start: the match waits for `startmatch`, the player's
+# pawn is spawned at a PlayerStart when it starts, is destroyed and restarted at the start
+# found again and at the start tagged Red, and the match ends. RedStart is spawned after the
+# player has logged in, since ChoosePlayerStart picks a random start at login.
+gamemode GameMode pawn=Pawn delayedstart=true
+spawn PlayerStart Start loc=100,0,100 rot=0,90,0
+spawn TickProbe Probe
+run 5
+spawn PlayerStart RedStart loc=500,200,50 rot=10,45,5 PlayerStartTag=Red
+startmatch
+run 70
+setscore PlayerController_0 3
+destroy Pawn_0
+run 5
+restartplayer PlayerController_0
+run 5
+destroy Pawn_1
+run 2
+restartplayer PlayerController_0 tag=Red
+run 5
+findplayerstart PlayerController_0
+findplayerstart PlayerController_0 tag=Red
+run 3
+endmatch
+run 70

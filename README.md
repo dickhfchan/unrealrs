@@ -85,7 +85,7 @@ between calls), `inspect` (world state as JSON) and `reset`.
 | Crate | Contents |
 |---|---|
 | `unrealrs-core` | `Vector`, `Rotator`, `Quat`, `Transform` in Unreal's conventions (left-handed, Z-up, cm, degrees, f64); `Value` and `PropertyType` for reflected properties; a JSON parser and writer |
-| `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups, timers, attachment, `KillZ`, life span, the GameMode → PlayerStart → Pawn → PlayerController startup flow, collision, scene save/load, and the scene script |
+| `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups and prerequisites, timers, attachment, `KillZ`, life span, the game mode, game state, player state and match flow, gameplay tags, collision, scene save/load, and the scene script |
 | `unrealrs-cli` | the `unrealrs` binary: script runner, MCP server, the `play` server and page, and the sample game's classes |
 
 **No external crates**, by design: std only, including the JSON parser, the MCP server and the reflection
@@ -242,6 +242,41 @@ macro. The release binary is about 0.5 MB.
   probes, and paths and walks frame for frame on most; tiles with several holes can still be cut
   into other regions (open difference 9 in `conformance/unreal/README.md`).
 
+### Game framework and gameplay tags
+
+- Game mode, game state and player state (`framework.rs`, `conformance/unreal/probes/framework_*.ues`):
+  `gamemode GameModeBase|GameMode [pawn=<Class>] [delayedstart=true]`. At startup the game mode spawns
+  its game state (`GameStateBase`, or `GameState` for `GameMode`) and logs the player in: a
+  `PlayerController` and its `PlayerState` (`PlayerName`, `Score`, `PlayerId` from 256, in the game
+  state's `PlayerArray`), reachable from the controller and from the pawn
+  (`framework::player_state_of`, `controller_of`). The player's start is found as it logs in and
+  kept (`StartSpot`): `FindPlayerStart` returns the start whose `PlayerStartTag` is the name asked
+  for, else that start, else `ChoosePlayerStart`. Pawns spawn at the start's location and yaw.
+- `GameModeBase` restarts the player at once. `GameMode` has match flow: `EnteringMap`, then
+  `WaitingToStart` when play begins, `InProgress` once `ReadyToStartMatch` (no `bDelayedStart` and a
+  player) or on `startmatch`, which restarts every player without a pawn; `endmatch`
+  (`WaitingPostMatch`), `abortmatch`, `restartgame`. Each change is a `MatchState <State>` event, in
+  the frame UE 5.8.4 has it. `AGameState::ElapsedTime` counts seconds in progress from a one-second
+  timer started with the game state (`ElapsedTime <n>` events).
+- A destroyed pawn is unpossessed (`UnPossess <Controller> <Pawn>`, before its EndPlay); the
+  controller keeps its player state and gets a new pawn on `restartplayer <Controller> [start= |
+  tag=]` (`RestartPlayer`, `RestartPlayerAtPlayerStart`). `findplayerstart`, `setscore`, `players`.
+- Every hook a game mode subclass overrides in Unreal (`ReadyToStartMatch`, `ReadyToEndMatch`,
+  `OnSetMatchState`, `PlayerCanRestart`, `GetDefaultPawnClassForController`, `ChoosePlayerStart`,
+  `FindPlayerStart`, `OnRestartPlayer`) is a method of `GameModeRules`:
+  `world.register_class("MyMode", Some("GameMode"), || Box::new(GameModeBase::with_rules(true, MyRules)))`.
+- Gameplay tags (`tags.rs`, `conformance/unreal/probes/gameplay_tags.ues`): a registry
+  (`tags register A.B.C` makes `A` and `A.B` valid too), per-actor containers (`tags add|remove|addleaf`),
+  `MatchesTag`/`MatchesTagExact`/`MatchesTagDepth`, `HasTag`/`HasAny`/`HasAll` and their `Exact`
+  forms, and tag queries (`any(..)`, `all(..)`, `none(..)`, `anyexact(..)`, `allexact(..)`,
+  `anyexpr(..)`, `allexpr(..)`, `noexpr(..)`), each answer an event (`tags check`); 58 answers agree
+  with UE 5.8.4's. `tags dump` prints them as JSON; save/load keeps the registry and the containers.
+- Tick prerequisites (`prereq <Actor> <Prerequisite>`, `World::add_tick_prerequisite_actor`): an
+  actor ticks after its prerequisites, after the rest of its group (a prerequisite still to tick is
+  moved up to where the actor was), and in the prerequisite's group if that is later; actors spawned while the frame ticks tick in that frame, at the end of their own
+  group or of the group after the one spawning them, whichever is later
+  (`conformance/unreal/probes/tick_*.ues`).
+
 ### Game logic in Rust
 
 Implement `Behavior` (the overridable actor events) and register it as a class. The `properties!` macro
@@ -327,8 +362,15 @@ not "a drop-in replacement for Unreal".
   faces only (no groups, materials, or axis or unit conversion).
 - Bounces use one restitution and one friction factor, and a ball whose bounces die out slides to a stop;
   there is no rolling or angular motion.
-- Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`; tick prerequisites are not
-  modelled, and actors spawned mid-frame first tick on the next frame.
+- Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`. An actor's
+  components tick with it, so a tick prerequisite moves them too, and
+  `AddTickPrerequisiteComponent` waits for the component's whole owner. Within a group actors tick
+  in spawn order, except that those spawned while PrePhysics ticked go first and those spawned later
+  in the frame last, fitted to one UE 5.8.4 probe (open difference 13 in
+  `conformance/unreal/README.md`).
+- Game framework: one local player; no map travel, so `restartgame` leaves and re-enters the same
+  world; no spectators; `ChoosePlayerStart` takes the first unoccupied start
+  where Unreal picks one at random, and a player's name is `Player`, where Unreal uses the computer's.
 - The navmesh has no detail mesh, segment or smart links (a link is walked straight to its far
   end), and no per-agent navmeshes; a tile with several holes can be cut into other regions than
   Unreal's. Rebuilt tiles are used a fixed six frames after the change,
@@ -375,3 +417,6 @@ not "a drop-in replacement for Unreal".
    time-sliced tile rebuilds. With a ridge the mesh crosses, Unreal walks straight over rather
    than take a link a little longer that unrealrs's A* prefers, and starts a path at a tile corner
    from another polygon (unstored recordings); segment and smart links are not modelled.
+9. Game framework: where actors spawned mid-frame join their group's tick order (open difference 13),
+   spectators and `bStartPlayersAsSpectators`, AI controllers with player states (`bWantsPlayerState`),
+   several players, and `MinRespawnDelay`.

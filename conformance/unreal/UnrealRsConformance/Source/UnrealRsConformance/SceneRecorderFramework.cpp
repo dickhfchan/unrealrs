@@ -283,6 +283,11 @@ void AConformanceMatchGameMode::InitGame(const FString& MapName, const FString& 
 		}
 		TArray<FString> Tokens;
 		Line.ParseIntoArrayWS(Tokens);
+		if (Tokens.Num() >= 1 && Tokens[0] == TEXT("run"))
+		{
+			// Player starts spawned later in the script are spawned by the recorder then.
+			break;
+		}
 		if (Tokens.Num() >= 2 && Tokens[0] == TEXT("gamemode"))
 		{
 			for (const FString& Token : Tokens)

@@ -34,6 +34,9 @@ probe/floor_band	0.0000	0
 probe/floor_reach	0.0000	0
 probe/input_controller	0.0001	0
 probe/input_look	0.0001	0
+probe/framework_auto	0	0
+probe/framework_match	0	0
+probe/gameplay_tags	0	0
 probe/joint_break	6.8686	0
 probe/joint_chain	2.4119	0
 probe/joint_door	35.6978	0
@@ -123,6 +126,8 @@ probe/swim_steps	0.0004	0
 probe/swim_volumes	0.0023	0
 probe/swim_wallrise	0.0001	0
 probe/swim_wallstep	141.4285	0
+probe/tick_prereq	0	0
+probe/tick_spawn	0	0
 probe/tilted_buried_sizes	0.0000	0
 probe/tilted_buried	0.0000	0
 probe/tilted_land	0.0001	0
