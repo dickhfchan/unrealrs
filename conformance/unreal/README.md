@@ -855,7 +855,12 @@ Open differences:
    Unreal gives it to the region below: the distance field is mirror-symmetric there, so the tie
    is broken by something not yet found (4 polygons, 10.5 cm on lane `A`). Rebuilds are applied a fixed 6 frames after a change,
    which matches a small one (`nav_rebuild` `A`); Unreal builds a larger one tile by tile over a
-   variable time, so paths in between differ (`B`). `nav_actor_goal` `S3`: in the frame after the
+   variable time, so paths in between differ (`B`). In a scene with nothing else going on
+   (a floor of 6000 cm, recorded twice, not stored) the first tiles were used 3 frames after each
+   change and the rest one or two a frame: a 1-tile change after 3 frames, 4 tiles after 3–6, a
+   9-tile one after 3–10, the same in both runs; in `nav_rebuild`, with pawns walking, the same
+   kind of change took 6 to 47 frames. The build seems to be time-sliced by the wall clock, so
+   unrealrs keeps the fixed delay rather than fit one run. `nav_actor_goal` `S3`: in the frame after the
    order Unreal still faces where the drone started, a frame later than unrealrs, probably from the
    recorder restarting the drone's movement after the build; 1.96 cm at most.
 10. **Joints.** Pendulums, hinges, limits, chains, fixed pairs, breaking and drives follow Unreal
