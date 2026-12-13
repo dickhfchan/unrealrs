@@ -1,0 +1,74 @@
+# Gameplay tags: tag matching, container queries and tag queries, as the stock
+# FGameplayTag, FGameplayTagContainer and FGameplayTagQuery answer them (each result is an event).
+tags register A.1 A.B.C B.1 B.2 C
+spawn Actor Hero
+spawn Actor Empty
+tags add Hero A.1 B.1
+tags valid A
+tags valid A.B
+tags valid A.2
+tags match A.1 A
+tags match A A.1
+tags match A.1 A.1
+tags match A.B.C A.B
+tags match A.B.C A.1
+tags match B.1 A.1
+tags check Hero has A
+tags check Hero has A.1
+tags check Hero hasexact A
+tags check Hero hasexact A.1
+tags check Hero has A.B
+tags check Hero hasany A,C
+tags check Hero hasanyexact A,C
+tags check Hero hasany A.B,C
+tags check Hero hasall A,B
+tags check Hero hasallexact A,B
+tags check Hero hasall A.1,B.1
+tags check Hero hasall A.1,C
+tags check Hero hasany -
+tags check Hero hasall -
+tags check Hero hasanyexact -
+tags check Hero hasallexact -
+tags check Empty has A
+tags check Empty hasall -
+tags check Empty hasany -
+tags check Hero query empty
+tags check Hero query any(A,C)
+tags check Hero query any()
+tags check Hero query all(A,B)
+tags check Hero query all(A,C)
+tags check Hero query all()
+tags check Hero query none(C)
+tags check Hero query none(A)
+tags check Hero query none()
+tags check Hero query anyexact(A,C)
+tags check Hero query anyexact(A.1)
+tags check Hero query allexact(A,B)
+tags check Hero query allexact(A.1,B.1)
+tags check Hero query anyexpr(none(A),all(B))
+tags check Hero query anyexpr()
+tags check Hero query allexpr(any(A),none(C))
+tags check Hero query allexpr()
+tags check Hero query noexpr(any(C),all(A,C))
+tags check Hero query noexpr()
+tags check Hero query allexpr(anyexpr(any(C),all(B.1)),noexpr(none(A)))
+tags check Empty query all()
+tags check Empty query none(A)
+tags check Empty query any(A)
+tags list Hero
+tags list Hero parents=true
+run 1
+tags addleaf Hero A.B.C
+tags list Hero
+tags add Hero A.B
+tags list Hero
+tags addleaf Hero A
+tags list Hero
+tags remove Hero A.B
+tags list Hero
+tags addleaf Hero B
+tags list Hero
+tags remove Hero B.1
+tags check Hero has B
+tags list Hero parents=true
+run 1
