@@ -127,6 +127,17 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   (`tile <i> poly x,y,z ...`); `unrealrs`'s `navdump` prints its own in the same form. `navdump` in a
   scene appends the mesh as it is then to `<out>.nav` after a `# frame <n>` line (`(building)` while
   a rebuild is under way), and each frame in which a build starts or finishes is logged.
+- `navarea <Name> [DefaultCost=] [FixedAreaEnteringCost=] [AreaFlags=]` and `navfilter <Name>
+  [cost=Area:x] [entering=Area:x] [exclude=Area] [IncludeFlags=] [ExcludeFlags=]` configure one of a
+  pool of `UNavArea` and `UNavigationQueryFilter` subclasses (`ConformanceNav.h`;
+  `SceneRecorderNav.cpp`) and log the result; `moveto ... filter=<Name>` passes the filter to the
+  move. `spawn NavModifierVolume <Name> loc= box= AreaClass=` spawns an actor with a
+  `UNavModifierComponent` of that extent (an `ANavModifierVolume` whose brush is built at runtime
+  marked nothing), and `spawn NavLinkProxy <Name> loc= left= right= [direction=both|lefttoright|
+  righttoleft] [SnapRadius=] [AreaClass=]` an `ANavLinkProxy` with one point link. A shape's
+  `bDynamicObstacle=true` and `AreaClassOverride=` set its static mesh component's navigation
+  properties. Dumped polygons of another area than `NavArea_Default` end in `area <Name>`, and
+  each link in the mesh's tiles is dumped as `link x,y,z x,y,z`.
 - `destroy <Name>` destroys an actor and `move <Name> dx,dy,dz` teleports it by an offset
   (`SetActorLocation`); both wait while the navmesh is building.
 - `spawn Pawn ... walk= ai=true` possesses the character with an `AConformanceAIController`.
@@ -397,6 +408,10 @@ navmesh settings stock (cell 19 × 10 cm, tiles of 52 cells, step 35 cm, slope 4
 | `nav_regions.ues` | `nav_holes` with `MinRegionArea=150 MergeRegionSize=0` | the region settings, in cm, are squared into cells; one tie in a corner goes otherwise than in unrealrs (open difference 9) |
 | `nav_corridor.ues` | corridors 120 to 300 cm wide, one narrowing | a cell takes in its upper boundary, so a face on y = 190 does not block the cell above it |
 | `nav_rampfoot.ues` | ramps of 18.4° and 30° crossing a tile border, one turned 90° | the step is rounded up (4 cells); a polygon's heights come from cutting it along its shortest diagonals, an even pair through the higher corner; strips of the platforms' tops 2 cells wide at a tile's edge, where every cell is at the edge, get no polygons (islands as small away from the edge, in `nav_holes`, do) |
+| `nav_areas.ues` | modifier volumes of a costly area, the null area, an area with an entering cost of 1500, a cheap lane (0.5), a raised null volume and one turned 45°; pawns crossing each | a modifier marks out to the agent's radius beyond its box (a 300 cm box to 334 cm): every cell it overlaps when axis-aligned, only cells whose centres are inside when turned; the null area cuts the mesh with no erosion; regions and polygons keep to one area, and an area's outline is kept like a wall's; a one-cell strip between the lane and the mesh's edge keeps its polygons; paths go round the costly patch, the hole and the entering cost, and take the cheap lane, which only a search whose estimate is scaled by the cheapest area's cost (0.5) finds |
+| `nav_obstacles.ues` | shapes with `bDynamicObstacle`: a blocking box, and overlapping boxes with `AreaClassOverride` of a costly area and of `NavArea_Null` | an obstacle's area is `NavArea_Obstacle` (cost 1e6) unless overridden, marked out to the agent's radius (150 cm box to 190 cm, by cells); the obstacle does not cut the mesh as a static shape would |
+| `nav_filters.ues` | `MoveToLocation` with query filters: a travel cost override, an excluded area, an entering cost override, areas excluded by flag, a filter needing a flag no floor has | each filter changes the path as documented; the excluded patch is walked round; the move needing the flag fails (`Invalid`, then `Failed`); a path straight over a patch gets a point where it goes on and where it comes off |
+| `nav_links.ues` | `ANavLinkProxy` point links over a ridge the mesh cannot cross: two-way, one-way, and two with an end 36 cm off the mesh (snap radius 30 and 60) | an end snaps to the nearest point of the mesh within `SnapRadius` (default 30); a link with an end that snaps to nothing is left out; paths cross links with both ends as points, one-way links only one way, and a pawn walks straight to the far end (it steps over the ridge) |
 | `nav_rebuild.ues` | a wall destroyed under one path, a gate moved into another | the change is built in the background, and how long it takes varies from run to run in Unreal itself: the wall's tiles were used 6 to 13 frames later (7 in most runs), the path dropped (`[]`) and found again 1 or 2 frames after that, the pawn keeping on meanwhile; the gate's tiles came in two batches, 8 to 9 and 16 to 17 frames after the move, with the path found again on each (once, in the first recording, one by one over 47 frames). Five recordings of this scene differ from unrealrs by 59.5 to 894 cm (four by 59.5 to 76.4 cm); the stored one is the run nearest their median |
 
 The controller turns the pawn at the start of each frame toward a focal point 500 cm on along the
@@ -575,6 +590,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/nav_holes.ues` | 0.0003 cm | none; every polygon matches; every event in its frame |
 | `probes/nav_regions.ues` | 10.5 cm | 68 (`A`, through tile (1, 0), where one tie differs, open difference 9); 65 of 69 polygons match |
 | `probes/nav_rebuild.ues` | 64.9 cm (was 894 against an earlier, atypical run) | none (`B`: Unreal applied the gate's tiles in two batches, 9 and 17 frames after the move, going first round the gate's far end and then under it, unrealrs all at once after 6 frames and under it); `A` 0.0001 cm, its path dropped a frame later than in unrealrs; the rebuilt mesh matches. Unreal's own runs differ from each other here (see the probe table) |
+| `probes/nav_areas.ues` | 0.0002 cm | none; all 50 polygons, their areas and every path match |
+| `probes/nav_obstacles.ues` | 0.0001 cm | none; all 44 polygons and every path match |
+| `probes/nav_filters.ues` | 0.0001 cm | none; all 64 polygons and every path match, the failed move included |
+| `probes/nav_links.ues` | 0.14 cm | none (pawns stepping onto the ridge, character movement); every polygon, link end and path matches |
 | `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
 | `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
 | `probes/joint_door.ues` | 35.7 cm | `SawBall` 35.7, `DoorBall` 20.0, `Door` 9.9 (after the ball hits: open difference 10); `Trap` 0.13 |
@@ -827,9 +846,10 @@ Open differences:
 9. **Navigation mesh regions.** The mesh is built as Recast-style meshes are generally described
    (rasterise, filter, erode, watershed regions, contours, convex polygons), from that description
    and from the recorder's dumps of Unreal's polygons, not from Recast. Polygons match Unreal's corner
-   for corner, heights included, on 14 of the 15 probes. Small regions merge only into a neighbour
+   for corner, heights included, on 18 of the 19 probes. Small regions merge only into a neighbour
    met along one stretch of border (`nav_holes`), and regions started from what no region reached
-   are left out where they reach the tile's edge (`nav_rampfoot`'s slivers on the ramps' tops).
+   are left out where they reach the tile's edge (`nav_rampfoot`'s slivers on the ramps' tops)
+   unless they border another area (`nav_areas`' strip beside the lane).
    With merging off (`nav_regions`, tile (1, 0)), the region in the corner above the fourth pillar
    takes the strip beside the pillar in unrealrs, as its mirror image does on the left in both, while
    Unreal gives it to the region below: the distance field is mirror-symmetric there, so the tie

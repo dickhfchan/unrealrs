@@ -221,13 +221,25 @@ macro. The release binary is about 0.5 MB.
   spawned, destroyed or moved, the tiles it touches are built again and paths over them found again.
 - Paths by A* over the polygons and the funnel algorithm (`NavMesh::find_path`), partial paths to
   unreachable goals, and `navdump` to print the polygons.
+- Navigation areas, query filters and links (`nav_areas.rs`): area classes (`navarea Name
+  DefaultCost= FixedAreaEnteringCost= AreaFlags=`, and the stock `NavArea_Default`, `_Null`,
+  `_Obstacle`, `_LowHeight`) marked on the mesh by `NavModifierVolume`s and by shapes with
+  `bDynamicObstacle` (`AreaClassOverride`, `NavArea_Obstacle` by default), each out to the agent's
+  radius; the null area cuts the mesh. Polygons keep to one area and `navdump` names it. Query
+  filters (`navfilter Name cost=Area:x entering=Area:x exclude=Area IncludeFlags= ExcludeFlags=`,
+  `moveto ... filter=Name`) change what each area costs or leave areas out; A* costs each stretch
+  at its area's travel cost plus an area's entering cost, and a path gets a point wherever it
+  crosses into another area. `NavLinkProxy` point links (`left= right= direction= SnapRadius=
+  AreaClass=`) join the polygons nearest their ends; paths cross them end to end and pawns walk
+  them straight. Measured against UE 5.8.4 (`nav_areas`, `nav_obstacles`, `nav_filters`,
+  `nav_links`): every polygon and path matches, and pawns are within 0.14 cm.
 - AI controllers (`spawn ... ai=true`, `AIControllerComponent`) with `moveto <Pawn> <x,y,z | Actor>`
   (`MoveToLocation` / `MoveToActor`: acceptance radius, stop on overlap, no pathfinding, partial paths)
   and `stopmove`. Path following steers the character's movement with requested velocities, turns the
   pawn to its focal point, follows a moving goal actor, and detects being blocked; frames list
   `MoveRequest` and `MoveCompleted` events and each pawn's `"paths"` (`ai.rs`). Measured in UE 5.8.4
-  (`conformance/unreal/probes/nav_*.ues`): polygons match Unreal's corner for corner on 12 of 15
-  probes (and every one of Unreal's on a 13th), and paths and walks frame for frame on most; tiles with several holes can still be cut
+  (`conformance/unreal/probes/nav_*.ues`): polygons match Unreal's corner for corner on 18 of 19
+  probes, and paths and walks frame for frame on most; tiles with several holes can still be cut
   into other regions (open difference 9 in `conformance/unreal/README.md`).
 
 ### Game logic in Rust
@@ -317,8 +329,9 @@ not "a drop-in replacement for Unreal".
   there is no rolling or angular motion.
 - Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`; tick prerequisites are not
   modelled, and actors spawned mid-frame first tick on the next frame.
-- The navmesh has no areas, query filters, links or detail mesh; a tile with several holes can be
-  cut into other regions than Unreal's. Rebuilt tiles are used a fixed six frames after the change,
+- The navmesh has no detail mesh, segment or smart links (a link is walked straight to its far
+  end), and no per-agent navmeshes; a tile with several holes can be cut into other regions than
+  Unreal's. Rebuilt tiles are used a fixed six frames after the change,
   where Unreal builds them in the background over a time that varies with the size of the change.
   AI controllers
   only move pawns: no focus API, no strafing setting, no behaviour trees or perception.
