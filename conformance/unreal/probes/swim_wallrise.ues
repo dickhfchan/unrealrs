@@ -1,0 +1,35 @@
+# Swimmers in deep water (top at z=0) at neutral buoyancy swimming along and up
+# into a wall whose top is 20 cm above the surface, with input (1, 0, k):
+# K<100k> for k = 0.10 to 0.60, and H30 at half input (0.5, 0, 0.15). Whether a
+# blocked move tries a step-up (and so keeps no speed up) depends on how
+# steeply it rises.
+set kill_z=-100000
+spawn PhysicsVolume Pool loc=0,0,-500.5 box=2000,6000,500.5 bWaterVolume=true
+spawn Actor Floor loc=0,0,-1050 box=12000,8000,50 collision=block
+spawn Actor W10 loc=600,-5600,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K10 loc=0,-5600,-700 capsule=20,50 collision=block walk=1,0,0.1 Buoyancy=1
+spawn Actor W15 loc=600,-5200,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K15 loc=0,-5200,-700 capsule=20,50 collision=block walk=1,0,0.15 Buoyancy=1
+spawn Actor W18 loc=600,-4800,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K18 loc=0,-4800,-700 capsule=20,50 collision=block walk=1,0,0.18 Buoyancy=1
+spawn Actor W20 loc=600,-4400,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K20 loc=0,-4400,-700 capsule=20,50 collision=block walk=1,0,0.20 Buoyancy=1
+spawn Actor W22 loc=600,-4000,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K22 loc=0,-4000,-700 capsule=20,50 collision=block walk=1,0,0.22 Buoyancy=1
+spawn Actor W25 loc=600,-3600,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K25 loc=0,-3600,-700 capsule=20,50 collision=block walk=1,0,0.25 Buoyancy=1
+spawn Actor W28 loc=600,-3200,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K28 loc=0,-3200,-700 capsule=20,50 collision=block walk=1,0,0.28 Buoyancy=1
+spawn Actor W30 loc=600,-2800,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K30 loc=0,-2800,-700 capsule=20,50 collision=block walk=1,0,0.30 Buoyancy=1
+spawn Actor W35 loc=600,-2400,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K35 loc=0,-2400,-700 capsule=20,50 collision=block walk=1,0,0.35 Buoyancy=1
+spawn Actor W40 loc=600,-2000,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K40 loc=0,-2000,-700 capsule=20,50 collision=block walk=1,0,0.40 Buoyancy=1
+spawn Actor W50 loc=600,-1600,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K50 loc=0,-1600,-700 capsule=20,50 collision=block walk=1,0,0.50 Buoyancy=1
+spawn Actor W60 loc=600,-1200,-490.0 box=300,150,510.0 collision=block
+spawn Pawn K60 loc=0,-1200,-700 capsule=20,50 collision=block walk=1,0,0.60 Buoyancy=1
+spawn Actor WH30 loc=600,-800,-490.0 box=300,150,510.0 collision=block
+spawn Pawn H30 loc=0,-800,-700 capsule=20,50 collision=block walk=0.5,0,0.15 Buoyancy=1
+run 150

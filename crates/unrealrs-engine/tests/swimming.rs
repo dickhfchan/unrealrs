@@ -152,3 +152,39 @@ fn a_controlled_swimmer_does_not_jump_out_at_a_ledge() {
         assert!(location(&s, name).z < 0.0, "{name}");
     }
 }
+
+/// A wall 600 cm deep whose top is 20 cm above the surface, 280 cm ahead of a
+/// swimmer (radius 20) at the origin, in lane `y`.
+fn wall(y: i32) -> String {
+    format!("spawn Actor Wall{y} loc=600,{y},-490 box=300,150,510 collision=block\n")
+}
+
+#[test]
+fn stepping_at_a_wall_from_deep_water_keeps_no_rise_and_creeps_by_buoyancy() {
+    // `swim_jump.ues` `Dn`: swimming along into a wall from deep water, it
+    // ends each frame at rest and rises by one frame of net buoyancy.
+    let mut s = pool(&format!(
+        "{}spawn Pawn Dn loc=0,0,-300 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2",
+        wall(0)
+    ));
+    run(&mut s, 80);
+    let z0 = location(&s, "Dn").z;
+    run(&mut s, 1);
+    let rise = location(&s, "Dn").z - z0;
+    let buoyancy = 980.0 * 0.2 / 60.0 / 60.0;
+    assert!((rise - buoyancy).abs() < 1e-4, "rose {rise}");
+    assert!(movement(&s, "Dn").velocity.z.abs() < 1e-9);
+}
+
+#[test]
+fn swimming_up_into_a_wall_slides_up_it_and_keeps_rising() {
+    // `swim_wallrise.ues`: with input up, rising, it does not step up.
+    let mut s = pool(&format!(
+        "{}spawn Pawn K30 loc=0,0,-700 capsule=20,50 collision=block walk=1,0,0.3 Buoyancy=1",
+        wall(0)
+    ));
+    run(&mut s, 70);
+    let at = location(&s, "K30");
+    assert!(at.x > 279.0, "{at:?}");
+    assert!(movement(&s, "K30").velocity.z > 100.0);
+}
