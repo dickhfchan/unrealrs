@@ -568,6 +568,20 @@ pub fn draw_list_json(world: &World) -> String {
                         .collect();
                     format!("\"k\":\"convex\",\"f\":[{}]", faces.join(","))
                 }
+                // A triangle mesh draws as its triangles, as a hull draws as its faces.
+                Shape::Mesh(mesh) => {
+                    let points = mesh.points();
+                    let faces: Vec<String> = mesh
+                        .triangles()
+                        .iter()
+                        .map(|tri| {
+                            let corners: Vec<String> =
+                                tri.iter().map(|&i| triple(points[i])).collect();
+                            format!("[{}]", corners.join(","))
+                        })
+                        .collect();
+                    format!("\"k\":\"convex\",\"f\":[{}]", faces.join(","))
+                }
             };
             items.push(format!(
                 "{{\"a\":{},{},\"c\":{},\"q\":[{},{},{},{}],\"s\":{},\"t\":{},\"o\":{}}}",
