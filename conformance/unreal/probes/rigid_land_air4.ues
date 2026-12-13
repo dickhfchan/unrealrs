@@ -1,0 +1,22 @@
+# Boxes thrown down at 300 cm/s onto heavy slabs falling with them, landing on
+# an edge right below the centre (pitch 45), over a range of friction.
+set kill_z=-100000
+spawn Actor SK0 loc=-6000,-6000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor K0 loc=-6000,-6000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0 restitution=0.3
+spawn Actor SK005 loc=-6000,-5500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0.05 restitution=0.3
+spawn Actor K005 loc=-6000,-5500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0.05 restitution=0.3
+spawn Actor SK02 loc=-6000,-5000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0.2 restitution=0.3
+spawn Actor K02 loc=-6000,-5000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0.2 restitution=0.3
+spawn Actor SK1 loc=-6000,-4500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor K1 loc=-6000,-4500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SK1R0 loc=-6000,-4000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.0
+spawn Actor K1R0 loc=-6000,-4000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.0
+spawn Actor SK0R0 loc=-6000,-3500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.0
+spawn Actor K0R0 loc=-6000,-3500,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0 restitution=0.0
+spawn Actor SK1Y30 loc=-6000,-3000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0.3
+spawn Actor K1Y30 loc=-6000,-3000,3041.2843 rot=45,30,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=0.3
+spawn Actor SK0Y30 loc=-6000,-2500,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0.3
+spawn Actor K0Y30 loc=-6000,-2500,3041.2843 rot=45,30,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=0 restitution=0.3
+spawn Actor SK1E1 loc=-6000,-2000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=1.0
+spawn Actor K1E1 loc=-6000,-2000,3041.2843 rot=45,0,0 box=20,20,20 collision=block physics=true vel=0,0,-300 friction=1 restitution=1.0
+run 4

@@ -5,9 +5,10 @@
 //! damping, spin); spheres bouncing, sliding and rolling on static geometry
 //! and hitting one another on the floor; boxes landing, sliding flat, tipping
 //! off edges and resting in stacks; bodies hitting each other, which share the
-//! push by mass and keep momentum; and settled bodies falling asleep. Not
-//! modelled: the order Unreal works through a landing box's corners in, which
-//! turns it slightly out of square (see `conformance/unreal/README.md`).
+//! push by mass and keep momentum; settled bodies falling asleep; and a box
+//! landing without friction, whose corners bounce one after the other. Not
+//! known: how friction brakes a landing box, which turns it slightly out of
+//! square in Unreal (see `conformance/unreal/README.md`, open difference 5).
 
 use unrealrs_core::{Quat, Transform, Vector};
 
@@ -471,9 +472,9 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
     // Every overlap is pushed apart before any contact changes velocities;
     // the bounces settle before their friction brakes the slip.
-    for _ in 0..VELOCITY_ITERATIONS {
+    for pass in 0..VELOCITY_ITERATIONS {
         for contact in &mut manifolds {
-            solve_velocities(&mut bodies, contact);
+            solve_velocities(&mut bodies, contact, pass);
             velocity_friction(&mut bodies, contact, dt);
         }
     }
@@ -596,6 +597,8 @@ const VELOCITY_ITERATIONS: usize = 3;
 const CONTACT_REACH: f64 = 3.0;
 /// Sweeps settling a manifold's points' velocities against each other.
 const BLOCK_SWEEPS: usize = 16;
+/// Passes over a bouncing contact's points, one point after another.
+const BOUNCE_SWEEPS: usize = 2;
 /// Inner sweeps over a manifold's points within each position pass: enough
 /// to share a tall box's push evenly between its corners, so it rests still
 /// (VR-Basic's 50 × 50 × 200 cubes stay within 0.0003 cm in UE 5.8.4).
@@ -915,10 +918,59 @@ fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
     }
 }
 
+/// One pass over a manifold's points settling their velocities along the
+/// normal. A contact that bounces is solved point by point, in the
+/// manifold's order, each point's impulse applied before the next is looked
+/// at, and only twice over (`BOUNCE_SWEEPS`); any other is settled.
+///
+/// UE 5.8.4 (`rigid_land_air.ues` `B1`, `B2`): a box landing flat on its
+/// face leaves turning as two such passes over its corners leave it, the
+/// first corner's bounce tipping the box onto the opposite one: 1.5% more
+/// bounce than its restitution, and 9.1 and 4.1 deg/s of spin about its own
+/// x and y axes per 300 cm/s of bounce.
+fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact, pass: usize) {
+    let bouncing = c
+        .points
+        .iter()
+        .any(|p| p.lambda > 0.0 && p.approach > RigidBodyComponent::BOUNCE_THRESHOLD);
+    if !bouncing {
+        solve_block(bodies, c);
+    } else if pass < BOUNCE_SWEEPS {
+        solve_in_order(bodies, c);
+    }
+}
+
+fn solve_in_order(bodies: &mut [Body], c: &mut ManifoldContact) {
+    let n = c.n;
+    let (_, restitution) = manifold_materials(bodies, c);
+    for i in 0..c.points.len() {
+        if c.points[i].lambda <= 0.0 {
+            continue;
+        }
+        let (ra, rb, _) = point_offsets(bodies, c, &c.points[i]);
+        let vn = relative_velocity(bodies, c, ra, rb).dot(n);
+        let w = inv_mass_pair(bodies, c, ra, rb, n);
+        let p = &mut c.points[i];
+        let bounce = p.approach > RigidBodyComponent::BOUNCE_THRESHOLD;
+        let cap = (-p.approach).max(0.0);
+        let d = if bounce {
+            ((restitution * p.approach - vn) / w).max(-p.jn)
+        } else if vn > cap || p.jn < 0.0 {
+            ((cap - vn) / w).min(-p.jn)
+        } else {
+            0.0
+        };
+        if d != 0.0 {
+            p.jn += d;
+            apply_kicks(bodies, c, &[(n * d, ra, rb)]);
+        }
+    }
+}
+
 /// One pass over a manifold's points: a point approached faster than
 /// `BOUNCE_THRESHOLD` leaves at restitution × that speed, braked by
 /// friction × the impulse; any other point stops parting.
-fn solve_velocities(bodies: &mut [Body], c: &mut ManifoldContact) {
+fn solve_block(bodies: &mut [Body], c: &mut ManifoldContact) {
     let n = c.n;
     let (_, restitution) = manifold_materials(bodies, c);
     // Along the normal, the points solved together: each point's impulse
@@ -1051,11 +1103,18 @@ fn velocity_friction(bodies: &mut [Body], c: &mut ManifoldContact, dt: f64) {
     }
 }
 
-/// A bounce brakes the slip, by friction × the impulse.
+/// A bounce brakes the slip, by friction × the impulse: point by point in
+/// the manifold's order, each brake applied before the next point's slip is
+/// looked at, as the bounce itself is (`solve_in_order`).
+///
+/// Not measured directly: how Unreal brakes a landing box is not known
+/// (`conformance/unreal/README.md`, open difference 5). Braking the points in
+/// turn rather than together brings boxes landing spinning on an edge nearer
+/// UE 5.8.4 (`rigid_spin_land.ues` `S270V` 9.4 cm, was 12.9;
+/// `rigid_box_tip.ues` `D30` 1.4 cm, was 2.8).
 fn bounce_friction(bodies: &mut [Body], c: &mut ManifoldContact) {
     let n = c.n;
     let (friction, _) = manifold_materials(bodies, c);
-    let mut kicks = Vec::new();
     for i in 0..c.points.len() {
         let p = &c.points[i];
         if p.lambda <= 0.0 || p.approach <= RigidBodyComponent::BOUNCE_THRESHOLD {
@@ -1084,9 +1143,8 @@ fn bounce_friction(bodies: &mut [Body], c: &mut ManifoldContact) {
         } else {
             ra
         };
-        kicks.push((d, lever, rb));
+        apply_kicks(bodies, c, &[(d, lever, rb)]);
     }
-    apply_kicks(bodies, c, &kicks);
 }
 
 /// Velocity impulses at contact points (on `a`; `b` takes the opposite).

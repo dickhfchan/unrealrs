@@ -1,0 +1,14 @@
+# Boxes thrown flat down at 440 cm/s onto heavy slabs falling with them, so
+# both sides' materials are set: frictionless and with friction.
+set kill_z=-100000
+spawn Actor S1 loc=-6000,-6000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0
+spawn Actor B1 loc=-6000,-6000,3035 box=20,20,20 collision=block physics=true vel=0,0,-440 friction=0 restitution=0
+spawn Actor S2 loc=-6000,-5000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0
+spawn Actor B2 loc=-6000,-5000,3035 box=20,20,20 collision=block physics=true vel=0,0,-440 friction=0
+spawn Actor S3 loc=-6000,-4000,3000 box=200,200,10 collision=block physics=true mass=100000
+spawn Actor B3 loc=-6000,-4000,3035 box=20,20,20 collision=block physics=true vel=0,0,-440
+spawn Actor S4 loc=-6000,-3000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=0 restitution=0
+spawn Actor B4 loc=-6000,-3000,3035 rot=0,45,0 box=20,20,20 collision=block physics=true vel=0,0,-440 friction=0 restitution=0
+spawn Actor S5 loc=-6000,-2000,3000 box=200,200,10 collision=block physics=true mass=100000 friction=1 restitution=0
+spawn Actor B5 loc=-6000,-2000,3035 box=20,20,20 collision=block physics=true vel=0,0,-440 friction=1 restitution=0
+run 20

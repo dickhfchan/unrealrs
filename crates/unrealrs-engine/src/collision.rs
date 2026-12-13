@@ -1060,7 +1060,10 @@ impl Solid {
         if points.is_empty() {
             return single(self.core_support(-n));
         }
-        Some(Manifold { normal: n, points })
+        Some(Manifold {
+            normal: n,
+            points: solve_order(points),
+        })
     }
 
     /// A face's normal in place of an edge's cross product when the face
@@ -1115,11 +1118,13 @@ impl Solid {
                 let (j, k) = ((i + 1) % 3, (i + 2) % 3);
                 let face = *center + normal * half[i];
                 let (u, v) = (axes[j] * half[j], axes[k] * half[k]);
-                // Counter-clockwise seen from outside.
+                // Counter-clockwise seen from outside, from the corner on
+                // the low side of both other axes (the order UE 5.8.4 takes
+                // a landing box's corners in: `rigid_land_air.ues`).
                 let corners = if sign > 0.0 {
-                    vec![face + u + v, face - u + v, face - u - v, face + u - v]
+                    vec![face - u - v, face + u - v, face + u + v, face - u + v]
                 } else {
-                    vec![face + u + v, face + u - v, face - u - v, face - u + v]
+                    vec![face - u - v, face - u + v, face + u + v, face + u - v]
                 };
                 Some((normal, corners))
             }
@@ -1151,6 +1156,48 @@ impl Solid {
             }
         }
     }
+}
+
+/// A manifold's points in the order they are solved: the deepest (the
+/// first of equals), the one farthest from it, the one spanning the largest
+/// triangle with those two, then the rest as they come.
+///
+/// UE 5.8.4 (`rigid_land_air.ues` `B1`, `B4`): a box landing flat on its
+/// face, frictionless, leaves spinning about 9 and 4 deg/s about its own x
+/// and y axes per 300 cm/s of bounce, exactly what two passes over its
+/// corners in this order give, each corner's bounce in turn tipping the box
+/// under the others.
+fn solve_order(mut points: Vec<(Vector, f64)>) -> Vec<(Vector, f64)> {
+    const TIE: f64 = 1e-6;
+    if points.len() < 3 {
+        if points.len() == 2 && points[1].1 > points[0].1 + TIE {
+            points.swap(0, 1);
+        }
+        return points;
+    }
+    let mut first = 0;
+    for (i, p) in points.iter().enumerate() {
+        if p.1 > points[first].1 + TIE {
+            first = i;
+        }
+    }
+    let (a, da) = points.remove(first);
+    let pick = |points: &[(Vector, f64)], f: &dyn Fn(Vector) -> f64| {
+        let mut best = 0;
+        for (i, p) in points.iter().enumerate() {
+            if f(p.0) > f(points[best].0) + TIE {
+                best = i;
+            }
+        }
+        best
+    };
+    let second = pick(&points, &|p| (p - a).size_squared());
+    let (b, db) = points.remove(second);
+    let third = pick(&points, &|p| (b - a).cross(p - a).size());
+    let c = points.remove(third);
+    let mut ordered = vec![(a, da), (b, db), c];
+    ordered.extend(points);
+    ordered
 }
 
 /// `poly` clipped to the prism over face `face` (corners counter-clockwise

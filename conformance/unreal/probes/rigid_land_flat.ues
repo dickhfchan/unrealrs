@@ -1,0 +1,24 @@
+# Rigid 40 cm cubes dropped flat onto the floor, to see what breaks the symmetry.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor A loc=-6000,-6000,120 box=20,20,20 collision=block physics=true
+spawn Actor F0 loc=-6000,-5600,120 box=20,20,20 collision=block physics=true friction=0
+spawn Actor F0R0 loc=-6000,-5200,120 box=20,20,20 collision=block physics=true friction=0 restitution=0
+spawn Actor R0 loc=-6000,-4800,120 box=20,20,20 collision=block physics=true restitution=0
+spawn Actor Y45 loc=-6000,-4400,120 rot=0,45,0 box=20,20,20 collision=block physics=true
+spawn Actor Y90 loc=-6000,-4000,120 rot=0,90,0 box=20,20,20 collision=block physics=true
+spawn Actor Y30 loc=-6000,-3600,120 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor R180 loc=-6000,-3200,120 rot=0,0,180 box=20,20,20 collision=block physics=true
+spawn Actor P90 loc=-6000,-2800,120 rot=90,0,0 box=20,20,20 collision=block physics=true
+spawn Actor H30 loc=-6000,-2400,50 box=20,20,20 collision=block physics=true
+spawn Actor H5 loc=-6000,-2000,25 box=20,20,20 collision=block physics=true
+spawn Actor H1 loc=-6000,-1600,21 box=20,20,20 collision=block physics=true
+spawn Actor H300 loc=-6000,-1200,320 box=20,20,20 collision=block physics=true
+spawn Actor Wide loc=-6000,-800,120 box=40,20,10 collision=block physics=true
+spawn Actor Big loc=-6000,-400,140 box=40,40,40 collision=block physics=true
+spawn Actor F1 loc=-6000,0,120 box=20,20,20 collision=block physics=true friction=1
+spawn Actor F03 loc=-6000,400,120 box=20,20,20 collision=block physics=true friction=0.3
+spawn Actor R1 loc=-6000,800,120 box=20,20,20 collision=block physics=true restitution=1
+spawn Actor X100 loc=-6000,1200,120 box=20,20,20 collision=block physics=true vel=100,0,0
+spawn Actor Rest loc=-6000,1600,20.01 box=20,20,20 collision=block physics=true
+run 60

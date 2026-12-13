@@ -65,7 +65,8 @@ macro. The release binary is about 0.5 MB.
   and angular damping, spin, contacts found where a move ends and pushed out at up to 1000 cm/s,
   restitution and friction averaged with the other surface's, spheres that roll, and bodies that hit
   each other sharing the push by mass and keeping momentum, all stepped together. Contacts have up
-  to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing; each
+  to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing (a
+  bouncing contact point by point in a fixed order, as UE 5.8.4 turns a frictionless landing box); each
   contact's friction a step is capped by friction × its normal impulse, shared between the push and
   the velocity solve; settled bodies fall asleep until something touches them. Measured in UE 5.8.4
   (`conformance/unreal/probes/rigid_*.ues`).
@@ -172,7 +173,8 @@ not "a drop-in replacement for Unreal".
 
 1. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
    is and looks like rounding inside Unreal.
-2. Rigid bodies: the order Unreal works through a landing box's corners in, which turns it out of
-   square and decides how it tumbles (open difference 5 in `conformance/unreal/README.md`).
+2. Rigid bodies: how Unreal brakes a landing box by friction, which turns it out of square and
+   decides how it tumbles (open difference 5 in `conformance/unreal/README.md`; the frictionless
+   landing matches).
 3. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
    as static.
