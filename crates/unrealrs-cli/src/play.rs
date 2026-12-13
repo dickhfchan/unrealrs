@@ -52,8 +52,9 @@ pub struct Game {
 
 impl Game {
     /// Starts a game from a scene script, run as `unrealrs run` would (its
-    /// `run` lines included). The first player controller gets the default
-    /// input mappings unless the scene gave it some.
+    /// `run` lines included), and begins play. The first player controller
+    /// (a `player=true` pawn's, or the one a game mode logs in) gets the
+    /// default input mappings unless the scene gave it some.
     /// Files the scene names (`mesh=`) are found in `base_dir`.
     pub fn new(
         source: &str,
@@ -67,6 +68,10 @@ impl Game {
             return Err(e);
         }
         session.allow_fs = false;
+        // A game mode logs its player in as play begins: begin now (as the
+        // first step would), so a scene whose player comes from its game mode
+        // gets the default input too, not only one with a `player=true` pawn.
+        session.world.begin_play();
         if let Some(&pc) = session.world.player_controllers().first() {
             let bare = session
                 .world
@@ -314,14 +319,26 @@ fn accept(listener: TcpListener, shared: &Arc<Shared>, commands: &Sender<Command
     }
 }
 
-/// Whether a log line is news to a player: not the collision and movement
-/// chatter every frame brings.
+/// Whether a log line is news to a player: not the collision, movement and
+/// AI chatter every frame brings.
 fn worth_showing(line: &str) -> bool {
     let message = line.split_once("] ").map_or(line, |(_, m)| m);
     let kind = message.split(' ').next().unwrap_or("");
     !matches!(
         kind,
-        "Hit" | "BeginOverlap" | "EndOverlap" | "EndPlay" | "StartFalling" | "Landed" | "Jump"
+        "Hit"
+            | "BeginOverlap"
+            | "EndOverlap"
+            | "EndPlay"
+            | "StartFalling"
+            | "Landed"
+            | "Jump"
+            | "BTActive"
+            | "ServiceTick"
+            | "MoveRequest"
+            | "MoveCompleted"
+            | "TargetPerceptionUpdated"
+            | "ElapsedTime"
     )
 }
 
@@ -522,6 +539,31 @@ hud hello
         game.input("mouse 10 0").unwrap();
         assert!(game.input("press W;rm").is_err());
         assert!(game.input("mouse x 0").is_err());
+    }
+
+    #[test]
+    fn a_game_mode_player_gets_the_default_input() {
+        // The player comes from the game mode, as play begins: it must still
+        // get the default mappings (it used to get none, so WASD did nothing).
+        let scene = "\
+spawn Actor Floor loc=0,0,-50 box=1000,1000,50 collision=block
+spawn PlayerStart Start loc=0,0,100
+gamemode GameModeBase
+";
+        let mut game = Game::new(scene, World::new, None).unwrap();
+        let world = &game.session.world;
+        let pc = world.player_controllers()[0];
+        let controller = world.behavior::<PlayerController>(pc).unwrap();
+        assert!(!controller.input.contexts.is_empty());
+        game.input("press W").unwrap();
+        game.step(1.0 / 60.0);
+        let input = &game
+            .session
+            .world
+            .behavior::<PlayerController>(pc)
+            .unwrap()
+            .input;
+        assert!(input.action_value("IA_Move").y > 0.0);
     }
 
     #[test]
