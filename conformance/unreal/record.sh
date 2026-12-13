@@ -36,9 +36,15 @@ if [ "${UNREALRS_NO_BUILD:-0}" != 1 ]; then
 fi
 
 rm -f "$OUT"
+# `gamemode GameMode` replays the scene under AConformanceMatchGameMode, an AGameMode with match flow.
+GAME=/Script/UnrealRsConformance.ConformanceGameMode
+if grep -Eq '^gamemode GameMode( |$)' "$SCENE"; then
+	GAME=/Script/UnrealRsConformance.ConformanceMatchGameMode
+	UNREALRS_MAP=${UNREALRS_MAP:-/Engine/Maps/Entry}
+fi
 # -benchmark -fps=60 gives every frame the script's fixed 1/60 s step.
 "$UE_ROOT/Engine/Binaries/Mac/UnrealEditor-Cmd" "$PROJECT" \
-	${UNREALRS_MAP:+"$UNREALRS_MAP?game=/Script/UnrealRsConformance.ConformanceGameMode"} -game -nullrhi -nosound -unattended -nosplash \
+	${UNREALRS_MAP:+"$UNREALRS_MAP?game=$GAME"} -game -nullrhi -nosound -unattended -nosplash \
 	-benchmark -fps=60 -deterministic -stdout -FullStdOutLogOutput \
 	-UnrealRsScene="$SCENE" -UnrealRsOut="$OUT" ${UNREALRS_EXPORT:+-UnrealRsExport="$UNREALRS_EXPORT"} \
 	>"$LOG" 2>&1 || true

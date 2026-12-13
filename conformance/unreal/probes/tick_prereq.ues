@@ -1,0 +1,12 @@
+# Tick order and tick prerequisites: probes in each tick group tick in the order they were
+# spawned; on their 4th, 6th and 8th ticks A, B and W make themselves tick after C (same
+# group), P (a later group) and A (an earlier group), which takes effect the next frame.
+spawn TickProbe A tickgroup=PrePhysics prereqon=4 prereqname=C
+spawn TickProbe B tickgroup=PrePhysics prereqon=6 prereqname=P
+spawn TickProbe C tickgroup=PrePhysics
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe E tickgroup=PrePhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe Q tickgroup=PostPhysics
+spawn TickProbe W tickgroup=PostUpdateWork prereqon=8 prereqname=A
+run 10

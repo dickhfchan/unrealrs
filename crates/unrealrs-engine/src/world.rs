@@ -212,6 +212,9 @@ pub struct Actor {
     /// The tick group running when it was spawned, if it was spawned while the
     /// frame ticked, and the last group it has ticked in since.
     spawned_during: Option<(TickGroup, Option<TickGroup>)>,
+    /// Set (to its spawn number) if it was spawned while PrePhysics ran: it then
+    /// ticks ahead of the others in its group (see `World::tick_schedule`).
+    ticks_first: Option<u64>,
     components: Vec<Option<Box<dyn Component>>>,
     behavior: Option<Box<dyn Behavior>>,
     begun: bool,
@@ -310,6 +313,8 @@ pub struct World {
     pub gameplay_tag_registry: GameplayTagRegistry,
     /// The tick group running now, while the frame ticks.
     ticking: Option<TickGroup>,
+    /// Actors spawned so far.
+    spawn_count: u64,
 }
 
 impl Default for World {
@@ -340,6 +345,7 @@ impl World {
             nav_defs: crate::nav_areas::NavDefinitions::default(),
             gameplay_tag_registry: GameplayTagRegistry::default(),
             ticking: None,
+            spawn_count: 0,
         };
         gameplay::register_builtins(&mut world);
         world
@@ -556,6 +562,7 @@ impl World {
         let class_name = info.name.clone();
         let behavior = (info.factory)();
         let name = self.unique_name(&class_name, name);
+        self.spawn_count += 1;
         let actor = Actor {
             name,
             class: class_name,
@@ -570,6 +577,7 @@ impl World {
             gameplay_tags: GameplayTagContainer::new(),
             tick_prerequisites: Vec::new(),
             spawned_during: self.ticking.map(|g| (g, None)),
+            ticks_first: (self.ticking == Some(TickGroup::PrePhysics)).then_some(self.spawn_count),
             components: Vec::new(),
             behavior: Some(behavior),
             begun: false,
@@ -747,20 +755,33 @@ impl World {
     }
 
     /// The order actors tick in and the group each actor's own tick runs in,
-    /// delayed to its prerequisites' groups. Actors without prerequisites tick
-    /// first, in spawn order; those with prerequisites after them, each after
-    /// its prerequisites (UE 5.8.4, `tick_prereq.ues`: an actor made to wait for
-    /// another in its group moves to the end of the group, not just after it).
+    /// delayed to its prerequisites' groups (UE 5.8.4, `tick_prereq.ues`).
+    ///
+    /// The base order is spawn order, except that actors spawned while
+    /// PrePhysics ran go to the front (fitted to `tick_spawn.ues`: spawned
+    /// during PrePhysics they tick first in their group from the next frame
+    /// on, spawned during PostPhysics last). Each group is then walked in that
+    /// order: an actor whose prerequisites in the same group have not ticked
+    /// yet has them queued at once, ahead of the actors after it, and itself
+    /// waits until the walk is done (A waiting for C, in A B C E, ticks C B E A).
     fn tick_schedule(&self, ids: &[ActorId]) -> (Vec<ActorId>, HashMap<ActorId, TickGroup>) {
-        let mut groups: HashMap<ActorId, TickGroup> = ids
+        let mut base: Vec<ActorId> = ids.to_vec();
+        let front = |id: &ActorId| self.raw(*id).is_some_and(|a| a.ticks_first.is_some());
+        if base.iter().any(front) {
+            let (mut first, rest): (Vec<ActorId>, Vec<ActorId>) = base.into_iter().partition(front);
+            first.sort_by_key(|&id| std::cmp::Reverse(self.raw(id).and_then(|a| a.ticks_first)));
+            first.extend(rest);
+            base = first;
+        }
+        let mut groups: HashMap<ActorId, TickGroup> = base
             .iter()
             .filter_map(|&id| Some((id, self.raw(id)?.tick_group)))
             .collect();
-        if !ids.iter().any(|&id| {
+        if !base.iter().any(|&id| {
             self.raw(id)
                 .is_some_and(|a| !a.tick_prerequisites.is_empty())
         }) {
-            return (ids.to_vec(), groups);
+            return (base, groups);
         }
         let prereqs = |id: ActorId| -> Vec<ActorId> {
             self.raw(id).map_or(Vec::new(), |a| {
@@ -771,14 +792,13 @@ impl World {
                     .collect()
             })
         };
-        let mut order = Vec::with_capacity(ids.len());
-        let (mut left, dependents): (Vec<ActorId>, Vec<ActorId>) =
-            ids.iter().partition(|&&id| prereqs(id).is_empty());
-        left.extend(dependents);
+        // Delay each actor to its prerequisites' groups, prerequisites first.
+        let mut resolved: BTreeSet<ActorId> = BTreeSet::new();
+        let mut left: Vec<ActorId> = base.clone();
         while !left.is_empty() {
             let next = left
                 .iter()
-                .position(|&id| prereqs(id).iter().all(|p| order.contains(p)))
+                .position(|&id| prereqs(id).iter().all(|p| resolved.contains(p)))
                 .unwrap_or(0);
             let id = left.remove(next);
             let group = prereqs(id)
@@ -786,7 +806,58 @@ impl World {
                 .filter_map(|p| groups.get(p).copied())
                 .fold(groups[&id], TickGroup::max);
             groups.insert(id, group);
-            order.push(id);
+            resolved.insert(id);
+        }
+        let mut order = Vec::with_capacity(base.len());
+        let mut queued: BTreeSet<ActorId> = BTreeSet::new();
+        for group in TickGroup::ALL {
+            let in_group = |id: ActorId| groups.get(&id) == Some(&group);
+            let mut waiting = Vec::new();
+            for &id in base.iter().filter(|&&id| in_group(id)) {
+                if queued.contains(&id) {
+                    continue;
+                }
+                let pending: Vec<ActorId> = prereqs(id)
+                    .into_iter()
+                    .filter(|&p| in_group(p) && !queued.contains(&p))
+                    .collect();
+                if pending.is_empty() {
+                    queued.insert(id);
+                    order.push(id);
+                    continue;
+                }
+                // Queue the prerequisites (and theirs) now; this one waits.
+                let mut stack: Vec<ActorId> = pending.into_iter().rev().collect();
+                let mut guard = 0;
+                while let Some(p) = stack.pop() {
+                    guard += 1;
+                    if queued.contains(&p) || guard > 4 * base.len() {
+                        continue;
+                    }
+                    let deeper: Vec<ActorId> = prereqs(p)
+                        .into_iter()
+                        .filter(|&q| in_group(q) && !queued.contains(&q))
+                        .collect();
+                    if deeper.is_empty() {
+                        queued.insert(p);
+                        order.push(p);
+                    } else {
+                        stack.push(p);
+                        stack.extend(deeper.into_iter().rev());
+                    }
+                }
+                waiting.push(id);
+            }
+            for id in waiting {
+                if queued.insert(id) {
+                    order.push(id);
+                }
+            }
+        }
+        for &id in &base {
+            if !queued.contains(&id) {
+                order.push(id);
+            }
         }
         (order, groups)
     }

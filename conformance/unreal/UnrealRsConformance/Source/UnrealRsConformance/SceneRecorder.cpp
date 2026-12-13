@@ -199,6 +199,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 	--FramesLeft;
 	++Frame;
 	Time += DeltaSeconds;
+	FrameCounters.Add(Frame, GFrameCounter);
 
 	// Input is consumed each frame (AddMovementInput), so re-apply the held input.
 	for (TPair<FString, FWalker>& Pair : Walkers)
@@ -268,6 +269,12 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 		return true;
 	}
 	const FString Command = Tokens[0];
+	bool bFramework = false;
+	const bool bFrameworkOk = FrameworkCommand(Tokens, bFramework);
+	if (bFramework)
+	{
+		return bFrameworkOk;
+	}
 	if (Command == TEXT("set"))
 	{
 		return Set(Tokens);
@@ -1443,6 +1450,7 @@ void ASceneRecorder::RecordFrame()
 		}
 		Paths.Add(FString::Printf(TEXT("\"%s\":[%s]"), *Pair.Key, *FString::Join(Texts, TEXT(","))));
 	}
+	CollectFrameworkEvents();
 	TArray<FString> Events;
 	for (const FString& Event : PendingEvents)
 	{

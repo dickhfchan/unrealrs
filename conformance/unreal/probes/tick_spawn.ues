@@ -1,0 +1,12 @@
+# Actors spawned while the frame ticks tick in that same frame: S and T spawn probes during
+# PrePhysics (S1 in PrePhysics, which has run, T1 in PostPhysics, which has not), U and V
+# during PostPhysics (U1 in PrePhysics, V1 in PostPhysics).
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe S tickgroup=PrePhysics spawnon=3 spawnname=S1 spawngroup=PrePhysics
+spawn TickProbe T tickgroup=PrePhysics spawnon=3 spawnname=T1 spawngroup=PostPhysics
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe U tickgroup=PostPhysics spawnon=3 spawnname=U1 spawngroup=PrePhysics
+spawn TickProbe V tickgroup=PostPhysics spawnon=3 spawnname=V1 spawngroup=PostPhysics
+spawn TickProbe W tickgroup=PostUpdateWork
+run 6

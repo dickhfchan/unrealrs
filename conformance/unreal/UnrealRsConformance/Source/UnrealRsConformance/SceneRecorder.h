@@ -53,7 +53,19 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
+	/** Records an actor spawned outside the script (a player's pawn) under Name (SceneRecorderFramework.cpp). */
+	void AddFrameworkActor(const FString& Name, AActor* Actor);
+	/** The script name of a recorded actor, or empty. */
+	FString ScriptNameOf(const AActor* Actor) const;
+
 private:
+	/** Game framework commands (SceneRecorderFramework.cpp); sets bHandled if Tokens is one. */
+	bool FrameworkCommand(const TArray<FString>& Tokens, bool& bHandled);
+	/** Adds the framework probes' events of the frame being recorded to PendingEvents. */
+	void CollectFrameworkEvents();
+	/** GFrameCounter of each recorded frame. */
+	TMap<int64, uint64> FrameCounters;
+
 	struct FWalker
 	{
 		TWeakObjectPtr<ACharacter> Character;

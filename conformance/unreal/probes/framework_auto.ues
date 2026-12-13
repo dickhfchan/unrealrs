@@ -1,0 +1,6 @@
+# AGameMode without a delayed start: the match starts as soon as the player has logged in,
+# and the game state counts whole seconds of the match in ElapsedTime.
+gamemode GameMode pawn=Pawn
+spawn PlayerStart Start loc=0,0,100 rot=0,30,0
+spawn TickProbe Probe tickgroup=PostUpdateWork
+run 130
