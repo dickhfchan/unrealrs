@@ -1,0 +1,62 @@
+# Arena: the second sample game, for `unrealrs play examples/arena.ues`.
+# Shoot the red enemies (left mouse button or F) before they get you. They
+# patrol, chase you when they see you, hit you when they reach you, and go
+# to where they last saw you or heard your shots. Five kills win; three
+# deaths or the clock lose. Killed enemies come back after a while.
+# Game logic: crates/unrealrs-cli/src/arena.rs (ArenaMode, ArenaGame,
+# ArenaHero, ArenaBolt, ArenaEnemy and the tree's Rust tasks).
+
+# The arena: a 40 m square floor whose top is at z 0, walled in, with
+# pillars for cover and a platform reached by a ramp of triangles.
+spawn Actor Floor loc=0,0,-50 box=2000,2000,50 collision=block tag=color:4b5b6b
+spawn Actor WallN loc=2050,0,150 box=50,2100,150 collision=block tag=color:707784
+spawn Actor WallS loc=-2050,0,150 box=50,2100,150 collision=block tag=color:707784
+spawn Actor WallE loc=0,2050,150 box=2000,50,150 collision=block tag=color:707784
+spawn Actor WallW loc=0,-2050,150 box=2000,50,150 collision=block tag=color:707784
+spawn Actor PillarA loc=-300,700,150 box=120,120,150 collision=block tag=color:8a7a5a
+spawn Actor PillarB loc=-300,-700,150 box=120,120,150 collision=block tag=color:8a7a5a
+spawn Actor PillarC loc=500,-1300,150 box=120,120,150 collision=block tag=color:8a7a5a
+spawn Actor Platform loc=1200,1200,100 box=400,400,100 collision=block tag=color:8a7a5a
+spawn Actor Ramp tris=400,1000,0;400,1400,0;800,1400,200;400,1000,0;800,1400,200;800,1000,200 collision=block tag=color:a08a60
+
+# Navigation: a navmesh over the arena, a mud pit enemies walk around if
+# they can (ten times the cost), and a link to jump down off the platform.
+navmesh min=-2000,-2000,-100 max=2000,2000,400
+navarea Mud DefaultCost=10
+spawn NavModifierVolume MudPit loc=500,0,50 box=250,500,100 AreaClass=Mud
+spawn NavLinkProxy PlatformDrop loc=1200,1600,0 left=0,-100,200 right=0,250,0 direction=lefttoright
+
+# The enemies' blackboard and behaviour tree: attack the target in range,
+# chase it while it is seen, search where it was last seen or heard, and
+# otherwise patrol. ArenaRange, ArenaAttack, ArenaForget and ArenaNextPatrol
+# are Rust (arena.rs); the enemies' perception writes Target and LastKnown.
+blackboard EnemyBB Target:object LastKnown:vector PatrolPoint:vector InRange:bool
+tree EnemyTree blackboard=EnemyBB
+selector
+  @blackboard Target isset abort=both
+  +service ArenaRange interval=0.1 deviation=0 onstart=true
+  selector name=Combat
+    @blackboard InRange isset abort=both
+    sequence name=Attack
+      task ArenaAttack
+      wait 0.8 deviation=0
+    moveto Target acceptance=60 name=Chase
+  @blackboard LastKnown isset abort=lower
+  sequence name=Search
+    moveto LastKnown acceptance=50 name=GoLook
+    wait 2 deviation=0 name=LookAround
+    task ArenaForget
+  sequence name=Patrol
+    task ArenaNextPatrol
+    moveto PatrolPoint acceptance=50 name=Walk
+    wait 1 deviation=0
+end
+
+spawn ArenaEnemy Grunt1 loc=1300,-900,92 rot=0,180,0 Patrol=1300,-900,92;1300,500,92
+spawn ArenaEnemy Grunt2 loc=1200,1200,292 rot=0,180,0 Patrol=1200,1200,292;250,1200,92;1200,1800,92
+spawn ArenaEnemy Grunt3 loc=-500,1500,92 rot=0,0,0 Patrol=-500,1500,92;-1500,1500,92
+
+# The player starts in the west, facing east.
+spawn PlayerStart Start loc=-1600,0,92 rot=0,0,0
+gamemode ArenaMode
+spawn ArenaGame Rules ScoreToWin=5 TimeLimit=180 Lives=3 PlayerRespawnDelay=2 EnemyRespawnDelay=6

@@ -29,10 +29,29 @@ fixed 1/60 s step and serves it on 127.0.0.1. Open the page in a browser: it dra
 a canvas (flat-shaded boxes, spheres, capsules and convex hulls, and a floor grid) and sends keyboard
 and mouse input back: **WASD** to move, the **mouse** (click to capture it, Esc to let go) or the
 **arrow keys** to look, **Space** to jump, **C** to crouch. The text game code puts in `World::hud`
-(or a scene's `hud` line) shows top left. The first `player=true` pawn is the player; if the scene
-gave its controller no input mapping context, it gets the default one (`inputdefaults`).
+(or a scene's `hud` line) shows top left. The first player controller (a `player=true` pawn's, or the one a
+`gamemode` logs in as play begins) is the player; if the scene gave it no input mapping context, it
+gets the default one (`inputdefaults`).
 `examples/collector.ues` is a small game on it: collect the coins before the clock runs out, riding a
 lift and a slider and dodging a turret's bolts (its logic is `crates/unrealrs-cli/src/collector.rs`).
+
+```sh
+cargo run --release -p unrealrs-cli -- play examples/arena.ues               # the second sample game
+```
+
+`examples/arena.ues` is a small third-person shooter that puts the newer systems together (its logic is
+`crates/unrealrs-cli/src/arena.rs`). Shoot with **F** or the **left mouse button**: bolts deal point
+damage. Three enemies run a behaviour tree from the scene (blackboard keys `Target`, `LastKnown`,
+`PatrolPoint`, `InRange`; Rust tasks and a service): they patrol over the navmesh (around a costly mud
+area, up a ramp of triangles and down a jump link off a platform), chase you when their sight sees you,
+hit you in range, and search where they last saw you or heard your shots. Health is kept by each pawn's
+`take_damage`; the dead are tagged `State.Dead` and removed, alerted enemies `Enemy.Alerted`. The game
+mode (`ArenaMode`, match flow) spawns you at the `PlayerStart`, restarts you there after a death while
+you have lives, respawns killed enemies on a timer, and ends the match on five kills (your
+`PlayerState` score), three deaths or the clock; the HUD shows health, lives, score, time and the match
+state. Headless, `cargo test -p unrealrs-cli arena` plays it with injected input (a kill raising the
+score, an enemy seeing and chasing, a death and respawn, the match's three endings, a repeat run giving
+the same frames), and `unrealrs run` takes the scene with `run <frames>` lines added.
 
 The server has no other dependencies and speaks plain HTTP, so it can be driven by other tools too:
 
@@ -314,7 +333,16 @@ impl Behavior for Turret {
 world.register_class("Turret", Some("Actor"), || Box::new(Turret { range: 100.0, label: String::new() }));
 ```
 
-See `crates/unrealrs-engine/tests/` for worked examples.
+Behaviours also hear of damage taken (`take_damage`, after `TakeAnyDamage` is logged) and, on AI pawns,
+of their perception's updates (`target_perception_updated`, as `TargetPerceptionUpdated` is logged).
+Game code spawns actors during play with their properties set before BeginPlay
+(`World::spawn_deferred`, Unreal's `SpawnActorDeferred` + `FinishSpawning`), gives a character an AI
+controller (`ai::possess`, what `ai=true` does) and runs the scene's behaviour trees on it: blackboards,
+trees and Rust tasks and services live in `World::ai`, so a world factory can register tasks for every
+way a scene runs (`run`, `mcp`, `play`, `reset`).
+
+See `crates/unrealrs-engine/tests/` for worked examples (`composition.rs` for these together, and
+`crates/unrealrs-cli/src/arena.rs` for a whole game).
 
 ## Feasibility
 
@@ -396,6 +424,7 @@ not "a drop-in replacement for Unreal".
   end), and no per-agent navmeshes; a tile with several holes can be cut into other regions than
   Unreal's. Rebuilt tiles are used a fixed six frames after the change,
   where Unreal builds them in the background over a time that varies with the size of the change.
+  A destroyed actor's stimuli are dropped without an event (a choice: not yet recorded in Unreal).
   Perception detects every pawn (no teams or affiliation) and checks every target every frame:
   Unreal's sight time-slicing (`MaxTracesPerTick`) was not seen with five pawns and is not modelled.
   Blackboard decorators compare keys with constants only; there are no `BTTask_SetKeyValue`-style

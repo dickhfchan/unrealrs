@@ -1,6 +1,7 @@
 //! `unrealrs`: drives the headless runtime from a scene script, serves it
 //! to an agent as an MCP server, or plays it in real time in a browser.
 
+mod arena;
 mod collector;
 mod compare;
 mod mcp;
@@ -31,15 +32,18 @@ USAGE:
                                      mouse/arrows, Space, C; see README
 
 The sample game's classes (Pickup, MovingPlatform, HazardLauncher, Hazard,
-CollectorGame; examples/collector.ues) are available to every scene.
+CollectorGame; examples/collector.ues) and the arena's (ArenaMode, ArenaGame,
+ArenaHero, ArenaEnemy, ArenaBolt; examples/arena.ues) are available to every scene.
 
 SCRIPT
 ";
 
-/// A new world with the sample game's classes registered.
+/// A new world with the sample games' classes (and the arena's behaviour
+/// tree tasks) registered.
 fn make_world() -> World {
     let mut world = World::new();
     collector::register(&mut world);
+    arena::register(&mut world);
     world
 }
 
