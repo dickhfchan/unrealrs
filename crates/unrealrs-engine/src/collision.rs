@@ -160,6 +160,11 @@ impl Hull {
         &self.points
     }
 
+    /// Its faces' outlines, corners in order round each, in its own space.
+    pub fn faces(&self) -> &[Vec<Vector>] {
+        &self.rings
+    }
+
     /// cm³.
     pub fn volume(&self) -> f64 {
         self.volume

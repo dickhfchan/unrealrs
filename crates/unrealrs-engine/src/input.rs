@@ -829,9 +829,11 @@ fn trigger_arg(value: &str, threshold: Option<f64>) -> Result<TriggerKind, Strin
         "hold" => TriggerKind::Hold(threshold.unwrap_or(1.0)),
         "holdandrelease" | "holdrelease" => TriggerKind::HoldAndRelease(threshold.unwrap_or(1.0)),
         "tap" => TriggerKind::Tap(threshold.unwrap_or(0.2)),
-        _ => return Err(format!(
+        _ => {
+            return Err(format!(
             "trigger: expected down, pressed, released, hold, holdandrelease or tap, got '{value}'"
-        )),
+        ))
+        }
     })
 }
 
@@ -1026,6 +1028,7 @@ pub(crate) fn command(
         }
         ("actions", [player]) => {
             let pc = controller_for(world, player)?;
+            let assets = world.input_assets.clone();
             let input = &controller_mut(world, pc).input;
             return Ok(input
                 .actions
@@ -1042,7 +1045,10 @@ pub(crate) fn command(
                     )
                 })
                 .zip(input.actions.keys())
-                .map(|(text, name)| format!("{name}: {text}"))
+                .map(|(text, name)| {
+                    let name = assets.action(name).map_or(name.as_str(), |a| &a.name);
+                    format!("{name}: {text}")
+                })
                 .collect());
         }
         _ => return Err(format!("bad {command} command")),
