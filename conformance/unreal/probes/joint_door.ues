@@ -1,0 +1,22 @@
+# Hinged bodies pushed by balls. Door*: a 100 x 10 x 200 door hinged at its
+# left edge about the vertical (the joint frame pitched up so its x, the twist
+# axis, points up; twist the only free motion), 10 cm above the floor; a
+# 15 cm ball thrown at it at 600 cm/s, 30 cm from its free edge. DoorLim:
+# twist limited to 45 degrees. Saw*: a 200 x 20 x 10 plank hinged at its
+# middle about y (frame turned 90 in yaw), twist limited to 20 degrees, a ball
+# dropped 100 cm onto one end. Trap: a 100 x 100 x 10 plate hinged at one
+# edge about y, twist limited to 60, falling open.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Door loc=-6000,-6000,110 box=50,5,100 collision=block physics=true
+spawn PhysicsConstraint JDoor loc=-6050,-6000,110 rot=90,0,0 actor1=Door swing1=locked swing2=locked twist=free
+spawn Actor DoorBall loc=-5980,-6200,150 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor DoorLim loc=-6000,-5000,110 box=50,5,100 collision=block physics=true
+spawn PhysicsConstraint JDoorLim loc=-6050,-5000,110 rot=90,0,0 actor1=DoorLim swing1=locked swing2=locked twist=limited twistlimit=45
+spawn Actor DoorLimBall loc=-5980,-5200,150 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor Saw loc=-6000,-4000,100 box=100,10,5 collision=block physics=true
+spawn PhysicsConstraint JSaw loc=-6000,-4000,100 rot=0,90,0 actor1=Saw swing1=locked swing2=locked twist=limited twistlimit=20
+spawn Actor SawBall loc=-5920,-4000,215 radius=10 collision=block physics=true
+spawn Actor Trap loc=-6000,-3000,200 box=50,50,5 collision=block physics=true
+spawn PhysicsConstraint JTrap loc=-6050,-3000,200 rot=0,90,0 actor1=Trap swing1=locked swing2=locked twist=limited twistlimit=60
+run 150

@@ -1,0 +1,34 @@
+# Breakable joints. L*: 10 cm balls (2.93 kg, weight 2873 kg cm/s2) hanging
+# from a ball-and-socket joint 50 cm above, with LinearBreakThreshold from
+# 1000 to 100000; LV*: the same thrown sideways at 500 cm/s, pulling harder.
+# A*: 20 cm boxes on fully locked joints 50 cm aside, so their weight twists
+# the joint, with AngularBreakThreshold from 1e4 to 1e8. Each break is a
+# ConstraintBroken event.
+set kill_z=-100000
+spawn Actor L1k loc=-6000,-6000,2950 radius=10 collision=block physics=true
+spawn PhysicsConstraint JL1k loc=-6000,-6000,3000 actor1=L1k swing1=free swing2=free twist=free linearbreak=1000
+spawn Actor L2k loc=-6000,-5800,2950 radius=10 collision=block physics=true
+spawn PhysicsConstraint JL2k loc=-6000,-5800,3000 actor1=L2k swing1=free swing2=free twist=free linearbreak=2500
+spawn Actor L3k loc=-6000,-5600,2950 radius=10 collision=block physics=true
+spawn PhysicsConstraint JL3k loc=-6000,-5600,3000 actor1=L3k swing1=free swing2=free twist=free linearbreak=3000
+spawn Actor L10k loc=-6000,-5400,2950 radius=10 collision=block physics=true
+spawn PhysicsConstraint JL10k loc=-6000,-5400,3000 actor1=L10k swing1=free swing2=free twist=free linearbreak=10000
+spawn Actor L100k loc=-6000,-5200,2950 radius=10 collision=block physics=true
+spawn PhysicsConstraint JL100k loc=-6000,-5200,3000 actor1=L100k swing1=free swing2=free twist=free linearbreak=100000
+spawn Actor LV10k loc=-6000,-5000,2950 radius=10 collision=block physics=true vel=500,0,0
+spawn PhysicsConstraint JLV10k loc=-6000,-5000,3000 actor1=LV10k swing1=free swing2=free twist=free linearbreak=10000
+spawn Actor LV20k loc=-6000,-4800,2950 radius=10 collision=block physics=true vel=500,0,0
+spawn PhysicsConstraint JLV20k loc=-6000,-4800,3000 actor1=LV20k swing1=free swing2=free twist=free linearbreak=20000
+spawn Actor LV40k loc=-6000,-4600,2950 radius=10 collision=block physics=true vel=500,0,0
+spawn PhysicsConstraint JLV40k loc=-6000,-4600,3000 actor1=LV40k swing1=free swing2=free twist=free linearbreak=40000
+spawn Actor A4 loc=-6000,-4400,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JA4 loc=-6050,-4400,3000 actor1=A4 swing1=locked swing2=locked twist=locked angularbreak=10000
+spawn Actor A5 loc=-6000,-4200,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JA5 loc=-6050,-4200,3000 actor1=A5 swing1=locked swing2=locked twist=locked angularbreak=100000
+spawn Actor A6 loc=-6000,-4000,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JA6 loc=-6050,-4000,3000 actor1=A6 swing1=locked swing2=locked twist=locked angularbreak=1000000
+spawn Actor A7 loc=-6000,-3800,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JA7 loc=-6050,-3800,3000 actor1=A7 swing1=locked swing2=locked twist=locked angularbreak=10000000
+spawn Actor A8 loc=-6000,-3600,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JA8 loc=-6050,-3600,3000 actor1=A8 swing1=locked swing2=locked twist=locked angularbreak=100000000
+run 120

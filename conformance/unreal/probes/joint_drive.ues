@@ -1,0 +1,17 @@
+# Angular drives on a vertical hinge (frame pitched up, twist free, the rest
+# locked), 40 x 10 x 10 boxes centred 30 cm from the hinge. Vel*: velocity
+# target 0.5 rev/s about the twist axis with drive strength 0,1,0 / 0,10,0 /
+# 0,100,0 (spring, damping, force limit 0 = none). Ori*: orientation target
+# 90 degrees of twist with spring 100 or 1000 and damping 10.
+set kill_z=-100000
+spawn Actor Vel1 loc=-5970,-6000,3000 box=20,5,5 collision=block physics=true
+spawn PhysicsConstraint JVel1 loc=-6000,-6000,3000 rot=90,0,0 actor1=Vel1 swing1=locked swing2=locked twist=free angveltarget=0.5,0,0 angdrive=0,1,0
+spawn Actor Vel10 loc=-5970,-5800,3000 box=20,5,5 collision=block physics=true
+spawn PhysicsConstraint JVel10 loc=-6000,-5800,3000 rot=90,0,0 actor1=Vel10 swing1=locked swing2=locked twist=free angveltarget=0.5,0,0 angdrive=0,10,0
+spawn Actor Vel100 loc=-5970,-5600,3000 box=20,5,5 collision=block physics=true
+spawn PhysicsConstraint JVel100 loc=-6000,-5600,3000 rot=90,0,0 actor1=Vel100 swing1=locked swing2=locked twist=free angveltarget=0.5,0,0 angdrive=0,100,0
+spawn Actor Ori100 loc=-5970,-5400,3000 box=20,5,5 collision=block physics=true
+spawn PhysicsConstraint JOri100 loc=-6000,-5400,3000 rot=90,0,0 actor1=Ori100 swing1=locked swing2=locked twist=free orienttarget=0,0,90 angdrive=100,10,0
+spawn Actor Ori1000 loc=-5970,-5200,3000 box=20,5,5 collision=block physics=true
+spawn PhysicsConstraint JOri1000 loc=-6000,-5200,3000 rot=90,0,0 actor1=Ori1000 swing1=locked swing2=locked twist=free orienttarget=0,0,90 angdrive=1000,10,0
+run 120

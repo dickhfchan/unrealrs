@@ -1,0 +1,42 @@
+# Bodies joined to the world by one PhysicsConstraint each, no floor. The
+# joint is at loc=, its frame turned by rot=; x/y/z are its linear motions
+# (locked unless given), swing1/swing2/twist its angular ones, limits in cm
+# and degrees. Ball*: 10 cm spheres 100 cm from the joint along +x, swinging
+# down from level (S: ball and socket; M: mass 50; Box: a 20 cm box; V: hanging
+# below and thrown at 300 cm/s). H1/H2/HT: one angular motion free, the rest
+# locked, so only the hinge about y lets the ball fall. L1/L2: that hinge
+# limited to 30 degrees. Rope: all three linear limited to 100 cm, the ball
+# 50 cm aside. Rail: only x free, the frame pitched down 30 degrees. Stop: x
+# limited to 50 cm, pitched straight down. Cone: swings limited to 30 and 45,
+# twist locked, frame pointing down, the ball thrown sideways. Held: a box on
+# a fully locked joint 50 cm aside.
+set kill_z=-100000
+spawn Actor S loc=-6000,-6000,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JS loc=-6100,-6000,3000 actor1=S swing1=free swing2=free twist=free
+spawn Actor M loc=-6000,-5600,3000 radius=10 mass=50 collision=block physics=true
+spawn PhysicsConstraint JM loc=-6100,-5600,3000 actor1=M swing1=free swing2=free twist=free
+spawn Actor Box loc=-6000,-5200,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JBox loc=-6100,-5200,3000 actor1=Box swing1=free swing2=free twist=free
+spawn Actor V loc=-6000,-4800,2900 radius=10 collision=block physics=true vel=300,0,0
+spawn PhysicsConstraint JV loc=-6000,-4800,3000 actor1=V swing1=free swing2=free twist=free
+spawn Actor H1 loc=-6000,-4400,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JH1 loc=-6100,-4400,3000 actor1=H1 swing1=free swing2=locked twist=locked
+spawn Actor H2 loc=-6000,-4000,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JH2 loc=-6100,-4000,3000 actor1=H2 swing1=locked swing2=free twist=locked
+spawn Actor HT loc=-6000,-3600,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JHT loc=-6100,-3600,3000 actor1=HT swing1=locked swing2=locked twist=free
+spawn Actor L1 loc=-6000,-3200,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JL1 loc=-6100,-3200,3000 actor1=L1 swing1=limited swing1limit=30 swing2=limited swing2limit=30 twist=locked
+spawn Actor L2 loc=-6000,-2800,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JL2 loc=-6100,-2800,3000 actor1=L2 swing1=locked swing2=limited swing2limit=30 twist=locked
+spawn Actor Rope loc=-6050,-2400,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JRope loc=-6100,-2400,3000 actor1=Rope x=limited y=limited z=limited limit=100 swing1=free swing2=free twist=free
+spawn Actor Rail loc=-6000,-2000,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JRail loc=-6000,-2000,3000 rot=-30,0,0 actor1=Rail x=free y=locked z=locked swing1=locked swing2=locked twist=locked
+spawn Actor Stop loc=-6000,-1600,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JStop loc=-6000,-1600,3000 rot=-90,0,0 actor1=Stop x=limited y=locked z=locked limit=50 swing1=locked swing2=locked twist=locked
+spawn Actor Cone loc=-6000,-1200,2900 box=5,5,5 collision=block physics=true vel=200,300,0
+spawn PhysicsConstraint JCone loc=-6000,-1200,3000 rot=-90,0,0 actor1=Cone swing1=limited swing1limit=30 swing2=limited swing2limit=45 twist=locked
+spawn Actor Held loc=-6000,-800,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JHeld loc=-6050,-800,3000 actor1=Held swing1=locked swing2=locked twist=locked
+run 150

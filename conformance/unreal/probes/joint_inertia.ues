@@ -1,0 +1,51 @@
+# Inertia conditioning: single bodies on a ball-and-socket joint to the world,
+# starting level and falling. The first frame's drop shows the inertia the
+# solver gives the body about the hinge line. B<hx>_<hy>_<hz>X<d>: a box with
+# those half extents, the joint d cm along -x from its centre (so it turns
+# about y); ...Y<d>: the joint along -y (turns about x); S<r>X<d>: a sphere.
+set kill_z=-100000
+spawn Actor B10_5_5X12 loc=-6000,-6000,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5X12 loc=-6012,-6000,3000 actor1=B10_5_5X12 swing1=free swing2=free twist=free
+spawn Actor B10_5_5X15 loc=-6000,-5700,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5X15 loc=-6015,-5700,3000 actor1=B10_5_5X15 swing1=free swing2=free twist=free
+spawn Actor B10_5_5X20 loc=-6000,-5400,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5X20 loc=-6020,-5400,3000 actor1=B10_5_5X20 swing1=free swing2=free twist=free
+spawn Actor B10_5_5X30 loc=-6000,-5100,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5X30 loc=-6030,-5100,3000 actor1=B10_5_5X30 swing1=free swing2=free twist=free
+spawn Actor B10_5_5X50 loc=-6000,-4800,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5X50 loc=-6050,-4800,3000 actor1=B10_5_5X50 swing1=free swing2=free twist=free
+spawn Actor B10_5_5Y10 loc=-6000,-4500,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5Y10 loc=-6000,-4510,3000 actor1=B10_5_5Y10 swing1=free swing2=free twist=free
+spawn Actor B10_5_5Y15 loc=-6000,-4200,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5Y15 loc=-6000,-4215,3000 actor1=B10_5_5Y15 swing1=free swing2=free twist=free
+spawn Actor B10_5_5Y30 loc=-6000,-3900,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JB10_5_5Y30 loc=-6000,-3930,3000 actor1=B10_5_5Y30 swing1=free swing2=free twist=free
+spawn Actor B5_5_10X6 loc=-6000,-3600,3000 box=5,5,10 collision=block physics=true
+spawn PhysicsConstraint JB5_5_10X6 loc=-6006,-3600,3000 actor1=B5_5_10X6 swing1=free swing2=free twist=free
+spawn Actor B5_5_10X10 loc=-6000,-3300,3000 box=5,5,10 collision=block physics=true
+spawn PhysicsConstraint JB5_5_10X10 loc=-6010,-3300,3000 actor1=B5_5_10X10 swing1=free swing2=free twist=free
+spawn Actor B5_5_10X20 loc=-6000,-3000,3000 box=5,5,10 collision=block physics=true
+spawn PhysicsConstraint JB5_5_10X20 loc=-6020,-3000,3000 actor1=B5_5_10X20 swing1=free swing2=free twist=free
+spawn Actor B50_50_5X50 loc=-6000,-2700,3000 box=50,50,5 collision=block physics=true
+spawn PhysicsConstraint JB50_50_5X50 loc=-6050,-2700,3000 actor1=B50_50_5X50 swing1=free swing2=free twist=free
+spawn Actor B50_50_5X60 loc=-6000,-2400,3000 box=50,50,5 collision=block physics=true
+spawn PhysicsConstraint JB50_50_5X60 loc=-6060,-2400,3000 actor1=B50_50_5X60 swing1=free swing2=free twist=free
+spawn Actor B50_50_5X80 loc=-6000,-2100,3000 box=50,50,5 collision=block physics=true
+spawn PhysicsConstraint JB50_50_5X80 loc=-6080,-2100,3000 actor1=B50_50_5X80 swing1=free swing2=free twist=free
+spawn Actor B50_50_5X120 loc=-6000,-1800,3000 box=50,50,5 collision=block physics=true
+spawn PhysicsConstraint JB50_50_5X120 loc=-6120,-1800,3000 actor1=B50_50_5X120 swing1=free swing2=free twist=free
+spawn Actor B10_10_10X12 loc=-6000,-1500,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JB10_10_10X12 loc=-6012,-1500,3000 actor1=B10_10_10X12 swing1=free swing2=free twist=free
+spawn Actor B10_10_10X15 loc=-6000,-1200,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JB10_10_10X15 loc=-6015,-1200,3000 actor1=B10_10_10X15 swing1=free swing2=free twist=free
+spawn Actor B10_10_10X30 loc=-6000,-900,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JB10_10_10X30 loc=-6030,-900,3000 actor1=B10_10_10X30 swing1=free swing2=free twist=free
+spawn Actor S10X12 loc=-6000,-600,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JS10X12 loc=-6012,-600,3000 actor1=S10X12 swing1=free swing2=free twist=free
+spawn Actor S10X15 loc=-6000,-300,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JS10X15 loc=-6015,-300,3000 actor1=S10X15 swing1=free swing2=free twist=free
+spawn Actor S10X30 loc=-6000,0,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JS10X30 loc=-6030,0,3000 actor1=S10X30 swing1=free swing2=free twist=free
+spawn Actor S30X40 loc=-6000,300,3000 radius=30 collision=block physics=true
+spawn PhysicsConstraint JS30X40 loc=-6040,300,3000 actor1=S30X40 swing1=free swing2=free twist=free
+run 60

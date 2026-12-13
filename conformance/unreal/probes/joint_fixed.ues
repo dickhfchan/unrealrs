@@ -1,0 +1,20 @@
+# Fixed joints (every motion locked) between two bodies. Drop: two 20 cm
+# boxes 30 cm apart joined midway, dropped 50 cm onto the floor. Tilt: the
+# same pair one above the other's corner, so it lands on one box and tips.
+# Fly: a ball and a box joined in the air, the ball thrown and spinning.
+# Heavy: a 5 kg box thrown at 400 cm/s joined to a 50 kg ball at rest.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor DropA loc=-6000,-6000,60 box=10,10,10 collision=block physics=true
+spawn Actor DropB loc=-5970,-6000,60 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JDrop loc=-5985,-6000,60 actor1=DropA actor2=DropB swing1=locked swing2=locked twist=locked
+spawn Actor TiltA loc=-6000,-5000,60 box=10,10,10 collision=block physics=true
+spawn Actor TiltB loc=-5975,-5000,85 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JTilt loc=-5987.5,-5000,72.5 actor1=TiltA actor2=TiltB swing1=locked swing2=locked twist=locked
+spawn Actor FlyA loc=-6000,-4000,3000 radius=10 collision=block physics=true vel=100,0,300 angvel=0,0,180
+spawn Actor FlyB loc=-5960,-4000,3000 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JFly loc=-5980,-4000,3000 actor1=FlyA actor2=FlyB swing1=locked swing2=locked twist=locked
+spawn Actor HeavyA loc=-6000,-3000,3000 box=10,10,10 mass=5 collision=block physics=true vel=0,400,0
+spawn Actor HeavyB loc=-6000,-2960,3000 radius=10 mass=50 collision=block physics=true
+spawn PhysicsConstraint JHeavy loc=-6000,-2980,3000 actor1=HeavyA actor2=HeavyB swing1=locked swing2=locked twist=locked
+run 120

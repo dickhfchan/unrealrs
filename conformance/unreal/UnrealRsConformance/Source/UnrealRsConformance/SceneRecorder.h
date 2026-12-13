@@ -92,6 +92,10 @@ private:
 	/** Writes the built navmesh's polygons next to the recording, as <out>.nav. */
 	void DumpNavMesh();
 	AActor* FindActor(const FString& Name) const;
+	/** `spawn PhysicsConstraint <Name> ...` (SceneRecorderJoints.cpp). */
+	bool SpawnConstraint(const FString& Name, const TArray<FString>& Tokens);
+	/** Adds a ConstraintBroken event for each joint broken since the last frame. */
+	void PollConstraints();
 
 	/** Writes the world as a scene script to ExportPath (`export`, or -UnrealRsExport with no scene). */
 	bool ExportWorld();
@@ -115,6 +119,9 @@ private:
 	TMap<FString, TWeakObjectPtr<USceneComponent>> Components;
 	TArray<FString> ComponentOrder;
 	TArray<FString> Recording;
+	/** Joints spawned with `spawn PhysicsConstraint`, and those seen broken. */
+	TArray<TPair<FString, TWeakObjectPtr<class UPhysicsConstraintComponent>>> Joints;
+	TSet<FString> BrokenJoints;
 	/** Events since the last recorded frame. */
 	TArray<FString> PendingEvents;
 

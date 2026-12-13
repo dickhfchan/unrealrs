@@ -165,6 +165,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 	}
 	if (Frame > 0)
 	{
+		PollConstraints();
 		RecordFrame();
 	}
 	if (FramesLeft == 0 && !RunCommandsUntilFrames())
@@ -417,6 +418,10 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	}
 	const FString Class = Tokens[1];
 	const FString Name = Tokens[2];
+	if (Class == TEXT("PhysicsConstraint"))
+	{
+		return SpawnConstraint(Name, Tokens);
+	}
 
 	FVector Location = FVector::ZeroVector;
 	FVector Rotation = FVector::ZeroVector;

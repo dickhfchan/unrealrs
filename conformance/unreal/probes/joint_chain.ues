@@ -1,0 +1,31 @@
+# Chains joined ball-and-socket (all linear locked, angular free), the first
+# link to the world, starting level along +x and falling. C*: four 20 x 10 x
+# 10 boxes 30 cm apart, joints midway in the 10 cm gaps, collision between
+# links disabled. B*: three 10 cm spheres 40 cm apart, collision left on.
+# K*: five boxes hanging straight down, the last thrown sideways at 400 cm/s.
+set kill_z=-100000
+spawn Actor C1 loc=-6000,-6000,3000 box=10,5,5 collision=block physics=true
+spawn Actor C2 loc=-5970,-6000,3000 box=10,5,5 collision=block physics=true
+spawn Actor C3 loc=-5940,-6000,3000 box=10,5,5 collision=block physics=true
+spawn Actor C4 loc=-5910,-6000,3000 box=10,5,5 collision=block physics=true
+spawn PhysicsConstraint JC0 loc=-6015,-6000,3000 actor1=C1 swing1=free swing2=free twist=free disablecollision=true
+spawn PhysicsConstraint JC1 loc=-5985,-6000,3000 actor1=C2 actor2=C1 swing1=free swing2=free twist=free disablecollision=true
+spawn PhysicsConstraint JC2 loc=-5955,-6000,3000 actor1=C3 actor2=C2 swing1=free swing2=free twist=free disablecollision=true
+spawn PhysicsConstraint JC3 loc=-5925,-6000,3000 actor1=C4 actor2=C3 swing1=free swing2=free twist=free disablecollision=true
+spawn Actor B1 loc=-6000,-5000,3000 radius=10 collision=block physics=true
+spawn Actor B2 loc=-5960,-5000,3000 radius=10 collision=block physics=true
+spawn Actor B3 loc=-5920,-5000,3000 radius=10 collision=block physics=true
+spawn PhysicsConstraint JB0 loc=-6040,-5000,3000 actor1=B1 swing1=free swing2=free twist=free
+spawn PhysicsConstraint JB1 loc=-5980,-5000,3000 actor1=B2 actor2=B1 swing1=free swing2=free twist=free
+spawn PhysicsConstraint JB2 loc=-5940,-5000,3000 actor1=B3 actor2=B2 swing1=free swing2=free twist=free
+spawn Actor K1 loc=-6000,-4000,2985 box=5,5,10 collision=block physics=true
+spawn Actor K2 loc=-6000,-4000,2955 box=5,5,10 collision=block physics=true
+spawn Actor K3 loc=-6000,-4000,2925 box=5,5,10 collision=block physics=true
+spawn Actor K4 loc=-6000,-4000,2895 box=5,5,10 collision=block physics=true
+spawn Actor K5 loc=-6000,-4000,2865 box=5,5,10 collision=block physics=true vel=400,0,0
+spawn PhysicsConstraint JK0 loc=-6000,-4000,3000 actor1=K1 swing1=free swing2=free twist=free disablecollision=true
+spawn PhysicsConstraint JK1 loc=-6000,-4000,2970 actor1=K2 actor2=K1 swing1=free swing2=free twist=free disablecollision=true
+spawn PhysicsConstraint JK2 loc=-6000,-4000,2940 actor1=K3 actor2=K2 swing1=free swing2=free twist=free disablecollision=true
+spawn PhysicsConstraint JK3 loc=-6000,-4000,2910 actor1=K4 actor2=K3 swing1=free swing2=free twist=free disablecollision=true
+spawn PhysicsConstraint JK4 loc=-6000,-4000,2880 actor1=K5 actor2=K4 swing1=free swing2=free twist=free disablecollision=true
+run 150
