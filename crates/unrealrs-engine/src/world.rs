@@ -143,6 +143,8 @@ pub struct Actor {
     pub life_span: f64,
     /// Spawned by the game framework at startup; left out of `World::save_json`.
     pub transient: bool,
+    /// Whether damage reaches it (`bCanBeDamaged`; see `crate::damage`).
+    pub can_be_damaged: bool,
     components: Vec<Option<Box<dyn Component>>>,
     behavior: Option<Box<dyn Behavior>>,
     begun: bool,
@@ -444,6 +446,7 @@ impl World {
             tick_group: TickGroup::PrePhysics,
             life_span: 0.0,
             transient: false,
+            can_be_damaged: true,
             components: Vec::new(),
             behavior: Some(behavior),
             begun: false,
@@ -1592,6 +1595,9 @@ impl World {
                             | "MoveRequest"
                             | "MoveCompleted"
                             | "ConstraintBroken"
+                            | "TakeAnyDamage"
+                            | "TakePointDamage"
+                            | "TakeRadialDamage"
                     )
                 })
                 .map(|e| json_str(&e.message))

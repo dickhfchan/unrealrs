@@ -219,6 +219,41 @@ pub struct ShapeComponent {
     /// The name of another shape on the same actor this one is attached to
     /// (`USceneComponent::AttachToComponent`); empty to attach to the actor.
     pub attach_parent: String,
+    /// Its object type (`SetCollisionObjectType`), if set; otherwise a
+    /// character's capsule is a `Pawn` and any other shape `WorldStatic`, as
+    /// with the `BlockAll` profile scenes give shapes. Radial damage reaches
+    /// only shapes of the dynamic types (see `crate::damage`).
+    pub object_type: Option<ObjectType>,
+}
+
+/// A shape's collision object type (`ECollisionChannel` as an object type).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectType {
+    WorldStatic,
+    WorldDynamic,
+    PhysicsBody,
+    Pawn,
+}
+
+impl ObjectType {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "worldstatic" => Self::WorldStatic,
+            "worlddynamic" => Self::WorldDynamic,
+            "physicsbody" => Self::PhysicsBody,
+            "pawn" => Self::Pawn,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::WorldStatic => "worldstatic",
+            Self::WorldDynamic => "worlddynamic",
+            Self::PhysicsBody => "physicsbody",
+            Self::Pawn => "pawn",
+        }
+    }
 }
 
 impl ShapeComponent {
@@ -229,6 +264,7 @@ impl ShapeComponent {
             response: CollisionResponse::Overlap,
             name: String::new(),
             attach_parent: String::new(),
+            object_type: None,
         }
     }
     pub fn sphere(radius: f64) -> Self {
@@ -323,6 +359,9 @@ impl Component for ShapeComponent {
             ("ComponentName", Value::Str(self.name.clone())),
             ("AttachParent", Value::Str(self.attach_parent.clone())),
         ]);
+        if let Some(object) = self.object_type {
+            list.push(("ObjectType", Value::Str(object.name().to_string())));
+        }
         list
     }
 
@@ -351,6 +390,9 @@ impl Component for ShapeComponent {
                 .map(|v| self.relative.scale = v),
             ("ComponentName", _) => String::from_value(value).map(|v| self.name = v),
             ("AttachParent", _) => String::from_value(value).map(|v| self.attach_parent = v),
+            ("ObjectType", _) => String::from_value(value)
+                .and_then(|s| ObjectType::parse(&s))
+                .map(|o| self.object_type = Some(o)),
             ("CollisionResponse", _) => String::from_value(value)
                 .and_then(|s| CollisionResponse::parse(&s))
                 .map(|r| self.response = r),
@@ -777,6 +819,13 @@ pub struct CharacterMovementComponent {
     /// How fast a simulated base carried the character after the physics
     /// step (see `after_physics`), for the next tick.
     physics_carry: Option<(Vector, Vector)>,
+    /// Possessed by a controller (`ai=true` or `player=true` in a scene).
+    pub(crate) controlled: bool,
+    /// The controller's control rotation (`AController::SetControlRotation`).
+    pub control_rotation: Rotator,
+    /// Velocity changes from impulses since the last tick, applied at the
+    /// start of the next (`AddImpulse`, see `crate::damage`).
+    pub(crate) pending_impulse: Vector,
 }
 
 impl Default for CharacterMovementComponent {
@@ -835,6 +884,9 @@ impl Default for CharacterMovementComponent {
             tick_dt: 0.0,
             nudged: None,
             physics_carry: None,
+            controlled: false,
+            control_rotation: Rotator::ZERO,
+            pending_impulse: Vector::ZERO,
         }
     }
 }
@@ -1031,6 +1083,70 @@ impl CharacterMovementComponent {
     /// `overspeed_cap.ues` and `overspeed_cap_fine.ues`:
     /// 1.004985 times the maximum is held to it, 1.004988 keeps its speed).
     const OVER_SPEED_KEPT_SQUARED: f64 = 1.01;
+
+    /// Whether a controller possesses the character.
+    pub fn has_controller(&self) -> bool {
+        self.controlled
+    }
+
+    /// `AddImpulse`: an impulse (kg cm/s; with `velocity_change`, cm/s)
+    /// added to the velocity at the start of the next tick, divided by
+    /// `Mass`. Impulses given before a tick add up (UE 5.8.4,
+    /// `damage_impulse.ues` `M1`, `M2`, `M11`, `M12`).
+    pub fn add_impulse(&mut self, impulse: Vector, velocity_change: bool) {
+        let dv = if velocity_change || self.physics.mass <= 0.0 {
+            impulse
+        } else {
+            impulse / self.physics.mass
+        };
+        self.pending_impulse = self.pending_impulse + dv;
+    }
+
+    /// `AddRadialImpulse` for a character at `at`: an impulse away from
+    /// `origin`, of `strength` at the origin falling off linearly to nothing at
+    /// `radius` (or `strength` throughout, not `linear`), toward the
+    /// character's location; nothing beyond the radius (UE 5.8.4,
+    /// `damage_impulse.ues` `M7`–`M9`).
+    pub fn add_radial_impulse(
+        &mut self,
+        at: Vector,
+        origin: Vector,
+        radius: f64,
+        strength: f64,
+        linear: bool,
+        velocity_change: bool,
+    ) {
+        let delta = at - origin;
+        let distance = delta.size();
+        if distance > radius || distance <= 0.0 {
+            return;
+        }
+        let size = if linear {
+            strength * (1.0 - distance / radius)
+        } else {
+            strength
+        };
+        self.add_impulse(delta / distance * size, velocity_change);
+    }
+
+    /// Adds the impulses given since the last tick to the velocity. A walking
+    /// character still rising once a frame of gravity is taken off starts
+    /// falling: 16.4 cm/s up launches it, 16.3 does not (gravity 980, 60 Hz),
+    /// 8.3 and 8.1 at half gravity, 0.1 without gravity (UE 5.8.4,
+    /// `damage_impulse.ues` `U*`, `G*`).
+    fn apply_impulses(&mut self, owner: ActorId, world: &mut World) {
+        if self.pending_impulse == Vector::ZERO {
+            return;
+        }
+        self.velocity = self.velocity + self.pending_impulse;
+        self.pending_impulse = Vector::ZERO;
+        let rise = self.velocity.z + world.settings.gravity_z * self.gravity_scale * self.tick_dt;
+        if !self.falling && !self.swimming && rise > 1e-4 {
+            self.leave_base(owner, world);
+            self.falling = true;
+            world.log(format!("StartFalling {}", world.actor_name(owner)));
+        }
+    }
 
     /// The settings that drive horizontal velocity while walking.
     /// Whether the character is crouched (`bIsCrouched`).
@@ -2285,6 +2401,7 @@ impl Component for CharacterMovementComponent {
             return;
         }
         self.tick_dt = dt;
+        self.apply_impulses(owner, world);
         // Based movement comes first, except on the frame the character jumps
         // off (UE 5.8.4, `moving_base2.ues` `JumpX`: it moves only by the
         // platform's velocity, taken along, that frame).

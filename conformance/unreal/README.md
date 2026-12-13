@@ -97,6 +97,28 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   simulated body's linear and angular velocity and whether it is awake (`body`). Hits involving a
   character also log their point, normal, impact normal and impulse. On a `Pawn`, `Mass=` (case
   as written) is the movement component's mass; lower-case `mass=` is a simulated body's.
+- `spawn Pawn ... walk= player=true` possesses the character with the `APlayerController` of a new
+  local player (`CreateLocalPlayer`; at most four per scene), and `input <Pawn> control=pitch,yaw,roll`
+  calls `SetControlRotation` on its controller (AI or player); the recorder logs each controller's
+  control rotation every frame (`control`). `bCanBeDamaged=false` calls `SetCanBeDamaged(false)`, and
+  `object=worldstatic|worlddynamic|physicsbody|pawn` sets the shape's object type after its collision
+  profile (a `BlockAll` shape is `WorldStatic`, which radial damage never reaches).
+- `damage <Actor> <amount> [causer=] [instigator=<Pawn>]`, `pointdamage <Actor> <amount> from=x,y,z
+  [to=x,y,z]` and `radialdamage origin=x,y,z base= (radius= | inner= outer= [falloff=] [min=])
+  [full=true] [prevent=visibility|camera|worlddynamic|pawn|...] [ignore=A,B]` call
+  `UGameplayStatics::ApplyDamage`, `ApplyPointDamage` (the hit is `LineTraceComponent` along
+  from→to on the target, `to` defaulting to its location, and the shot direction is from→to) and
+  `ApplyRadialDamage` / `ApplyRadialDamageWithFalloff`. Any other key names a `UDamageType` property
+  (`DamageImpulse=`, `bRadialDamageVelChange=`, `bScaleMomentumByMass=`, `bCausedByWorld=`, ...): the
+  recorder then passes `UConformanceDamageType`, its defaults reset to the stock ones and those keys
+  set by reflection. Every actor's `OnTakeAnyDamage`, `OnTakePointDamage` and
+  `OnTakeRadialDamage` add `"TakeAnyDamage <Actor> <amount> <Causer|None> <Instigator|None>"`,
+  `"TakePointDamage ... x,y,z"` (the hit location) and `"TakeRadialDamage ... x,y,z"` (the hit's
+  impact point) to the frame's events, amounts to two decimals and points to one, trailing zeros
+  dropped; the details go to `LogUnrealRsDamage`.
+- `impulse <Actor> x,y,z [velchange=true]` and `radialimpulse <Actor> origin=x,y,z radius= strength=
+  [falloff=linear|constant] [velchange=true]` call `AddImpulse` / `AddRadialImpulse` on a character's
+  movement component, or on a simulated actor's root shape.
 - `gamemode`, `PlayerStart`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
@@ -230,6 +252,7 @@ The water volume is a `PhysicsVolume` with `bWaterVolume=true`, spawned by the r
 | `swim_basics.ues` | `Buoyancy` 0–2 from rest at mid-depth; swimming up, down, diagonally, at half input, with a higher `MaxSwimSpeed` and lower `MaxAcceleration`; coasting and braking (`BrakingDecelerationSwimming`); rising at 600 cm/s; floating at the surface; falling in, straight and at 300 cm/s, then sinking onto the bottom; turning; jump at the surface; `bOrientRotationToMovement` | see the rules below |
 | `swim_volumes.ues` | water with `FluidFriction` 1 and 0 (with `TerminalVelocity` 200); a dry volume of higher `Priority` inside water; a dry volume with `TerminalVelocity` 200 and `FluidFriction` 2 | `FluidFriction` only acts in water; `TerminalVelocity` limits falling (down only) and not swimming; inside the higher-priority dry volume a character falls, and swims as soon as its location is back in the water |
 | `swim_shore.ues` | swimming level into a wall, head on and at 30°; at the bottom into steps 30 and 50 cm high; at the surface into ledges 20–100 cm above it, also swimming up; up a 20° ramp out of the water; walking into and out of the water along the bottom; falling in while moving | a character with no controller never climbs out at a ledge (nor with `JumpOutOfWaterPitch=-90`); up the ramp it leaves the water, falls one frame and walks |
+| `swim_jump.ues` | swimming at the surface into ledges 20 cm below to 60 cm above it, along and up, with an AI controller (`JumpOutOfWaterPitch` -90 and default), a local player controller looking 45°, 20° or 0° up, or none; along into a ledge from 300 cm down | no swimmer jumps out: controllers, control pitch, `JumpOutOfWaterPitch`, `OutofWaterZ` and `MaxOutOfWaterStepHeight` change nothing (lanes with the same input match to the last digit, here and in further unrecorded variations: pitch 10, 12, -30, ledges -30 to 60, `OutofWaterZ` 600, `MaxOutOfWaterStepHeight` 80); swimming up, every one breaches the surface, falls and swims again, and from deep water one pops out onto the ledge; swimming along into the ledge from deep water it ends each frame at rest against it and creeps up by one frame of buoyancy (3.27 cm/s) |
 | `swim_steps.ues` | swimming at mid-depth into blocks 10–110 cm above the capsule's bottom, edging onto them at 15 cm/s; into ledges near the surface; down into a wall | blocks up to 45 cm (`MaxStepHeight`, no floor needed) are stepped onto, 46 and over are not; edging onto the 44 cm one at its capsule's rim it does not step |
 
 Rules, from these recordings (`CharacterMovementComponent::swim` in unrealrs, for a capsule of half
@@ -316,6 +339,18 @@ sets one thing; the defaults are `PushForceFactor` 750000, `InitialPushForceFact
 | `push_props.ues` | one property per lane: `bEnablePhysicsInteraction` false, `PushForceFactor` 1e5 and 0, `bPushForceScaledToMass`, `bScalePushForceToVelocity` false, `InitialPushForceFactor` 0 and 5000, `bPushForceUsingZOffset` (factor -0.75 and 1), the touch forces, `Mass` 1 and 1000 | `bPushForceScaledToMass` multiplies both impulses by the body's mass; `bPushForceUsingZOffset` moves the point to the centre plus factor × half the bounds' height; with no initial push a box at rest is never pushed; physics interaction off: no impulse at all; the touch forces, `bScalePushForceToVelocity` and the character's `Mass` change nothing visible here |
 | `push_stand.ues` | falling onto boxes and a ball resting on the floor, onto an edge, into a box's side; standing still on them with `StandingDownwardForceScale` 0, 1, 10; on a hinged plank (see-saw) 70 cm from the hinge; on a box sliding at 300 cm/s; walking over a 5 kg plank | each frame a walking character on a simulated body pushes it down with `Mass` × g × `StandingDownwardForceScale` at its feet: the see-saw turns 3.66° in two frames, and stays level with scale 0 or interaction off (the capsule itself weighs nothing); the character rides the body as a moving base, in the same frame, its feet carried; the sliding box stops in 20.3 cm, its friction raised by the weight; a box or ball on the floor does not move |
 | `push_drop.ues` | boxes (37 kg, 5 kg, 500 kg) and a ball dropped from 100 cm onto a standing character's head and edge; balls and boxes thrown at 600 cm/s at it; a ball rolled into its feet; a ball overlapping it by 10 cm, with `RepulsionForce` 2.5 and 0 | the character never moves, whatever the mass; bodies bounce off the capsule as off static geometry (restitution averaged), and a box dropped flat comes to rest on top of the head; an overlapping ball is pushed out to touching in frame 1 and keeps no speed, with or without `RepulsionForce`; no `Hit` events are listed for the body's contacts (the recorder does not enable hit notification on simulated bodies) |
+
+### Damage
+
+`UGameplayStatics`' damage functions, stock `ACharacter`s (capsule 20×50, 100 kg) and simulated
+40 cm boxes and 20 cm balls; the damage type is stock (`DamageImpulse` 800, `bScaleMomentumByMass`
+true, `bRadialDamageVelChange` false, `DamageFalloff` 1) unless a lane sets a property.
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `damage_point.ues` | generic damage, with a causer and an instigator; point damage shot along, up through and with `bScaleMomentumByMass` false; AI and player controllers; `bCanBeDamaged` false; zero damage; `bCausedByWorld`; boxes and balls shot in the air, off centre, a heavy ball, a ball resting on the floor, a static box | 0 damage or `bCanBeDamaged` false: no event at all; otherwise `TakePointDamage` (or `TakeRadialDamage`) then `TakeAnyDamage`, the same frame; characters are never moved by damage, with or without controllers, whatever the impulse; point damage gives a simulated body `DamageImpulse` along the shot at the hit location (`AddImpulseAtLocation`), generic damage none, and a static actor takes the events but does not move |
+| `damage_radial.ues` | radius 500 at distances 100–520; inner/outer radii with minimum damage, falloff 2 and 0.5; full damage; overlap-only, static, ignore-collision and `WorldDynamic` shapes; blockers on the visibility and pawn channels; causers, ignored actors, actors that cannot be damaged in the way; impulses on bodies; characters just beyond the outer radius with and without a minimum | only shapes of a non-static object type that block or overlap the prevention channel and overlap the sphere (not just touching) are found; each is traced from the origin to its centre on the prevention channel: if its own shape is hit first the distance is to that point, if nothing is hit to its centre, and if anything else blocks it takes nothing (causers and ignored actors do not block, actors that cannot be damaged do; characters block the pawn channel, not visibility); damage = min + (base − min) × ((outer − d) / (outer − inner))^falloff, 1 inside the inner radius and 0 beyond the outer, so a shape reaching into the sphere whose point is beyond still takes the minimum; the type's `DamageFalloff` is ignored; full damage gives the base damage to every hit within the radius; bodies get `AddRadialImpulse(origin, outer radius, DamageImpulse, linear)` toward their centre, a velocity change with `bRadialDamageVelChange` |
+| `damage_impulse.ues` | character impulses along, up, as velocity changes, radial (linear, constant, out of reach), on a falling character, two in a frame, with `Mass` 50; walking characters given 1–200 cm/s up at gravity scales 1, 0.5 and 0; bodies pushed in the air | a character's impulse is divided by `Mass` unless it is a velocity change, added up over the frame and applied at the start of its next tick, before braking; a radial impulse points from the origin to the character's location and is nothing beyond the radius; a walking character still rising once a frame of gravity is taken off starts falling (16.4 cm/s up does, 16.3 does not; 8.3 and 8.1 at half gravity; 0.1 with none), otherwise its vertical speed is dropped |
 
 ## Results against UE 5.8.4
 
@@ -421,6 +456,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/push_props.ues` | 1360 cm | `NoPhys`, `Init0` match; `Push0` 0.24; `ZOffTop` 0.85, `ZOff` 7.7; the others are `BoxD` with another push and tumble alike (open difference 11): characters 20–75, boxes 83–1360 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
 | `probes/push_drop.ues` | 46.4 cm | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
+| `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
+| `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
+| `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
+| `probes/swim_jump.ues` | 223 cm | `Dn`, `Da` 223 (along into a wall from deep water, open difference 8), `Free` 1.4; `Adeep` 156 and `Aupm20` 150, which leave the water at different moments; `Aup03` 19.6; the lanes swimming up at the ledge 0.70 (open difference 8); `P45`, `P45L60` within 0.01; events differ in 52 frames (hits at the ledges) |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
 the Hero creeping up to the wall and sliding along it, and for the ball's bounces and slide. Jumping
@@ -627,6 +666,11 @@ Open differences:
    delays by a frame the moment it sinks to 0.65 immersed and swims up again, and it then bobs at the
    ledge out of step (19 cm). Swimming down into a wall (`swim_steps.ues` `Dn`) is out by 0.42 cm in
    the frame after it reaches it and steady after. Neither rule is clear from the recordings yet.
+   Swimming along into a ledge from 300 cm down (`swim_jump.ues` `Dn`, `Da`), Unreal's swimmer
+   ends every frame at the wall at rest (logged velocity 0) and creeps up by one frame of net
+   buoyancy (0.054 cm a frame); unrealrs's keeps the rise it slides with and reaches the surface
+   (over 100 cm apart by frame 150). Its rise in open water from that depth is also slightly off
+   (`Free`, about 1 cm by frame 120). Controllers make no difference to any of this.
 9. **Navigation mesh regions.** The mesh is built as Recast-style meshes are generally described
    (rasterise, filter, erode, watershed regions, contours, convex polygons), from that description
    and from the recorder's dumps of Unreal's polygons, not from Recast. Polygons match Unreal's corner

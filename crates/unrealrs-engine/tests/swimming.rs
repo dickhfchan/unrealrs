@@ -132,3 +132,23 @@ fn walking_out_of_the_water_falls_then_walks_up_a_ramp() {
     let m = movement(&s, "Out");
     assert!(!m.swimming && !m.falling);
 }
+
+#[test]
+fn a_controlled_swimmer_does_not_jump_out_at_a_ledge() {
+    // `swim_jump.ues` `P45`, `Aup20`: a player looking 45° up, or an AI
+    // controller with `JumpOutOfWaterPitch=-90`, swimming at a ledge 20 cm
+    // above the surface stays in the water, as one with no controller does.
+    let mut s = pool(
+        "spawn Actor Ledge loc=600,0,-490 box=300,150,510 collision=block\n\
+         spawn Actor Ledge2 loc=600,400,-490 box=300,150,510 collision=block\n\
+         spawn Pawn P45 loc=0,0,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2 player=true\n\
+         spawn Pawn A loc=0,400,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2 ai=true JumpOutOfWaterPitch=-90\n\
+         input P45 control=45,0,0",
+    );
+    run(&mut s, 150);
+    for name in ["P45", "A"] {
+        assert!(movement(&s, name).swimming, "{name}");
+        assert!((location(&s, name).x - 279.9).abs() < 0.1, "{name}");
+        assert!(location(&s, name).z < 0.0, "{name}");
+    }
+}

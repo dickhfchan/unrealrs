@@ -100,6 +100,13 @@ macro. The release binary is about 0.5 MB.
   `bPushForceScaledToMass`, `bPushForceUsingZOffset`, `PushForcePointZOffsetFactor`), presses down
   on a body it stands on (`StandingDownwardForceScale`, `Mass`) and rides it; bodies bounce off a
   character, which they never move.
+- Gameplay damage as in UE 5.8.4 (`damage.rs`, `conformance/unreal/probes/damage_*.ues`):
+  `damage`, `pointdamage` and `radialdamage` scene commands (`ApplyDamage`, `ApplyPointDamage`,
+  `ApplyRadialDamage[WithFalloff]` with inner and outer radius, falloff, minimum damage, full damage,
+  prevention channel, ignored actors), `TakeAnyDamage`, `TakePointDamage` and `TakeRadialDamage`
+  events, `bCanBeDamaged`, the damage type's `DamageImpulse` and `bRadialDamageVelChange` pushing
+  simulated bodies (characters are never pushed by damage), and `impulse` / `radialimpulse` on
+  characters (`AddImpulse`, `AddRadialImpulse`, launching a walking character) and bodies.
 
 ### Navigation and AI movement
 
@@ -191,8 +198,9 @@ not "a drop-in replacement for Unreal".
 - An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
   inside each other are not pushed apart.
 - Swimming covers box-shaped water volumes only, and a character never jumps out of the water
-  (`JumpOutOfWaterPitch`, `OutofWaterZ` are read but unused: with no controller, neither is
-  Unreal's). Character movement rides moving and turning floors (based movement,
+  (`JumpOutOfWaterPitch`, `OutofWaterZ`, `MaxOutOfWaterStepHeight` are read but unused: in UE 5.8.4
+  no swimmer was seen to, with no controller, an AI controller or a player controller at any
+  control pitch, `swim_jump.ues`). Character movement rides moving and turning floors (based movement,
   `bIgnoreBaseRotation`), but only the base's location and yaw are followed, and tick order is
   emulated only as far as recordings show it (a character ticks after what it has stood on).
   Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings, but there is
@@ -222,5 +230,7 @@ not "a drop-in replacement for Unreal".
    the floor.
 4. The level exporter exports simulated bodies made of several shapes, or of one off-centre shape,
    as static.
-5. Navigation: the watershed's ties in tiles with several holes (open difference 9), and Unreal's
+5. Swimming along into a wall from deep water: Unreal's swimmer ends each blocked frame at rest and
+   creeps up by one frame of buoyancy, unrealrs's keeps its rise (open difference 8).
+6. Navigation: the watershed's ties in tiles with several holes (open difference 9), and Unreal's
    time-sliced tile rebuilds.

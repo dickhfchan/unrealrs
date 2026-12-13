@@ -27,6 +27,10 @@ One command per line; # starts a comment.
                          direction of travel, length 0..1 of full walking speed;
                          z counts only while swimming
           [ai=true]      with walk=: possessed by an AI controller, for moveto
+          [player=true]  with walk=: possessed by a player controller
+          [bCanBeDamaged=false]   damage passes it by
+          [object=worldstatic|worlddynamic|physicsbody|pawn]   its shape's object type;
+                         radial damage reaches only the dynamic ones
           [lifespan=<s>] [tag=<t>] [<Property>=<value> ...]
                          a property of the actor, else of its first component
                          that has it (such as MaxAcceleration=1000)
@@ -51,6 +55,23 @@ One command per line; # starts a comment.
                                 to its shape <Name>; recorded as <Actor>.<Name>
     destroy <Name>
     input <Name> [walk=x,y[,z]] [jump=true] [crouch=true|false]   steer a character
+          [control=pitch,yaw,roll]   its controller's control rotation
+    damage <Target> <amount> [causer=<Actor>] [instigator=<Pawn>] [<DamageType property>=...]
+                         generic damage (ApplyDamage); damage type properties by
+                         their Unreal names: DamageImpulse=, bScaleMomentumByMass=,
+                         bRadialDamageVelChange=, bCausedByWorld=, DestructibleImpulse=,
+                         DamageFalloff=
+    pointdamage <Target> <amount> from=x,y,z [to=x,y,z] [causer=] [instigator=] [...]
+                         damage shot from `from` toward `to` (default the target's
+                         location), hitting the target's shape (ApplyPointDamage)
+    radialdamage origin=x,y,z base=<damage> (radius=<cm> [full=true]
+          | outer=<cm> [inner=<cm>] [falloff=<exponent>] [min=<damage>])
+          [prevent=visibility|camera|worldstatic|worlddynamic|pawn|physicsbody]
+          [ignore=A,B] [causer=] [instigator=] [...]
+                         ApplyRadialDamage, or ApplyRadialDamageWithFalloff with outer=
+    impulse <Name> x,y,z [velchange=true]       AddImpulse on a character or body
+    radialimpulse <Name> origin=x,y,z radius=<cm> strength=<kg cm/s>
+          [falloff=linear|constant] [velchange=true]    AddRadialImpulse
     navmesh min=x,y,z max=x,y,z [AgentRadius=] [AgentHeight=] [AgentMaxStepHeight=]
           [AgentMaxSlope=] [CellSize=] [CellHeight=] [TileSizeUU=]
           [MaxSimplificationError=]   a navmesh over the box, built from the static
@@ -322,6 +343,12 @@ impl Session {
                 crate::ai::stop_movement(&mut self.world, id);
             }
             ("move", [name, delta]) => out.extend(self.move_actor(name, delta, &args)?),
+            ("damage" | "pointdamage" | "radialdamage", positional) => {
+                crate::damage::command(&mut self.world, command, positional, &args.pairs)?
+            }
+            ("impulse" | "radialimpulse", positional) => {
+                crate::damage::impulse_command(&mut self.world, command, positional, &args.pairs)?
+            }
             ("run", [frames]) => self.run(frames, &args)?,
             ("trace", [from, to]) => out.push(self.trace(from, to, &args)?),
             ("dump", []) => {
@@ -451,6 +478,9 @@ impl Session {
         let mut life_span = 0.0;
         let mut physics = false;
         let mut ai = false;
+        let mut player = false;
+        let mut damageable = true;
+        let mut object = None;
         let mut spin: Option<Vector> = None;
         // Rigid-body settings, applied once the body exists: (key, value).
         let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
@@ -511,6 +541,14 @@ impl Session {
                 }
                 "walk" => character = Some(walk_input(k, v)?),
                 "ai" => ai = flag(k, v)?,
+                "player" => player = flag(k, v)?,
+                "bCanBeDamaged" => damageable = flag(k, v)?,
+                "object" => {
+                    object = Some(
+                        crate::gameplay::ObjectType::parse(v)
+                            .ok_or_else(|| format!("object: unknown object type '{v}'"))?,
+                    )
+                }
                 "lifespan" => {
                     life_span = number(k, v)?;
                     if life_span < 0.0 {
@@ -532,6 +570,9 @@ impl Session {
         if ai && character.is_none() {
             return Err("ai: needs a character (walk=)".into());
         }
+        if player && (ai || character.is_none()) {
+            return Err("player: needs a character (walk=) without ai=".into());
+        }
         if physics {
             if projectile_only || character.is_some() {
                 return Err("physics: cannot be combined with gravity, bounce or walk".into());
@@ -545,6 +586,9 @@ impl Session {
         if response.is_some() && shape.is_none() {
             return Err("collision: needs a shape (radius, box or capsule)".into());
         }
+        if object.is_some() && shape.is_none() {
+            return Err("object: needs a shape (radius, box or capsule)".into());
+        }
         let mass = shape
             .as_ref()
             .map_or(1.0, |s| RigidBodyComponent::mass_of(&s.shape));
@@ -552,10 +596,9 @@ impl Session {
         let id = world.spawn(class, transform, name)?;
         // The shape goes first so a movement component finds it when it ticks.
         if let Some(shape) = shape {
-            world.add_component(
-                id,
-                shape.with_response(response.unwrap_or(CollisionResponse::Overlap)),
-            );
+            let mut shape = shape.with_response(response.unwrap_or(CollisionResponse::Overlap));
+            shape.object_type = object;
+            world.add_component(id, shape);
         }
         if physics {
             let mut rigid = RigidBodyComponent::new(mass);
@@ -581,6 +624,7 @@ impl Session {
         if let Some(walk_input) = character {
             let mut movement = CharacterMovementComponent::default();
             movement.walk_input = walk_input;
+            movement.controlled = ai || player;
             world.add_component(id, movement);
             if ai {
                 // After the movement, whose move it follows up each frame.
@@ -589,6 +633,7 @@ impl Session {
         }
         if let Some(actor) = world.actor_mut(id) {
             actor.life_span = life_span;
+            actor.can_be_damaged = damageable;
             actor.tags = tags;
         }
         for (k, v) in props {
@@ -669,6 +714,7 @@ impl Session {
         let mut walk = None;
         let mut jump = false;
         let mut crouch = None;
+        let mut control = None;
         for &(k, v) in &args.pairs {
             match (k, v) {
                 ("walk", _) => walk = Some(walk_input(k, v)?),
@@ -678,6 +724,7 @@ impl Session {
                 ("jump", "true") => jump = true,
                 ("jump", "false") => jump = false,
                 ("jump", _) => return Err(format!("jump: expected true or false, got '{v}'")),
+                ("control", _) => control = Some(vec3(k, v)?),
                 _ => return Err(format!("unknown input option '{k}'")),
             }
         }
@@ -691,6 +738,14 @@ impl Session {
         character.jump_pressed = jump;
         if let Some(crouch) = crouch {
             character.wants_to_crouch = crouch;
+        }
+        if let Some(r) = control {
+            if !character.has_controller() {
+                return Err(format!(
+                    "control: '{name}' has no controller (spawn it with ai=true or player=true)"
+                ));
+            }
+            character.control_rotation = Rotator::new(r.x, r.y, r.z);
         }
         Ok(())
     }
