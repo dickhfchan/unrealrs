@@ -17,6 +17,39 @@ cargo run --release -p unrealrs-cli -- classes
 cargo run --release -p unrealrs-cli            # usage and the script reference
 ```
 
+### Playing a scene
+
+```sh
+cargo run --release -p unrealrs-cli -- play examples/collector.ues            # http://127.0.0.1:8080/
+cargo run --release -p unrealrs-cli -- play examples/collector.ues --port 9000
+```
+
+`play` runs the scene script (its `run` lines included), then keeps the world going in real time at a
+fixed 1/60 s step and serves it on 127.0.0.1. Open the page in a browser: it draws the player's view in
+a canvas (flat-shaded boxes, spheres, capsules and convex hulls, and a floor grid) and sends keyboard
+and mouse input back: **WASD** to move, the **mouse** (click to capture it, Esc to let go) or the
+**arrow keys** to look, **Space** to jump, **C** to crouch. The text game code puts in `World::hud`
+(or a scene's `hud` line) shows top left. The first `player=true` pawn is the player; if the scene
+gave its controller no input mapping context, it gets the default one (`inputdefaults`).
+`examples/collector.ues` is a small game on it: collect the coins before the clock runs out, riding a
+lift and a slider and dodging a turret's bolts (its logic is `crates/unrealrs-cli/src/collector.rs`).
+
+The server has no other dependencies and speaks plain HTTP, so it can be driven by other tools too:
+
+| Request | Does |
+|---|---|
+| `GET /` | the page |
+| `GET /stream` | server-sent events: one JSON frame per step (frame, time, `view`, `hud`, `shapes` in world space, recent `log` lines) |
+| `GET /frame` | the latest frame, for polling |
+| `POST /input` | lines of `press <Key> [x [y [z]]]`, `release <Key>`, `releaseall`, `mouse <dx> <dy>` (keys are Unreal's `EKeys` names) |
+| `POST /exec` | scene-script commands, answered with their output (no file access) |
+
+```sh
+curl -s -X POST --data-binary $'press W\nmouse 100 0' http://127.0.0.1:8080/input
+curl -s -X POST --data-binary 'view' http://127.0.0.1:8080/exec
+curl -s http://127.0.0.1:8080/frame
+```
+
 `examples/lob.ues` lobs a ball through a capsule trigger, bounces it on a floor, and lets it come to rest.
 The run prints a timestamped event log (possess, overlaps, hits, EndPlay), a trace result and a JSON dump.
 `examples/walk.ues` drops a capsule character onto a floor, walks it into a wall, slides it along the wall,
@@ -53,7 +86,7 @@ between calls), `inspect` (world state as JSON) and `reset`.
 |---|---|
 | `unrealrs-core` | `Vector`, `Rotator`, `Quat`, `Transform` in Unreal's conventions (left-handed, Z-up, cm, degrees, f64); `Value` and `PropertyType` for reflected properties; a JSON parser and writer |
 | `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups, timers, attachment, `KillZ`, life span, the GameMode → PlayerStart → Pawn → PlayerController startup flow, collision, scene save/load, and the scene script |
-| `unrealrs-cli` | the `unrealrs` binary: script runner and MCP server |
+| `unrealrs-cli` | the `unrealrs` binary: script runner, MCP server, the `play` server and page, and the sample game's classes |
 
 **No external crates**, by design: std only, including the JSON parser, the MCP server and the reflection
 macro. The release binary is about 0.5 MB.
@@ -147,6 +180,34 @@ macro. The release binary is about 0.5 MB.
   events, `bCanBeDamaged`, the damage type's `DamageImpulse` and `bRadialDamageVelChange` pushing
   simulated bodies (characters are never pushed by damage), and `impulse` / `radialimpulse` on
   characters (`AddImpulse`, `AddRadialImpulse`, launching a walking character) and bodies.
+
+### Player input, cameras and real time
+
+- Input in the style of Enhanced Input, from its public documentation (`input.rs`): actions with a
+  value type (`inputaction <Name> type=bool|axis1d|axis2d|axis3d`, highest-absolute or cumulative
+  accumulation), mapping contexts from keys (Unreal's `EKeys` names) to actions with modifiers
+  (`Negate`, `Swizzle`, `Scalar`, `Dead Zone`) and triggers (none, `Down`, `Pressed`, `Released`,
+  `Hold`, `Hold And Release`, `Tap`; actuation threshold 0.5), contexts added to a player with a
+  priority (higher ones consume their keys), and the `Started`, `Ongoing`, `Triggered`, `Completed`
+  and `Canceled` events. A `PlayerController` (`player=true`) runs its player's input before anything
+  ticks; its bindings (`inputbind`) move the pawn with `AddMovementInput` along the control yaw (the
+  same input path as `walk=`), turn the control rotation (pitch held within ±89.9°), jump, stop
+  jumping, crouch and stand. The pawn takes the control rotation's axes its
+  `bUseControllerRotationPitch/Yaw/Roll` ask for (yaw by default), and `bOrientRotationToMovement`
+  turns it toward its movement. `press`/`release` inject keys from a scene or the MCP server;
+  `inputdefaults` maps WASD, the arrows, the mouse, Space and C as the UE templates do.
+- Cameras (`camera.rs`): `CameraComponent` (field of view, offset, `bUsePawnControlRotation`) and
+  `SpringArmComponent` (`TargetArmLength`, `SocketOffset`, `TargetOffset`, `ProbeSize`,
+  `bDoCollisionTest` pulling the camera in where the probe's sweep is blocked, control rotation,
+  inherited axes, camera lag); the player's view target (`viewtarget`, with a linear blend) is listed
+  in each frame as `"view"` (location, rotation, FOV), and cameras as `Actor.Camera`.
+  Measured in UE 5.8.4 (`conformance/unreal/probes/input_*.ues`, `camera_arm.ues`, all matched to
+  0.0001 cm): controller yaw with `bUseControllerRotationYaw`, its interplay with
+  `bOrientRotationToMovement`, `AddMovementInput` from a player controller against the scripted walk,
+  look input scaled 2.5° (yaw) and −2.5° (pitch) per unit, and spring arms pulled in by walls.
+- Real time (`realtime.rs`): `FixedStepClock` turns elapsed wall-clock time into whole fixed steps,
+  carrying the remainder and running at most a set number per call, so an embedder can run a world
+  in real time and keep it deterministic step by step. `unrealrs play` uses it.
 
 ### Navigation and AI movement
 
@@ -262,30 +323,40 @@ not "a drop-in replacement for Unreal".
   AI controllers
   only move pawns: no focus API, no strafing setting, no behaviour trees or perception.
 - Class and actor names are case-insensitive strings rather than interned `FName`s.
+- Input: several explicit triggers on one mapping trigger when any one does (no implicit or blocker
+  triggers, no chorded actions, no per-player input modifiers or `bConsumeInput` off); the highest
+  absolute value is taken axis by axis; Only player
+  controllers turn their pawns by the control rotation (AI controllers turn theirs as before). The
+  spring arm's probe ignores characters and projectiles rather than using a Camera channel, and has
+  no rotation lag. The `play` page sorts faces by depth (no depth buffer), so large faces can be
+  drawn in the wrong order.
 - Saved scenes round numbers to 1e-4, leave out timers and transient framework actors, and can only be
   loaded before play begins. A property must be settable to survive a round trip.
 
 ## Suggested next steps
 
-1. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
+1. Input and cameras: record Enhanced Input itself (mapping contexts, triggers' timing, injected
+   keys) and the camera manager's view target blends, camera lag and pawns' eye heights, which
+   unrealrs now models from the documentation only.
+2. What is left of open differences 1 and 2 in `conformance/unreal/README.md` varies with where a lane
    is and looks like rounding inside Unreal.
-2. Rigid bodies: the frame a sliding contact starts matches Unreal, but a lasting contact is settled
+3. Rigid bodies: the frame a sliding contact starts matches Unreal, but a lasting contact is settled
    rather than warm-started, so resting boxes do not jitter as Unreal's do and boxes tumbling after
    a landing differ by a few cm; a box pivoting on a ledge's edge touches it at one end only and
    rolls off sideways (`rigid_ledge.ues` `O35`), and a ball hit at rest spins differently
    (`rigid_ball_hit.ues` `NearA`) (open difference 5 in `conformance/unreal/README.md`).
-3. Characters pushing boxes: the boxes tip and tumble differently once pushed (open difference 11
+4. Characters pushing boxes: the boxes tip and tumble differently once pushed (open difference 11
    in `conformance/unreal/README.md`), and a light plank under a heavy character is not held by
    the floor.
-4. Compound bodies landing on an edge or rim while turning, and rolling on a rim (the engine's
+5. Compound bodies landing on an edge or rim while turning, and rolling on a rim (the engine's
    cone), differ by up to tens of cm once they tumble, as boxes do (open difference 5). A capsule
    lying on the floor, pushed near one end, rolls faster about its axis and yaws less than in
    Unreal (`single_capsule.ues` `Side`); a wedge tipping off a ledge turns 24% faster in its first
    frame (`single_convex.ues` `Wedge`).
-5. Swimming at a wall: which moves step up rather than slide for a few swimmers swimming up, and
+6. Swimming at a wall: which moves step up rather than slide for a few swimmers swimming up, and
    leaving the water at a ledge from deep water (open difference 8).
-6. Triangle meshes: bodies' contacts with meshes (a ball rolling down a mesh slope, boxes
+7. Triangle meshes: bodies' contacts with meshes (a ball rolling down a mesh slope, boxes
    landing on terrain), and projectiles sliding down slopes after their bounces die out
    (open difference 12).
-7. Navigation: one watershed tie in a corner of `nav_regions` (open difference 9), and Unreal's
+8. Navigation: one watershed tie in a corner of `nav_regions` (open difference 9), and Unreal's
    time-sliced tile rebuilds.

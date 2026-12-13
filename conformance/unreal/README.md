@@ -102,6 +102,17 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   only while swimming or flying), `Jump` and
   `Crouch`/`UnCrouch` (characters are spawned with `bCanCrouch`); `CrouchedHalfHeight=` calls
   `SetCrouchedHalfHeight`.
+- Player input and cameras (`SceneRecorderInput.cpp`): `input <Name> move=right,forward look=yaw,pitch`
+  on a `player=true` character is held each frame as the UE templates' Move and Look actions apply
+  it: `AddMovementInput` along the control rotation's yaw axes (without `bForce`) and
+  `AddControllerYawInput` / `AddControllerPitchInput`. `bUseControllerRotationPitch|Yaw|Roll=` on
+  spawn set the pawn's flags. `camera <Actor> [Name] [loc=] [rot=] [fov=] [pawncontrol=] [arm=]
+  [socket=] [target=] [probe=] [collision=] [lag=] [inherit=pyr]` adds a stock
+  `USpringArmComponent` (when any arm setting is given; `loc=`/`rot=`/`pawncontrol=` then place the
+  arm) with a stock `UCameraComponent` on its socket, recorded as `Actor.Name`; each player's
+  camera manager view is logged every frame (`view <frame> <Name> loc= rot= fov=`). Unreal makes at
+  most four local players, so a scene may have at most four `player=true` characters. `hud` and
+  `view` are skipped.
 - Each frame also lists, as `"events"`, the `OnActorBeginOverlap`, `OnActorEndOverlap` and
   `OnActorHit` events of the scene's actors since the previous frame (`"Hit A B"`, ...). `unrealrs run
   --frames` writes the same, and `compare` checks them frame by frame wherever both recordings list
@@ -289,6 +300,14 @@ behaviour is designed from recordings like these and from public documentation, 
 | `events.ues` | characters walking through a trigger box and into a wall, one falling onto the floor, projectiles stopping on and bouncing off a wall, one passing through a trigger sphere and a wall it only overlaps, a rigid ball dropped on the floor | overlaps begin and end in the frame the shapes first and last touch; a character pressing into a wall hits it every frame, and the frame it reaches the wall also hits the floor stepping back down; landing hits the floor once; walking along the floor hits nothing, and so does walking up the walkable slope it stands on (an exported level's ramp: hit once, the frame it walks onto it); a rigid body reports no hits (`bNotifyRigidBodyCollision` is off by default) |
 | `crouch.ues` | crouching standing still, with `CrouchedHalfHeight=60`, walking, under a low ceiling crawling at `MaxWalkSpeedCrouched=60`, in the air, and walking crouched to a ledge | on the ground the capsule shrinks keeping its bottom (90 → 40 cm: 50 cm lower), in the air keeping its centre; walking is capped at `MaxWalkSpeedCrouched` (300) whatever `MaxWalkSpeed` is; standing up needs room for the full capsule and ends 1.999 cm lower than its crouched bottom (90.151 cm), where a character standing still stays; a crouched character does not walk off a ledge: the move is undone and it stops, perched on the edge |
 | `press_floor_hits.ues` | characters starting at rest 0.001–0.05 cm from something too high to climb and walking straight at it: a 400 cm wall, boxes 60–150 cm high, a 60 cm step, boxes 100 and 400 cm high turned 45° so a vertical edge faces them, a 34/88 capsule; and the same diagonal slide along a wall (`D0`–`D3`) and a step at four and two places | straight at a flat face: only the obstacle is hit, every frame (the step-up's lifted move makes no headway and is undone with its hits); straight at a vertical edge: the obstacle twice and the floor every frame (the step-up is kept without headway and steps back down; the capsule's height drifts by 1e-6 cm a frame); sliding diagonally along a wall: the step-up and its floor hit happen in 57–80 % of the frames, in runs that differ from place to place for the same motion; along the 60 cm step, never |
+
+### Player input and cameras
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `input_controller.ues` | player controllers with control yaw 90; moving forward along control yaw 30 beside the same direction by the scripted walk; moving right with `bOrientRotationToMovement` with and without `bUseControllerRotationYaw` | the pawn takes the control yaw (`bUseControllerRotationYaw` is on by default) the frame it is set; `AddMovementInput` through a player controller moves exactly as the forced scripted input does; with both flags, each frame the pawn is set to the control yaw and then turned toward its movement by one frame of `RotationRate` (stuck at 45 + 6 = 51°); matched to 0.0001 cm |
+| `input_look.ues` | `AddControllerYawInput(2)` and `AddControllerPitchInput(1)` each frame, then none; looking while moving forward; control yaw with `bUseControllerRotationYaw=false` | yaw turns 2.5° and pitch −2.5° per unit of input (the deprecated `InputYawScale` / `InputPitchScale` defaults, still applied), the same frame; pitch stops at −89.9° (shown as 270.1); a move made in the same frame goes along the control yaw from before that frame's look input; with the flag off the pawn keeps its yaw; matched to 0.0001 cm |
+| `camera_arm.ues` | spring arms 250–400 cm: into a wall behind the pawn, with socket and target offsets, turned by the control rotation (−30, 45) over a wall, on a character walking away from a wall, probe 4 cm, collision test off; a camera on a plain actor with an offset, rotation and FOV 60 | the arm's end is `TargetArmLength` back along its rotation from the arm's origin plus `TargetOffset` (world), plus `SocketOffset` turned by the rotation; a blocked probe sweep from the origin leaves the camera where the sphere stopped (`ProbeSize` short of the wall); the arm follows the character's move of the same frame; matched exactly |
 
 ### Rigid bodies
 
