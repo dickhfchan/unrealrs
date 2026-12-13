@@ -1,0 +1,39 @@
+# Gameplay effect stacking in UE 5.8.4: by target and by source, stack limits, duration refresh and
+# period reset policies, and the three expiration policies.
+tags register GAS.Mighty
+spawn Actor Hero
+spawn Actor Mage
+spawn Actor Rogue
+attributeset Vital Health=100 Mana=50 Strength=10 Armor=0
+gas init Hero sets=Vital
+gas init Mage sets=Vital
+gas init Rogue sets=Vital
+effect Might duration=0.5 mod=Strength:add:2 stacking=target stacklimit=3 grant=GAS.Mighty
+effect Fade duration=0.5 mod=Armor:add:1 stacking=target stackduration=never stackexpire=single
+effect Bleed duration=1 period=0.2 mod=Health:add:-1 stacking=source stacklimit=2 stackperiod=never
+effect Gash duration=1 period=0.2 mod=Mana:add:-1 stacking=target stacklimit=3
+effect Curse duration=0.4 mod=Mana:add:-1 stacking=target stackexpire=refresh
+run 2
+gas apply Hero Might
+gas apply Hero Fade
+gas apply Hero Bleed source=Mage
+gas apply Hero Gash
+run 10
+gas apply Hero Might
+gas apply Hero Fade
+gas apply Hero Bleed source=Rogue
+gas apply Hero Gash
+run 10
+gas apply Hero Might
+gas apply Hero Fade
+gas apply Hero Bleed source=Mage
+run 5
+gas apply Hero Might
+gas apply Hero Bleed source=Mage
+gas apply Hero Curse
+gas apply Hero Curse
+run 40
+gas remove Hero Curse stacks=1
+run 30
+gas remove Hero Curse
+run 40

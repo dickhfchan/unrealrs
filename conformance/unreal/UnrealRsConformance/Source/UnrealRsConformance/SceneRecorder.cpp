@@ -173,6 +173,7 @@ void ASceneRecorder::Tick(float DeltaSeconds)
 	{
 		PollConstraints();
 		PollAI();
+		PollGAS();
 		RecordFrame();
 		LogMotion();
 		// Log when a navmesh rebuild (after a `destroy` or `move`) starts and ends.
@@ -277,6 +278,12 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 	if (bHandled)
 	{
 		return bAIOk;
+	}
+	bool bGAS = false;
+	const bool bGASOk = GASCommand(Line, Tokens, bGAS);
+	if (bGAS)
+	{
+		return bGASOk;
 	}
 	bool bFramework = false;
 	const bool bFrameworkOk = FrameworkCommand(Tokens, bFramework);

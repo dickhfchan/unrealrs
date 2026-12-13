@@ -1,0 +1,40 @@
+# Gameplay effects: durations, periods, the modifier aggregation and clamping, as UE 5.8.4's
+# ability system component runs them (attribute values and owned tags are events when they change).
+tags register GAS.Burning GAS.Hasted
+spawn Actor Hero
+spawn Actor Ogre
+attributeset Vital Health=100 MaxHealth=100 Mana=50 Strength=10 Armor=4 clamp=Health:0:MaxHealth
+gas init Hero sets=Vital
+gas init Ogre sets=Vital
+effect Burn duration=1 period=0.25 mod=Health:add:-5 grant=GAS.Burning
+effect Regen duration=0.5 period=0.1 periodiconapply=false mod=Mana:add:3
+effect Poison duration=infinite period=0.3 mod=Health:add:-2
+effect Haste duration=0.35 mod=Strength:multiply:2 mod=Strength:multiply:3 grant=GAS.Hasted
+effect Weak duration=0.6 mod=Strength:divide:2 mod=Strength:divide:2 mod=Strength:add:5
+effect Grow duration=0.7 mod=Strength:multiplycompound:1.5 mod=Strength:multiplycompound:2 mod=Strength:addfinal:1
+effect Shield duration=infinite mod=Armor:override:50 mod=Armor:add:7
+effect Bonus mod=Armor:add:1 mod=MaxHealth:multiply:1.5
+effect Smash mod=Health:add:-80
+effect Frail duration=0.5 mod=MaxHealth:add:-60
+run 2
+gas apply Hero Burn
+gas apply Hero Regen
+gas apply Ogre Poison
+gas apply Ogre Haste
+gas apply Ogre Weak
+run 10
+gas apply Ogre Bonus
+gas apply Ogre Shield
+gas apply Ogre Grow
+run 30
+gas remove Ogre Poison
+gas remove Ogre Shield
+gas apply Hero Frail
+run 20
+gas apply Hero Smash
+run 5
+gas apply Hero Smash
+run 10
+gas setbase Hero Health 150
+gas apply Hero Burn
+run 40

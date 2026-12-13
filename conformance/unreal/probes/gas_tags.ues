@@ -1,0 +1,31 @@
+# Gameplay effect tags in UE 5.8.4: granted tags, application requirements, ongoing requirements
+# (inhibition), immunity by asset tags, and loose tags.
+tags register GAS.Wet GAS.Burning GAS.Fire GAS.Frozen GAS.Enraged
+spawn Actor Hero
+attributeset Vital Health=100 Strength=10
+gas init Hero sets=Vital
+effect Douse duration=0.5 grant=GAS.Wet
+effect Ignite duration=0.5 grant=GAS.Burning tags=GAS.Fire ignore=GAS.Wet mod=Health:add:-10
+effect Fireproof duration=0.4 immunity=GAS.Fire
+effect Rage duration=infinite mod=Strength:add:5 ongoingrequire=GAS.Burning grant=GAS.Enraged
+effect Freeze duration=0.3 require=GAS.Wet grant=GAS.Frozen
+run 2
+gas apply Hero Rage
+run 3
+gas apply Hero Ignite
+run 35
+gas apply Hero Douse
+run 2
+gas apply Hero Ignite
+gas apply Hero Freeze
+run 35
+gas apply Hero Fireproof
+run 2
+gas apply Hero Ignite
+run 30
+gas apply Hero Ignite
+run 10
+gas tag add Hero GAS.Burning
+run 10
+gas tag remove Hero GAS.Burning
+run 40

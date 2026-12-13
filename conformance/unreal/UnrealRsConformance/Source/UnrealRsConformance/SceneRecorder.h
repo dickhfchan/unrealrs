@@ -244,6 +244,10 @@ private:
 	bool AICommand(const FString& Line, const TArray<FString>& Tokens, bool& bHandled);
 	/** Adds the AI events since the last frame (behaviour trees' active nodes). */
 	void PollAI();
+	/** attributeset, effect, ability ... end and gas (SceneRecorderGAS.cpp); bHandled is set for those. */
+	bool GASCommand(const FString& Line, const TArray<FString>& Tokens, bool& bHandled);
+	/** Adds Attr and GASTags events for the attributes and tags that changed since the last frame. */
+	void PollGAS();
 	/** Objects the AI commands made (perception listeners, trees, blackboards), kept alive. */
 	UPROPERTY()
 	TArray<TObjectPtr<UObject>> AIObjects;

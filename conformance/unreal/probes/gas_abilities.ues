@@ -1,0 +1,63 @@
+# Gameplay abilities in UE 5.8.4: costs and cooldowns as effects (CommitAbility), instancing,
+# activation owned and blocked tags, BlockAbilitiesWithTag, CancelAbilitiesWithTag, WaitDelay and
+# WaitGameplayEvent tasks, activation by tag and by a gameplay event trigger.
+tags register Ability.Fire Ability.Channel Ability.Dash Cooldown.Fire State.Casting State.Stunned State.Channeling Event.Hit Event.Go
+spawn Actor Hero
+spawn Actor Foe
+attributeset Vital Health=100 Mana=50
+gas init Hero sets=Vital
+gas init Foe sets=Vital
+effect FireCost mod=Mana:add:-20
+effect FireCD duration=0.5 grant=Cooldown.Fire
+effect Stun duration=0.3 grant=State.Stunned
+effect Scorch mod=Health:add:-15
+ability Fire tags=Ability.Fire cost=FireCost cooldown=FireCD ownedtags=State.Casting blocked=State.Stunned
+  commit
+  wait 0.2
+  apply Scorch target=Foe
+end
+ability Channel tags=Ability.Channel ownedtags=State.Channeling blockabilities=Ability.Fire
+  waitevent Event.Go
+  wait 0.1
+  event Event.Hit target=Foe
+end
+ability Dash tags=Ability.Dash cancelabilities=Ability.Channel
+  wait 0.05
+end
+ability OnHit trigger=Event.Hit instancing=perexecution
+  apply Stun
+end
+gas grant Hero Fire
+gas grant Hero Channel
+gas grant Hero Dash
+gas grant Foe OnHit
+gas grant Hero OnHit
+run 2
+gas activate Hero Fire
+run 1
+gas activate Hero Fire
+run 28
+gas activate Hero Fire
+run 1
+gas activate Hero Fire
+run 1
+gas activate Hero Fire
+run 20
+gas activate Hero Channel
+run 2
+gas activate Hero Fire
+gas activate Hero tag=Ability.Dash
+run 5
+gas activate Hero Channel
+run 3
+gas event Hero Event.Go
+run 15
+gas event Hero Event.Hit instigator=Foe
+run 2
+gas activate Hero Fire
+run 25
+gas activate Hero Fire
+run 30
+gas setbase Hero Mana 20
+gas activate Hero Fire
+run 40
