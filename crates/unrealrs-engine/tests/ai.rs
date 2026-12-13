@@ -293,8 +293,11 @@ fn rust_tasks_finish_later_and_service_deviation_is_seeded() {
         .and_then(|b| b.active_task().map(str::to_string));
     assert_eq!(active.as_deref(), Some("Latent1"));
     bt::finish_latent_task(&mut s.world, id, true);
+    // The task ends on the next tick, and the search goes on the tick after.
     let (out, _) = s.run_script("run 1\n");
-    assert!(events(&out, &["BTLog Bot After"]).len() == 1, "{out:?}");
+    assert!(events(&out, &["BTLog Bot After"]).is_empty(), "{out:?}");
+    let (out, _) = s.run_script("run 1\n");
+    assert_eq!(events(&out, &["BTLog Bot After"]).len(), 1, "{out:?}");
 }
 
 #[test]
@@ -306,4 +309,67 @@ fn tree_text_errors_name_the_line() {
     assert!(err.is_some_and(|e| e.contains("line 2") && e.contains("@bogus")));
     let (_, err) = s.run_script("tree T\nsequence\n  run Missing\nend\n");
     assert!(err.is_some_and(|e| e.contains("Missing")));
+}
+
+#[test]
+fn sight_sees_in_its_cone_and_loses_behind_a_wall() {
+    let (_, out) = scene(
+        "spawn Actor Wall loc=500,0,100 box=20,100,100 collision=block\n\
+         spawn Pawn Guard loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         spawn Pawn Side loc=0,600,90.15 capsule=34,88 collision=block walk=0,0\n\
+         spawn Pawn Ahead loc=300,-300,90.15 capsule=34,88 collision=block walk=0,1\n\
+         perception Guard sight PeripheralVisionAngleDegrees=60\n\
+         run 60\n",
+    );
+    let seen = framed(&out, "TargetPerceptionUpdated");
+    // Side is 90 degrees off; Ahead is seen at once and stays seen.
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        seen[0],
+        (1, "TargetPerceptionUpdated Guard Ahead Sight Sensed".into())
+    );
+
+    let (_, out) = scene(
+        "spawn Actor Wall loc=500,0,100 box=20,100,100 collision=block\n\
+         spawn Pawn Guard loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         spawn Pawn Hider loc=1000,-400,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=300\n\
+         perception Guard sight\n\
+         run 240\n",
+    );
+    let seen: Vec<String> = framed(&out, "TargetPerceptionUpdated")
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "TargetPerceptionUpdated Guard Hider Sight Sensed",
+            "TargetPerceptionUpdated Guard Hider Sight Lost",
+            "TargetPerceptionUpdated Guard Hider Sight Sensed"
+        ]
+    );
+}
+
+#[test]
+fn hearing_hears_loud_noises_further_and_forgets_after_max_age() {
+    let (_, out) = scene(
+        "spawn Pawn Ear loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         spawn Pawn Loud loc=1200,0,90.15 capsule=34,88 collision=block walk=0,0\n\
+         perception Ear hearing HearingRange=800 MaxAge=1\n\
+         run 10\n\
+         noise Loud\n\
+         run 10\n\
+         noise Loud loudness=2 range=1000\n\
+         run 10\n\
+         noise Loud loudness=2 tag=Step\n\
+         run 120\n",
+    );
+    assert_eq!(
+        framed(&out, "TargetPerceptionUpdated"),
+        [
+            (32, "TargetPerceptionUpdated Ear Loud Hearing Sensed".into()),
+            // Aged in 0.3 s steps (at frames 36, 54, 72, 90): forgotten at 1.2 s.
+            (90, "TargetPerceptionUpdated Ear Loud Hearing Lost".into()),
+        ]
+    );
 }

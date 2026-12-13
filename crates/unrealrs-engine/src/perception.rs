@@ -15,9 +15,14 @@
 //! affiliation is simplified to "everything": unrealrs has no teams, and the
 //! recorder sets Unreal's filter to detect enemies, neutrals and friendlies.
 //!
-//! What the documentation leaves open (where the listener looks from, which
-//! frame a change is reported in, sight's query time-slicing) follows UE 5.8.4
-//! (`conformance/unreal/probes/ai_sight.ues`), as noted at each rule.
+//! Observed in UE 5.8.4 (`conformance/unreal/probes/ai_sight.ues`), where the
+//! documentation is silent: sight looks from the pawn's eyes (64 cm up) along
+//! the control rotation, measures distance and angle in 3D to the target's
+//! location, and checks every target every frame there (no time-slicing seen
+//! with a handful of targets); a lost stimulus keeps the last seen location;
+//! stimuli age in 0.3 s steps; a heard noise stays sensed until `MaxAge`
+//! forgets it (`Lost`), and a noise is heard one frame after it is reported;
+//! `loudness` scales `HearingRange`.
 
 use unrealrs_core::{Rotator, Vector};
 
@@ -118,8 +123,17 @@ pub struct AIPerceptionComponent {
     pub sight: Option<SightConfig>,
     pub hearing: Option<HearingConfig>,
     known: Vec<Stimulus>,
+    /// Noises reported since the last update, and those to be heard in this one.
     noises: Vec<NoiseEvent>,
+    heard: Vec<NoiseEvent>,
+    /// Time not yet aged in steps of `AGING_STEP`.
+    aging: f64,
 }
+
+/// Stimuli age in steps of this many seconds (UE 5.8.4 reports ages of
+/// 0.3 s multiples, and forgets a stimulus on the step that takes it to
+/// `MaxAge`: observed in `ai_sight.ues`).
+pub const AGING_STEP: f64 = 0.3;
 
 impl AIPerceptionComponent {
     /// Every stimulus known, sensed now or not yet forgotten
@@ -280,7 +294,10 @@ impl AIPerceptionComponent {
 
     fn update_hearing(&mut self, owner: ActorId, world: &mut World, config: HearingConfig) {
         let at = world.location(owner);
-        for noise in std::mem::take(&mut self.noises) {
+        // A noise is heard in the update after the one following its report
+        // (observed: reported before frame 31's tick, heard in frame 32).
+        let heard = std::mem::replace(&mut self.heard, std::mem::take(&mut self.noises));
+        for noise in heard {
             let Some(instigator) = noise
                 .instigator
                 .filter(|&i| world.is_valid(i) && i != owner)
@@ -301,24 +318,42 @@ impl AIPerceptionComponent {
         }
     }
 
-    /// Ages the stimuli not sensed now, and forgets those past their sense's
-    /// `MaxAge`.
-    fn age(&mut self, dt: f64) {
+    /// Ages the stimuli in steps of `AGING_STEP` and forgets those reaching
+    /// their sense's `MaxAge`. Sight ages only what it no longer sees, and
+    /// forgets it silently; a heard noise stays sensed until it is forgotten,
+    /// which is reported as `Lost` (observed in `ai_sight.ues`).
+    fn age(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        self.aging += dt;
         let (sight_age, hearing_age) = (
             self.sight.map_or(0.0, |c| c.max_age),
             self.hearing.map_or(0.0, |c| c.max_age),
         );
-        self.known.retain_mut(|s| {
-            if s.sensed && s.sense == Sense::Sight {
-                return true;
+        while self.aging >= AGING_STEP - 1e-9 {
+            self.aging -= AGING_STEP;
+            let mut lost = Vec::new();
+            self.known.retain_mut(|s| {
+                if s.sensed && s.sense == Sense::Sight {
+                    return true;
+                }
+                s.age += AGING_STEP;
+                let max = match s.sense {
+                    Sense::Sight => sight_age,
+                    Sense::Hearing => hearing_age,
+                };
+                let keep = max <= 0.0 || s.age < max - 1e-9;
+                if !keep && s.sensed {
+                    lost.push(s.target);
+                }
+                keep
+            });
+            for target in lost {
+                world.log(format!(
+                    "TargetPerceptionUpdated {} {} Hearing Lost",
+                    world.actor_name(owner),
+                    world.actor_name(target)
+                ));
             }
-            s.age += dt;
-            let max = match s.sense {
-                Sense::Sight => sight_age,
-                Sense::Hearing => hearing_age,
-            };
-            max <= 0.0 || s.age < max - 1e-9
-        });
+        }
     }
 }
 
@@ -330,7 +365,7 @@ impl Component for AIPerceptionComponent {
         TickGroup::PostUpdateWork
     }
     fn tick(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        self.age(dt);
+        self.age(owner, world, dt);
         if let Some(config) = self.sight {
             self.update_sight(owner, world, config);
         }

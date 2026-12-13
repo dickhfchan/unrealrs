@@ -108,6 +108,10 @@ pub struct MoveRequest {
     /// `bCanStrafe` / `bAllowStrafe`. Kept for scripts: UE 5.8.4 moved and turned
     /// pawns the same with and without it (`ai_focus.ues`, `nav_open.ues`).
     pub allow_strafe: bool,
+    /// Log `MoveRequest <Pawn> <result>` (a behaviour tree's `MoveTo` task
+    /// does not: UE 5.8.4 reports only the controller's own requests, as seen
+    /// in `ai_bt.ues`).
+    pub log_request: bool,
 }
 
 impl MoveRequest {
@@ -121,6 +125,7 @@ impl MoveRequest {
             allow_partial: true,
             filter: None,
             allow_strafe: true,
+            log_request: true,
         }
     }
 }
@@ -406,10 +411,13 @@ pub fn move_to(
         0.0
     };
     let (acceptance, end_acceptance) = (acceptance + overlap, default_acceptance + overlap);
+    let log_request = request.log_request;
     let fail = |world: &mut World| {
         note_finished(world, pawn, MoveResult::Invalid);
         world.log(format!("MoveCompleted {name} Invalid"));
-        world.log(format!("MoveRequest {name} Failed"));
+        if log_request {
+            world.log(format!("MoveRequest {name} Failed"));
+        }
         Ok(MoveRequestResult::Failed)
     };
     let Some(mut goal) = goal_location(world, request.goal) else {
@@ -429,7 +437,9 @@ pub fn move_to(
     if within(world, pawn, goal, acceptance) {
         note_finished(world, pawn, MoveResult::Success);
         world.log(format!("MoveCompleted {name} Success"));
-        world.log(format!("MoveRequest {name} AlreadyAtGoal"));
+        if log_request {
+            world.log(format!("MoveRequest {name} AlreadyAtGoal"));
+        }
         return Ok(MoveRequestResult::AlreadyAtGoal);
     }
     let from = nav_location(world, pawn);
@@ -473,7 +483,9 @@ pub fn move_to(
         ai.active = Some(mv);
         ai.focus[FocusPriority::Move as usize] = Some(focus);
     }
-    world.log(format!("MoveRequest {name} RequestSuccessful"));
+    if log_request {
+        world.log(format!("MoveRequest {name} RequestSuccessful"));
+    }
     Ok(MoveRequestResult::RequestSuccessful)
 }
 

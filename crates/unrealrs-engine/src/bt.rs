@@ -39,10 +39,15 @@
 //!   [`finish_latent_task`].
 //! - When the root finishes the tree starts again from the root.
 //!
-//! Where the documentation is silent (the frame a tree starts, ticks, restarts,
-//! and reacts to a blackboard change; when a service first ticks; when a wait
-//! ends) the timing follows UE 5.8.4 recordings, as noted at each rule
-//! (`conformance/unreal/probes/ai_bt_*.ues`).
+//! Where the documentation is silent, the timing follows UE 5.8.4
+//! (`conformance/unreal/probes/ai_bt.ues`, matched frame for frame), as noted
+//! at each rule: one task is executed per tick, the search going on in the
+//! tick after a task finishes; a wait of T ends ⌈T / dt⌉ ticks after it
+//! starts; a finished root leaves no task active for a tick; a subtree and a
+//! parallel's background branch start on the tick after; a blackboard change
+//! aborts on the tick after it is seen; time limits and services count the
+//! tick their node was entered in, and a service keeps its timer while it is
+//! not relevant.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -842,7 +847,6 @@ enum TaskRun {
 }
 
 struct ServiceRun {
-    left: f64,
     since: f64,
     custom: Option<Box<dyn BTService>>,
 }
@@ -851,7 +855,10 @@ struct Frame {
     node: usize,
     /// The child running, for composites.
     child: usize,
+    /// When the tick that entered it began (time limits count from there).
     entered: f64,
+    /// The tick in which a task was executed (it is first ticked on the next).
+    executed_at: u64,
     loops: u32,
     first_entered: f64,
     services: Vec<ServiceRun>,
@@ -863,28 +870,35 @@ struct Frame {
 /// One line of execution: the main tree, or a parallel's background branch.
 struct Flow {
     root: usize,
+    main: bool,
     stack: Vec<Frame>,
     /// Start again when finished (the tree's root; a background branch until
     /// its parallel's main task ends).
     looping: bool,
     done: Option<bool>,
-    restart: bool,
+    /// What the flow does next, and from which tick: a search goes on in the
+    /// tick after a task finishes (UE 5.8.4 runs one task per tick, as seen
+    /// in `ai_bt.ues`).
+    pending: Option<(u64, Step)>,
 }
 
 impl Flow {
-    fn new(root: usize) -> Self {
+    fn new(root: usize, main: bool, from: u64) -> Self {
         Self {
             root,
+            main,
             stack: Vec::new(),
             looping: true,
             done: None,
-            restart: true,
+            pending: Some((from, Step::Restart)),
         }
     }
 }
 
 enum Step {
+    Restart,
     Enter { node: usize, loops: u32, first: f64 },
+    Pick(usize),
     Done(bool),
 }
 
@@ -895,9 +909,17 @@ struct Exec<'a> {
     tree: &'a BehaviorTree,
     world: &'a mut World,
     pawn: ActorId,
+    /// The tick's number, its end time and its length.
+    tick: u64,
     time: f64,
+    dt: f64,
     rng: &'a mut u64,
     cooldowns: &'a mut HashMap<(usize, usize), f64>,
+    /// Time to each service's next tick, by (node, service), kept while it is
+    /// not relevant (`bRestartTimerOnEachActivation` false).
+    service_left: &'a mut HashMap<(usize, usize), f64>,
+    /// The task last executed (`GetActiveNode`).
+    last_task: &'a mut Option<usize>,
 }
 
 /// A uniform number in `[-1, 1)` from an xorshift64* generator.
@@ -1021,7 +1043,7 @@ impl Exec<'_> {
     fn start_services(&mut self, node: usize) -> Vec<ServiceRun> {
         let services = self.tree.nodes[node].services.clone();
         let mut runs = Vec::new();
-        for s in services {
+        for (i, s) in services.into_iter().enumerate() {
             let mut custom = match s.kind {
                 ServiceKind::Custom(_, factory) => Some(factory()),
                 _ => None,
@@ -1029,12 +1051,16 @@ impl Exec<'_> {
             if let Some(c) = custom.as_mut() {
                 c.become_relevant(&mut self.cx());
             }
-            let left = s.interval + self.random(s.deviation);
-            let mut run = ServiceRun {
-                left,
-                since: 0.0,
-                custom,
+            // The tick a service becomes relevant in counts toward its interval
+            // (fitted to `ai_bt.ues`: an interval of 16.2 frames first ticks
+            // 16 frames after the search, and a timer kept from before is
+            // finished one frame early).
+            let left = match self.service_left.get(&(node, i)) {
+                Some(&left) => left,
+                None => s.interval + self.random(s.deviation),
             };
+            self.service_left.insert((node, i), left - self.dt);
+            let mut run = ServiceRun { since: 0.0, custom };
             if s.call_on_search_start {
                 self.tick_service(&s, &mut run);
             }
@@ -1237,6 +1263,7 @@ impl Exec<'_> {
         request.acceptance_radius = acceptance;
         request.allow_strafe = allow_strafe;
         request.allow_partial = allow_partial;
+        request.log_request = false;
         Some(match ai::move_to(self.world, self.pawn, request) {
             Ok(ai::MoveRequestResult::RequestSuccessful) => Ok(self
                 .world
@@ -1268,12 +1295,26 @@ impl Exec<'_> {
     fn run(&mut self, flow: &mut Flow, mut step: Step) {
         for _ in 0..MAX_STEPS {
             step = match step {
+                Step::Restart => {
+                    let root = flow.root;
+                    if root != BehaviorTree::ROOT && !self.condition(root) {
+                        flow.done = Some(false);
+                        return;
+                    }
+                    Step::Enter {
+                        node: root,
+                        loops: 0,
+                        first: self.time,
+                    }
+                }
+                Step::Pick(start) => self.pick(flow, start),
                 Step::Enter { node, loops, first } => {
                     let services = self.start_services(node);
                     flow.stack.push(Frame {
                         node,
                         child: 0,
-                        entered: self.time,
+                        entered: self.time - self.dt,
+                        executed_at: self.tick,
                         loops,
                         first_entered: first,
                         services,
@@ -1282,21 +1323,30 @@ impl Exec<'_> {
                         main_result: None,
                     });
                     match &self.tree.nodes[node].kind {
-                        NodeKind::Selector | NodeKind::Sequence | NodeKind::Subtree(_) => {
-                            self.pick(flow, 0)
+                        NodeKind::Selector | NodeKind::Sequence => self.pick(flow, 0),
+                        // `RunBehavior` starts its tree, which is searched on
+                        // the next tick (observed).
+                        NodeKind::Subtree(_) => {
+                            flow.pending = Some((self.tick + 1, Step::Pick(0)));
+                            return;
                         }
                         NodeKind::Parallel { .. } => self.enter_parallel(flow, node),
                         NodeKind::Task(_) => {
+                            *self.last_task = Some(node);
                             let (result, run) = self.execute(node);
                             match result.finished() {
-                                Some(r) => Step::Done(r),
+                                // A task that finishes at once still ends the
+                                // search; the next one starts on the next tick.
+                                Some(r) => {
+                                    flow.pending = Some((self.tick + 1, Step::Done(r)));
+                                }
                                 None => {
                                     if let Some(top) = flow.stack.last_mut() {
                                         top.task = run;
                                     }
-                                    return;
                                 }
                             }
+                            return;
                         }
                     }
                 }
@@ -1313,6 +1363,7 @@ impl Exec<'_> {
         self.abort_to(flow, 0);
         flow.looping = false;
         flow.done = Some(false);
+        flow.pending = None;
     }
 
     fn enter_parallel(&mut self, flow: &mut Flow, node: usize) -> Step {
@@ -1322,8 +1373,8 @@ impl Exec<'_> {
             return Step::Done(false);
         }
         if let Some(&background) = children.get(1) {
-            let mut bg = Box::new(Flow::new(background));
-            self.restart_flow(&mut bg);
+            // The background branch starts on the next tick (observed).
+            let bg = Box::new(Flow::new(background, false, self.tick + 1));
             if let Some(top) = flow.stack.last_mut() {
                 top.background = Some(bg);
             }
@@ -1336,26 +1387,6 @@ impl Exec<'_> {
             loops: 0,
             first: self.time,
         }
-    }
-
-    /// Starts a flow again at its root (if the root's decorators let it).
-    fn restart_flow(&mut self, flow: &mut Flow) {
-        flow.restart = false;
-        flow.done = None;
-        if flow.root != BehaviorTree::ROOT && !self.condition(flow.root) {
-            flow.done = Some(false);
-            flow.restart = flow.looping;
-            return;
-        }
-        let root = flow.root;
-        self.run(
-            flow,
-            Step::Enter {
-                node: root,
-                loops: 0,
-                first: self.time,
-            },
-        );
     }
 
     /// The top frame finished with `result`: what comes next, or `None` when
@@ -1391,13 +1422,19 @@ impl Exec<'_> {
             }
         }
         let Some(parent) = flow.stack.last_mut() else {
-            // The flow's root finished: start again on the next tick.
-            if flow.looping {
-                flow.restart = true;
-            } else {
+            // The tree's root finished: no task is active, and it starts again
+            // on the next tick (observed); a background branch starts again
+            // at once.
+            if !flow.looping {
                 flow.done = Some(result);
+                return None;
             }
-            return None;
+            if flow.main {
+                *self.last_task = None;
+                flow.pending = Some((self.tick + 1, Step::Restart));
+                return None;
+            }
+            return Some(Step::Restart);
         };
         let next = parent.child + 1;
         match self.tree.nodes[parent.node].kind {
@@ -1451,6 +1488,7 @@ impl Exec<'_> {
                             && matches!(&d.kind, DecoratorKind::Blackboard { key, .. } if key_changed(self, key))
                     });
                     if watched && self.condition(sibling) {
+                        flow.pending = None;
                         self.abort_to(flow, depth + 1);
                         let step = self.pick(flow, i);
                         self.run(flow, step);
@@ -1485,6 +1523,7 @@ impl Exec<'_> {
                 }
             }
             if fails {
+                flow.pending = None;
                 self.abort_to(flow, depth + 1);
                 if let Some(step) = self.done(flow, false) {
                     self.run(flow, step);
@@ -1492,6 +1531,7 @@ impl Exec<'_> {
                 return true;
             }
             if restarts {
+                flow.pending = None;
                 self.abort_to(flow, depth);
                 let index = flow.stack[depth - 1].child;
                 let step = self.pick(flow, index);
@@ -1518,8 +1558,11 @@ impl Exec<'_> {
             let frame = &flow.stack[depth];
             let expired = self.tree.nodes[frame.node].decorators.iter().any(
                 |d| matches!(d.kind, DecoratorKind::TimeLimit(t) if self.time - frame.entered >= t - 1e-9),
+                // (From the start of the tick it was entered in: fitted to
+                // `ai_bt.ues`, where 18.6 frames end 18 frames later.)
             );
             if expired {
+                flow.pending = None;
                 self.abort_to(flow, depth + 1);
                 if let Some(step) = self.done(flow, false) {
                     self.run(flow, step);
@@ -1534,78 +1577,91 @@ impl Exec<'_> {
             let node = flow.stack[depth].node;
             let services = self.tree.nodes[node].services.clone();
             for (i, s) in services.iter().enumerate() {
-                let Some(run) = flow
-                    .stack
-                    .get_mut(depth)
-                    .and_then(|f| f.services.get_mut(i))
-                else {
-                    continue;
-                };
-                run.left -= dt;
-                run.since += dt;
-                if run.left > 1e-9 {
+                let left = self.service_left.entry((node, i)).or_insert(s.interval);
+                *left -= dt;
+                if let Some(run) = flow.stack[depth].services.get_mut(i) {
+                    run.since += dt;
+                }
+                if *left > 1e-9 {
                     continue;
                 }
-                let mut run = std::mem::replace(
-                    run,
-                    ServiceRun {
-                        left: 0.0,
-                        since: 0.0,
-                        custom: None,
-                    },
-                );
+                let Some(mut run) = flow.stack[depth].services.get_mut(i).map(|r| {
+                    std::mem::replace(
+                        r,
+                        ServiceRun {
+                            since: 0.0,
+                            custom: None,
+                        },
+                    )
+                }) else {
+                    continue;
+                };
                 self.tick_service(s, &mut run);
-                run.left = s.interval + self.random(s.deviation);
-                if let Some(slot) = flow
-                    .stack
-                    .get_mut(depth)
-                    .and_then(|f| f.services.get_mut(i))
-                {
+                let next = s.interval + self.random(s.deviation);
+                self.service_left.insert((node, i), next);
+                if let Some(slot) = flow.stack[depth].services.get_mut(i) {
                     *slot = run;
                 }
             }
-            if let Some(mut bg) = flow.stack.get_mut(depth).and_then(|f| f.background.take()) {
+            if let Some(mut bg) = flow.stack[depth].background.take() {
                 self.tick_services(&mut bg, dt);
-                if let Some(frame) = flow.stack.get_mut(depth) {
-                    frame.background = Some(bg);
-                }
+                flow.stack[depth].background = Some(bg);
             }
         }
     }
 
-    /// Ticks the running task, and the background branches' tasks.
+    /// Carries out what is pending and due, in the flow and then in its
+    /// background branches.
+    fn advance(&mut self, flow: &mut Flow) {
+        if flow
+            .pending
+            .as_ref()
+            .is_some_and(|&(at, _)| at <= self.tick)
+        {
+            if let Some((_, step)) = flow.pending.take() {
+                self.run(flow, step);
+            }
+        }
+        for depth in 0..flow.stack.len() {
+            let Some(mut bg) = flow.stack.get_mut(depth).and_then(|f| f.background.take()) else {
+                continue;
+            };
+            self.advance(&mut bg);
+            if let Some(frame) = flow.stack.get_mut(depth) {
+                frame.background = Some(bg);
+            }
+        }
+    }
+
+    /// Ticks the running task, and the background branches' tasks; what
+    /// finishes is carried on with on the next tick.
     fn tick_tasks(&mut self, flow: &mut Flow, dt: f64, finish: &mut Option<bool>) {
-        // Background branches first, finishing or restarting them.
         for depth in 0..flow.stack.len() {
             let Some(mut bg) = flow.stack[depth].background.take() else {
                 continue;
             };
-            if bg.restart && bg.looping {
-                self.restart_flow(&mut bg);
-            } else {
-                self.tick_tasks(&mut bg, dt, &mut None);
-            }
+            self.tick_tasks(&mut bg, dt, &mut None);
             let bg_finished = bg.done.is_some() || (bg.stack.is_empty() && !bg.looping);
             flow.stack[depth].background = Some(bg);
-            if bg_finished {
+            if bg_finished && depth + 1 == flow.stack.len() && flow.pending.is_none() {
                 if let Some(r) = flow.stack[depth].main_result {
-                    if depth + 1 == flow.stack.len() {
-                        self.run(flow, Step::Done(r));
-                        return;
-                    }
+                    flow.pending = Some((self.tick + 1, Step::Done(r)));
                 }
             }
         }
         let Some(top) = flow.stack.last_mut() else {
             return;
         };
+        if top.executed_at == self.tick {
+            return;
+        }
         let node = top.node;
         let Some(task) = top.task.take() else {
             return;
         };
         let (result, keep) = self.tick_task(node, task, dt, finish.take());
         match result.finished() {
-            Some(r) => self.run(flow, Step::Done(r)),
+            Some(r) => flow.pending = Some((self.tick + 1, Step::Done(r))),
             None => {
                 if let Some(top) = flow.stack.last_mut() {
                     top.task = keep;
@@ -1719,8 +1775,15 @@ pub struct BehaviorTreeComponent {
     tree: Rc<BehaviorTree>,
     flow: Flow,
     rng: u64,
+    tick: u64,
     time: f64,
     cooldowns: HashMap<(usize, usize), f64>,
+    service_left: HashMap<(usize, usize), f64>,
+    last_task: Option<usize>,
+    /// Blackboard changes seen, by the tick they were seen in: observers act
+    /// on them in the next tick (observed: a key set before frame 31 aborts
+    /// in frame 32).
+    changes: Vec<(u64, Vec<usize>)>,
     /// The active task last written to the event log.
     logged: Option<String>,
     /// A Rust task's result given from outside ([`finish_latent_task`]).
@@ -1734,10 +1797,14 @@ impl BehaviorTreeComponent {
     pub fn new(tree: Rc<BehaviorTree>, seed: u64) -> Self {
         Self {
             tree,
-            flow: Flow::new(BehaviorTree::ROOT),
+            flow: Flow::new(BehaviorTree::ROOT, true, 0),
             rng: seed.max(1),
+            tick: 0,
             time: 0.0,
             cooldowns: HashMap::new(),
+            service_left: HashMap::new(),
+            last_task: None,
+            changes: Vec::new(),
             logged: None,
             finish: None,
             running: true,
@@ -1749,11 +1816,11 @@ impl BehaviorTreeComponent {
         &self.tree
     }
 
-    /// The task running in the main branch (`GetActiveNode`), by name.
+    /// The task last executed, until the tree's root finishes
+    /// (`GetActiveNode`), by name: it may have finished already, or be a
+    /// parallel's background task.
     pub fn active_task(&self) -> Option<&str> {
-        let top = self.flow.stack.last()?;
-        top.task.as_ref()?;
-        Some(&self.tree.nodes[top.node].name)
+        self.last_task.map(|n| self.tree.nodes[n].name.as_str())
     }
 
     /// The names of the nodes from the root to the running task.
@@ -1765,47 +1832,68 @@ impl BehaviorTreeComponent {
             .collect()
     }
 
+    fn exec<'a>(
+        &'a mut self,
+        owner: ActorId,
+        world: &'a mut World,
+        dt: f64,
+    ) -> (Exec<'a>, &'a mut Flow) {
+        (
+            Exec {
+                tree: &self.tree,
+                world,
+                pawn: owner,
+                tick: self.tick,
+                time: self.time,
+                dt,
+                rng: &mut self.rng,
+                cooldowns: &mut self.cooldowns,
+                service_left: &mut self.service_left,
+                last_task: &mut self.last_task,
+            },
+            &mut self.flow,
+        )
+    }
+
+    /// One tick: services, observer aborts and time limits, what is pending,
+    /// then the running tasks.
     fn step(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        self.tick += 1;
         self.time += dt;
-        let changed = world
+        let tick = self.tick;
+        let seen = world
             .component_mut::<BlackboardComponent>(owner)
             .map(BlackboardComponent::take_changes)
             .unwrap_or_default();
-        let finish = self.finish.take();
-        let mut exec = Exec {
-            tree: &self.tree,
-            world,
-            pawn: owner,
-            time: self.time,
-            rng: &mut self.rng,
-            cooldowns: &mut self.cooldowns,
-        };
-        let flow = &mut self.flow;
-        if flow.restart {
-            exec.restart_flow(flow);
-        } else {
-            if !changed.is_empty() {
-                exec.observe(flow, &changed);
+        let mut changed: Vec<usize> = Vec::new();
+        self.changes.retain(|(at, keys)| {
+            if *at < tick {
+                changed.extend(keys);
+                false
+            } else {
+                true
             }
-            exec.time_limits(flow);
-            exec.tick_services(flow, dt);
-            let mut finish = finish;
-            exec.tick_tasks(flow, dt, &mut finish);
+        });
+        if !seen.is_empty() {
+            self.changes.push((tick, seen));
         }
+        let mut finish = self.finish.take();
+        let (mut exec, flow) = self.exec(owner, world, dt);
+        exec.tick_services(flow, dt);
+        if !changed.is_empty() {
+            exec.observe(flow, &changed);
+        }
+        exec.time_limits(flow);
+        exec.advance(flow);
+        exec.tick_tasks(flow, dt, &mut finish);
     }
 
     /// Stops the tree (`StopTree`), aborting what runs.
     fn stop(&mut self, owner: ActorId, world: &mut World) {
-        let mut exec = Exec {
-            tree: &self.tree,
-            world,
-            pawn: owner,
-            time: self.time,
-            rng: &mut self.rng,
-            cooldowns: &mut self.cooldowns,
-        };
-        exec.abort_to(&mut self.flow, 0);
-        self.flow.restart = false;
+        let (mut exec, flow) = self.exec(owner, world, 0.0);
+        exec.abort_to(flow, 0);
+        flow.pending = None;
+        self.last_task = None;
         self.running = false;
     }
 }
