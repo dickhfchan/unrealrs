@@ -153,13 +153,23 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   paths differ but does not judge them.
 - AI (`SceneRecorderAI.cpp`): `focus <Pawn> <Actor | x,y,z> [priority=]` and `clearfocus` call
   `SetFocus`/`SetFocalPoint`/`ClearFocus`, and each AI's control rotation is logged every frame
-  (`control <frame> <Pawn> P= Y= R=`). `perception <Pawn> sight|hearing [<UAISenseConfig property>=]`
-  gives the controller a `UAIPerceptionComponent` (all affiliations detected) and `noise <Instigator>
-  [loc= loudness= range= tag=]` calls `UAISense_Hearing::ReportNoiseEvent`; frames list
-  `"TargetPerceptionUpdated <Listener> <Target> <Sight|Hearing> <Sensed|Lost>"`. `blackboard <BB>
+  (`control <frame> <Pawn> P= Y= R=`). `perception <Pawn> sight|hearing|damage|touch [<UAISenseConfig property>=]
+  [enemies= neutrals= friendlies=]` gives the controller a `UAIPerceptionComponent` with that sense
+  (`DetectionByAffiliation` all true unless set) and `noise <Instigator> [loc= loudness= range= tag=]`
+  calls `UAISense_Hearing::ReportNoiseEvent`, `reportdamage <Damaged> <Instigator> [amount= loc= hit=
+  tag=]` `UAISense_Damage::ReportDamageEvent` (loc defaults to the instigator's location, hit to the
+  damaged actor's) and `reporttouch <Receiver> <Other> [loc=]` `UAISense_Touch::ReportTouchEvent`;
+  frames list `"TargetPerceptionUpdated <Listener> <Target> <Sight|Hearing|Damage|Touch>
+  <Sensed|Lost>"`. `team <Pawn> <id>` calls the AI controller's `SetGenericTeamId`, and `spawn Pawn
+  ... team=<id>` spawns an `AConformanceTeamCharacter` (`ConformanceTeam.h`), a stock character that
+  is an `IGenericTeamAgentInterface` with that team. The first sight sense logs `UAISense_Sight`'s
+  settings (`MaxTracesPerTick 6`, ...), and every sight stimulus whose location changed in a frame,
+  that is every successful trace of a moving target, is logged as `sighttrace <frame> <Listener>
+  <Target>`. `blackboard <BB>
   Key:type ...` builds a `UBlackboardData` and `tree <Name> blackboard=<BB>` ... `end` a `UBehaviorTree`
-  at runtime from the same text unrealrs reads (`bt.rs`), node by node with `NewObject` and their
-  properties set by reflection; `runtree`, `stoptree`, `bbset` and `bbclear` drive them. Two
+  at runtime from the same text unrealrs reads (`bt.rs`; `@compare A ==|!= B` is a
+  `UBTDecorator_CompareBBEntries`), node by node with `NewObject` and their properties set by
+  reflection; `runtree`, `stoptree`, `bbset` and `bbclear` drive them. Two
   recorder-only nodes log (`log` task: `"BTLog <Pawn> <Name>"`; `+log` service: `"ServiceTick <Pawn>
   <Name>"`), and every frame in which `GetActiveNode` changes lists `"BTActive <Pawn> <Name|None>"`.
 - Each character's physics interaction properties (`bEnablePhysicsInteraction`, `PushForceFactor`,
@@ -498,6 +508,11 @@ speed.
 | `ai_focus.ues` | focus on a moving actor while moving and standing, a focal point, priorities, `bUseControllerRotationYaw` off, strafing | the control rotation looks from the pawn's location at the start of the frame to the focus actor's (pitched from 64 cm up), level to a point; the highest priority wins; the pawn takes its yaw; `bAllowStrafe` made no visible difference |
 | `ai_bt.ues` | a selector over a failing and a waiting sequence, an observer abort both ways with a service, loop/force-success/cooldown/time-limit decorators, a simple parallel with a move and a background branch, rotate-to-face, a subtree | one task is executed per tick: a task finishing (at once or later) is followed by the next on the next tick; a wait of T ends ⌈T / dt⌉ ticks after it starts; when the root finishes no task is active for a tick, then it starts again; a subtree is searched the tick after `RunBehavior` starts; a parallel's background starts on the next tick and restarts at once; a blackboard change aborts on the tick after it is seen; a time limit counts from the start of the tick its node was entered in; a service's first tick counts the tick it became relevant in, and its timer is kept while it is not; `MoveTo` defaults `AcceptableRadius` 5, partial paths allowed; `RotateToFaceBBEntry` `Precision` 10 |
 | `ai_sight.ues` | sight with a 45° half angle crossing a target into view, behind a wall and out past `LoseSightRadius`; `AutoSuccessRangeFromLastSeenLocation`; hearing near and far, loud, range-limited, with `MaxAge` | sight is checked every frame (no time-slicing seen with five pawns), from the eyes (64 cm up) along the control rotation, in 3D, with a trace to the target's location; auto-success keeps a target seen without a trace while it is within range of where a trace last saw it; a noise is heard the frame after it is reported, within `HearingRange` × loudness and its range; stimuli age in 0.3 s steps, and a heard one is reported `Lost` on the step that reaches `MaxAge` |
+| `ai_sight_many.ues` | four guards and sixteen targets behind a screen that is lifted, put back and lifted again; then the targets walk off | sight is time-sliced: at most 6 traces a frame (`MaxTracesPerTick`, logged) for all listeners together, so 64 targets coming into view are seen over 20 frames, nearer ones first |
+| `ai_sight_slicing.ues` | two guards, eighteen slowly drifting targets from 150 to 1900 cm (each successful trace logged as `sighttrace`), others behind the guards and out of range; a screen drops and lifts | exactly 6 traces a frame; out-of-cone and out-of-range targets cost none; a target behind another pawn is seen (pawns do not block sight). Each query is traced about every 1 + d² / 80000 frames: fitted as age (frames) plus an importance of 60 within 300 cm, falling linearly in d² to 10 at the sight radius (the lose-sight radius once seen, taking effect a look later) |
+| `ai_teams.ues` | listeners on team 1 detecting only enemies, friendlies or neutrals by sight, hearing and touch; targets with a team of their own (1, 2, 255), a pawn whose controller is on team 2, a pawn without a controller; a listener changing team; a listener with no team | the same team is friendly, any other hostile (255 too); sight takes a pawn without a team interface as neutral (its controller's team does not count); hearing and touch take it as NoTeam (hostile to team 1, friendly to no team); after a change of team a newly detectable target is seen in that frame and one no longer detectable stays sensed (no `Lost`) |
+| `ai_bt_aborts.ues` | `abort=lower` alone, `abort=self` alone, `@compare A == B abort=both` with either key changing, simple parallels nested in immediate and delayed parallels | lower: no abort when the condition stops holding; self: none when it starts; Compare BBEntries watches both keys and aborts like the Blackboard decorator, on the tick after the change; a parallel nested as a background restarts with it; a delayed parallel waits for its background branch's current run and the next node runs in the tick that branch finishes |
+| `ai_damage_sense.ues` | `ReportDamageEvent` with default and given locations and a tag, `ReportTouchEvent`, `ApplyDamage`, `MaxAge` | damage and touch are sensed in the frame they are reported (hearing a frame later), every event reported anew; `ApplyDamage` reports nothing to the damage sense; both forget on the 0.3 s aging step that reaches `MaxAge`, reported as `Lost` |
 
 ### Joints
 
@@ -691,6 +706,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/ai_focus.ues` | 0.0001 cm | none; control rotations within 0.001° |
 | `probes/ai_bt.ues` | 0.0000 cm | none; every node and service event in its frame |
 | `probes/ai_sight.ues` | 0.0002 cm | none; every perception event in its frame |
+| `probes/ai_bt_aborts.ues` | 0 cm | none; every node event in its frame |
+| `probes/ai_teams.ues`, `probes/ai_damage_sense.ues` | 0 cm | none; every perception event in its frame |
+| `probes/ai_sight_slicing.ues` | 0.0000 cm | 55 event frames: the same 104 perception events, 47 in Unreal's frame, 90 within a frame, 98 within two (the fitted sight query order) |
+| `probes/ai_sight_many.ues` | 0.0037 cm | 101 event frames: 227 of 229 perception events the same, 73 in Unreal's frame, 171 within two frames, a few targets leaving the view up to 35 frames apart (the fitted sight query order) |
 | `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
 | `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
 | `probes/joint_door.ues` | 35.7 cm | `SawBall` 35.7, `DoorBall` 20.0, `Door` 9.9 (after the ball hits: open difference 10); `Trap` 0.13 |

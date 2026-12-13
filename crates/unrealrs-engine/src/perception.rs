@@ -1,28 +1,36 @@
-//! AI perception: `UAIPerceptionComponent` with sight (`UAISenseConfig_Sight`)
-//! and hearing (`UAISenseConfig_Hearing`, `UAISense_Hearing::ReportNoiseEvent`),
-//! reporting `OnTargetPerceptionUpdated` as `TargetPerceptionUpdated <Listener>
-//! <Target> <Sight|Hearing> <Sensed|Lost>` events.
+//! AI perception: `UAIPerceptionComponent` with sight (`UAISenseConfig_Sight`),
+//! hearing (`UAISenseConfig_Hearing`, `UAISense_Hearing::ReportNoiseEvent`),
+//! damage (`UAISense_Damage::ReportDamageEvent`) and touch
+//! (`UAISense_Touch::ReportTouchEvent`), reporting `OnTargetPerceptionUpdated`
+//! as `TargetPerceptionUpdated <Listener> <Target> <Sense> <Sensed|Lost>`
+//! events; teams (`FGenericTeamId`) and `DetectionByAffiliation`.
 //!
 //! Clean-room: from Unreal's public documentation (AI Perception, the
-//! `UAISenseConfig_Sight`/`_Hearing` API reference and their defaults in the
-//! engine's `BaseGame.ini`), not its source. Documented: sight sees pawns
-//! within `SightRadius`, keeps seeing them out to `LoseSightRadius`, inside
-//! `PeripheralVisionAngleDegrees` either side of where the controller looks,
-//! with a clear line of sight; `AutoSuccessRangeFromLastSeenLocation` keeps a
-//! target seen, without a trace, while it is that near where it was last seen;
-//! a stimulus is forgotten `MaxAge` seconds after it was last sensed (0: never).
-//! Hearing senses a reported noise within `HearingRange`. Detection by
-//! affiliation is simplified to "everything": unrealrs has no teams, and the
-//! recorder sets Unreal's filter to detect enemies, neutrals and friendlies.
+//! `UAISenseConfig_*` API reference and their defaults in the engine's
+//! `BaseGame.ini`, `FGenericTeamId`), not its source. Documented: sight sees
+//! pawns within `SightRadius`, keeps seeing them out to `LoseSightRadius`,
+//! inside `PeripheralVisionAngleDegrees` either side of where the controller
+//! looks, with a clear line of sight; `AutoSuccessRangeFromLastSeenLocation`
+//! keeps a target seen, without a trace, while it is that near where it was
+//! last seen; a stimulus is forgotten `MaxAge` seconds after it was last
+//! sensed (0: never). Hearing senses a reported noise within `HearingRange`;
+//! damage and touch sense the actor named in their reports. A sense detects
+//! only the attitudes its affiliation filter allows; by default a team is
+//! friendly to itself and hostile to every other.
 //!
-//! Observed in UE 5.8.4 (`conformance/unreal/probes/ai_sight.ues`), where the
-//! documentation is silent: sight looks from the pawn's eyes (64 cm up) along
-//! the control rotation, measures distance and angle in 3D to the target's
-//! location, and checks every target every frame there (no time-slicing seen
-//! with a handful of targets); a lost stimulus keeps the last seen location;
-//! stimuli age in 0.3 s steps; a heard noise stays sensed until `MaxAge`
-//! forgets it (`Lost`), and a noise is heard one frame after it is reported;
-//! `loudness` scales `HearingRange`.
+//! Observed in UE 5.8.4 (`conformance/unreal/probes/ai_sight.ues`,
+//! `ai_sight_many.ues`, `ai_sight_slicing.ues`, `ai_teams.ues`,
+//! `ai_damage_sense.ues`), where the documentation is silent: sight looks from
+//! the pawn's eyes (64 cm up) along the control rotation, measures distance
+//! and angle in 3D to the target's location, and pawns do not block it; it
+//! makes at most six traces a frame for all listeners together, in an order
+//! fitted to the recording (see [`MAX_TRACES_PER_TICK`]); a lost stimulus
+//! keeps the last seen location; stimuli age in 0.3 s steps; a heard noise
+//! stays sensed until `MaxAge` forgets it (`Lost`), and is heard one frame
+//! after it is reported, damage and touch in the frame they are reported;
+//! `loudness` scales `HearingRange`. NoTeam is a team like any other to the
+//! attitude solver, and a pawn without a team of its own is neutral to sight
+//! and of NoTeam to hearing and touch.
 
 use unrealrs_core::{Rotator, Vector};
 

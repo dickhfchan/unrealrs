@@ -279,18 +279,28 @@ macro. The release binary is about 0.5 MB.
   float, vector, rotator, object, name, string and enum keys, observers told of each change.
 - Behaviour trees (`bt.rs`; `tree <Name> blackboard=<BB>` ... `end`, `runtree`, `stoptree`): a small
   indented text format with selector, sequence and simple parallel; decorators (`@blackboard` with
-  observer aborts none/self/lower/both, `@cooldown`, `@loop`, `@timelimit`, `@forcesuccess`,
-  `@atlocation`); services (`+focus`, `+log`, Rust services) whose interval deviation comes from a
+  observer aborts none/self/lower/both, `@compare` (Compare BBEntries, key against key, with
+  aborts), `@cooldown`, `@loop`, `@timelimit`, `@forcesuccess`, `@atlocation`); services (`+focus`, `+log`, Rust services) whose interval deviation comes from a
   seeded generator; tasks `moveto`, `wait`, `waitbb`, `rotate`, `run` (subtree), `finish`, `log`
   and Rust tasks (`AILibrary::register_task`) that may finish later (`bt::finish_latent_task`).
   Frames list `BTActive <Pawn> <task>`, `BTLog` and `ServiceTick` events. Node semantics are from
   Unreal's behaviour tree documentation; the timing (one task per tick, when a root restarts, when
-  aborts and services act) matches UE 5.8.4 frame for frame (`probes/ai_bt.ues`).
-- Perception (`perception.rs`; `perception <Pawn> sight|hearing [...]`, `noise <Instigator>`):
-  sight (`SightRadius`, `LoseSightRadius`, `PeripheralVisionAngleDegrees`, line of sight,
-  `AutoSuccessRangeFromLastSeenLocation`, `MaxAge`) and hearing (`ReportNoiseEvent`, `HearingRange`,
-  loudness, max range), with `TargetPerceptionUpdated <Listener> <Target> <Sense> Sensed|Lost` events,
-  each in UE 5.8.4's frame (`probes/ai_sight.ues`).
+  aborts and services act) matches UE 5.8.4 frame for frame (`probes/ai_bt.ues`; `LowerPriority`
+  and `Self` alone, `@compare` and nested simple parallels in `probes/ai_bt_aborts.ues`: a delayed
+  parallel ends in the tick its background branch finishes).
+- Perception (`perception.rs`; `perception <Pawn> sight|hearing|damage|touch [...]`, `noise`,
+  `reportdamage`, `reporttouch`): sight (`SightRadius`, `LoseSightRadius`,
+  `PeripheralVisionAngleDegrees`, line of sight, which pawns do not block,
+  `AutoSuccessRangeFromLastSeenLocation`, `MaxAge`), hearing (`ReportNoiseEvent`, `HearingRange`,
+  loudness, max range), damage (`ReportDamageEvent`; applying damage does not report it) and touch
+  (`ReportTouchEvent`), with `TargetPerceptionUpdated <Listener> <Target> <Sense> Sensed|Lost`
+  events, each in UE 5.8.4's frame (`probes/ai_sight.ues`, `ai_damage_sense.ues`). Teams
+  (`team <Pawn> <id>` on an AI controller, `spawn Pawn ... team=<id>` for a pawn class with a
+  team of its own) and `DetectionByAffiliation` (`enemies= neutrals= friendlies=`) as UE 5.8.4
+  applies them (`probes/ai_teams.ues`): same team friendly, any other (NoTeam included) hostile;
+  sight takes a pawn without a team of its own as neutral, hearing and touch as NoTeam. Sight is
+  time-sliced as UE 5.8.4 does it, at most `MaxTracesPerTick` (6) traces a frame for all
+  listeners, queries taken by age plus a distance importance (fitted to `probes/ai_sight_slicing.ues`).
 
 ### Game framework and gameplay tags
 
@@ -503,10 +513,12 @@ not "a drop-in replacement for Unreal".
   Unreal's. Rebuilt tiles are used a fixed six frames after the change,
   where Unreal builds them in the background over a time that varies with the size of the change.
   A destroyed actor's stimuli are dropped without an event (a choice: not yet recorded in Unreal).
-  Perception detects every pawn (no teams or affiliation) and checks every target every frame:
-  Unreal's sight time-slicing (`MaxTracesPerTick`) was not seen with five pawns and is not modelled.
-  Blackboard decorators compare keys with constants only; there are no `BTTask_SetKeyValue`-style
-  key-to-key operations, EQS, or senses other than sight and hearing.
+  Sight's time-slicing is fitted, not exact: with many queries the frame a target is first seen or
+  lost can differ from UE 5.8.4's by a frame or a few (`probes/ai_sight_many.ues`,
+  `ai_sight_slicing.ues` in the conformance results); Unreal's time budget per tick
+  (`MaxTimeSlicePerTick`) and asynchronous traces are not modelled. A target that turns friendly or
+  neutral to a listener that may not detect it stays sensed, without a `Lost`, as in UE 5.8.4. There are no `BTTask_SetKeyValue`-style key-to-key operations, EQS, or
+  prediction and team senses.
 - Gameplay Ability System: magnitudes are plain numbers (no scalable floats, curve tables, levels,
   set-by-caller, attribute-based or custom calculations, no executions); attributes are `f64` where
   Unreal keeps `float` (values are compared to three decimals); no prediction or replication,
@@ -571,9 +583,10 @@ not "a drop-in replacement for Unreal".
 9. Game framework: where actors spawned mid-frame join their group's tick order (open difference 13),
    spectators and `bStartPlayersAsSpectators`, AI controllers with player states (`bWantsPlayerState`),
    several players, and `MinRespawnDelay`.
-10. AI: record sight with many targets to measure Unreal's trace time-slicing; teams and detection by
-   affiliation; damage and touch senses; behaviour tree observer aborts with `LowerPriority` alone
-   and nested parallels against recordings (only `Both` and one parallel are recorded).
+10. AI: pin down Unreal's sight query ordering exactly (the fitted age-plus-importance rule leaves
+   frames of difference in `ai_sight_many`/`ai_sight_slicing`; the recorder's `sighttrace` log of
+   each frame's traces is the data to fit against), including the time budget; touch sensed from
+   real overlaps rather than reported.
 11. Networking: record a dedicated server and `-game` clients with `-nullrhi` on localhost to check
    roles, initial-only and owner-only properties, RepNotify order and the relevant timeout against
    Unreal; client-side prediction and correction for autonomous character movement.
