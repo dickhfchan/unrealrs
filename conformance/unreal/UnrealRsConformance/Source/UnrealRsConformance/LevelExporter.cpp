@@ -1,6 +1,7 @@
 #include "LevelExporter.h"
 
 #include "Components/BoxComponent.h"
+#include "Components/BrushComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -9,6 +10,8 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/DefaultPhysicsVolume.h"
+#include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
 #include "PhysicsEngine/AggregateGeom.h"
@@ -168,6 +171,11 @@ namespace
 		Add(TEXT("GravityScale"), M->GravityScale);
 		Add(TEXT("MaxWalkSpeedCrouched"), M->MaxWalkSpeedCrouched);
 		Add(TEXT("CrouchedHalfHeight"), M->GetCrouchedHalfHeight());
+		Add(TEXT("MaxSwimSpeed"), M->MaxSwimSpeed);
+		Add(TEXT("Buoyancy"), M->Buoyancy);
+		Add(TEXT("BrakingDecelerationSwimming"), M->BrakingDecelerationSwimming);
+		Add(TEXT("JumpOutOfWaterPitch"), M->JumpOutOfWaterPitch);
+		Add(TEXT("OutofWaterZ"), M->OutofWaterZ);
 		if (M->bOrientRotationToMovement)
 		{
 			const FRotator R = M->RotationRate;
@@ -221,6 +229,47 @@ FString UnrealRsLevelExporter::Export(UWorld* World, const TSet<const AActor*>& 
 			const FRotator R = Start->GetActorRotation();
 			Lines.Add(FString::Printf(TEXT("spawn PlayerStart %s loc=%s rot=%s,%s,%s"), *Name,
 				*Vec(Start->GetActorLocation()), *Num(R.Pitch), *Num(R.Yaw), *Num(R.Roll)));
+			continue;
+		}
+		if (APhysicsVolume* Volume = Cast<APhysicsVolume>(Actor))
+		{
+			// The world's default volume is made by the world itself.
+			if (Volume->IsA<ADefaultPhysicsVolume>())
+			{
+				continue;
+			}
+			// Only plain physics volumes: their subclasses (kill, pain) act
+			// in ways unrealrs does not have.
+			const UBrushComponent* Brush = Volume->GetBrushComponent();
+			const UBodySetup* Body = Brush ? Brush->BrushBodySetup.Get() : nullptr;
+			FBox Local(ForceInit);
+			if (Body)
+			{
+				for (const FKBoxElem& Box : Body->AggGeom.BoxElems)
+				{
+					const FVector Half(0.5 * Box.X, 0.5 * Box.Y, 0.5 * Box.Z);
+					Local += FBox(Box.Center - Half, Box.Center + Half);
+				}
+				for (const FKConvexElem& Convex : Body->AggGeom.ConvexElems)
+				{
+					Local += Convex.ElemBox.TransformBy(Convex.GetTransform());
+				}
+			}
+			if (Volume->GetClass() != APhysicsVolume::StaticClass() || !Local.IsValid)
+			{
+				Left.Add(FString::Printf(TEXT("%s (%s): a volume unrealrs does not have, or with no collision"),
+					*Volume->GetName(), *Volume->GetClass()->GetName()));
+				continue;
+			}
+			// Its collision's bounding box, in its own space, as a box: what a
+			// volume made with the box brush builder is.
+			const FTransform T = Volume->GetActorTransform();
+			const FVector Scale = T.GetScale3D().GetAbs();
+			const FTransform Placed(T.GetRotation(), T.TransformPosition(Local.GetCenter()));
+			Lines.Add(FString::Printf(TEXT("spawn PhysicsVolume %s%s box=%s bWaterVolume=%s FluidFriction=%s TerminalVelocity=%s Priority=%d"),
+				*UniqueName(Volume), *TransformArgs(Placed), *Vec(Local.GetExtent() * Scale),
+				Volume->bWaterVolume ? TEXT("true") : TEXT("false"), *Num(Volume->FluidFriction),
+				*Num(Volume->TerminalVelocity), Volume->Priority));
 			continue;
 		}
 		if (ACharacter* Character = Cast<ACharacter>(Actor))

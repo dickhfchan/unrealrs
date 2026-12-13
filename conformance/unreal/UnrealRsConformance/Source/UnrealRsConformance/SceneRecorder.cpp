@@ -11,7 +11,10 @@
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Components/BrushComponent.h"
+#include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "GameFramework/RotatingMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMisc.h"
@@ -385,6 +388,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	FString Collision = TEXT("overlap");
 	FString MeshPath;
 	TArray<TPair<FString, FString>> MovementProps;
+	TArray<TPair<FString, FString>> VolumeProps;
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
 		FString Key, Value;
@@ -403,7 +407,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("box")) { bOk = bHasBox = ParseNumbers(Value, 3, Box); }
 		else if (Key == TEXT("capsule")) { bOk = bHasCapsule = ParseNumbers(Value, 2, Capsule); }
 		else if (Key == TEXT("radius")) { bOk = bHasRadius = ParseNumber(Value, Radius); }
-		else if (Key == TEXT("walk")) { bOk = bHasWalk = ParseNumbers(Value, 2, Walk); }
+		else if (Key == TEXT("walk")) { bOk = bHasWalk = ParseNumbers(Value, 2, Walk) || ParseNumbers(Value, 3, Walk); }
 		else if (Key == TEXT("vel")) { bOk = bHasVelocity = ParseNumbers(Value, 3, Velocity); }
 		else if (Key == TEXT("gravity")) { bOk = bHasGravity = ParseNumber(Value, GravityScale); }
 		else if (Key == TEXT("bounce")) { bOk = bHasBounce = ParseNumber(Value, Bounciness); }
@@ -418,6 +422,11 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("angdamping")) { bOk = bHasAngDamping = ParseNumber(Value, AngDamping); }
 		else if (Key == TEXT("collision")) { Collision = Value; }
 		else if (Key == TEXT("mesh")) { MeshPath = Value; }
+		else if (Class == TEXT("PhysicsVolume") && FindFProperty<FProperty>(APhysicsVolume::StaticClass(), *Key))
+		{
+			// A physics volume property by its Unreal name, such as bWaterVolume.
+			VolumeProps.Emplace(Key, Value);
+		}
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key))
 		{
 			// A character movement property by its Unreal name, such as MaxAcceleration.
@@ -470,13 +479,29 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		return false;
 	}
 	AActor* Actor = nullptr;
-	if (Class == TEXT("Pawn") && bHasCapsule && bHasWalk && Collision == TEXT("block") && !bProjectile)
+	if (Class == TEXT("PhysicsVolume"))
+	{
+		if (!bHasBox || bHasCapsule || bHasRadius || bHasWalk || bProjectile || bPhysics || bHasSpin)
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("spawn: a PhysicsVolume takes box= and its own properties only"));
+			return false;
+		}
+		Actor = SpawnVolume(Name, Transform, Box, VolumeProps);
+		if (!Actor)
+		{
+			return false;
+		}
+	}
+	else if (Class == TEXT("Pawn") && bHasCapsule && bHasWalk && Collision == TEXT("block") && !bProjectile)
 	{
 		// Deferred, so the settings below are in place before the character finishes
 		// spawning. Setting bRunPhysicsWithNoController after a plain SpawnActor left the
 		// character with no movement mode: it never moved.
-		ACharacter* Character = GetWorld()->SpawnActorDeferred<ACharacter>(ACharacter::StaticClass(), Transform,
-			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		// Named as in the script, so that overlaps begun while it spawns name it too.
+		FActorSpawnParameters CharacterParams = Params;
+		CharacterParams.bDeferConstruction = true;
+		ACharacter* Character = GetWorld()->SpawnActor<ACharacter>(ACharacter::StaticClass(), Transform,
+			CharacterParams);
 		if (!Character)
 		{
 			return false;
@@ -641,6 +666,64 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	Actor->OnActorEndOverlap.AddDynamic(this, &ASceneRecorder::OnEndOverlap);
 	Actor->OnActorHit.AddDynamic(this, &ASceneRecorder::OnHit);
 	return true;
+}
+
+APhysicsVolume* ASceneRecorder::SpawnVolume(const FString& Name, const FTransform& Transform, const FVector& Box,
+	const TArray<TPair<FString, FString>>& Props)
+{
+	// A volume's brush cannot be built while the game runs, so its collision is
+	// given directly: a body setup with one box, which is all the brush's
+	// collision would be for a box brush.
+	FActorSpawnParameters Params;
+	Params.Name = FName(*Name);
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Params.bDeferConstruction = true;
+	APhysicsVolume* Volume = GetWorld()->SpawnActor<APhysicsVolume>(APhysicsVolume::StaticClass(), Transform, Params);
+	if (!Volume)
+	{
+		return nullptr;
+	}
+	for (const TPair<FString, FString>& Prop : Props)
+	{
+		FProperty* Property = FindFProperty<FProperty>(APhysicsVolume::StaticClass(), *Prop.Key);
+		double V = 0.0;
+		bool bOk = false;
+		if (FBoolProperty* Bool = CastField<FBoolProperty>(Property))
+		{
+			bOk = Prop.Value == TEXT("true") || Prop.Value == TEXT("false");
+			if (bOk) { Bool->SetPropertyValue_InContainer(Volume, Prop.Value == TEXT("true")); }
+		}
+		else if (FFloatProperty* Float = CastField<FFloatProperty>(Property))
+		{
+			bOk = ParseNumber(Prop.Value, V);
+			if (bOk) { Float->SetPropertyValue_InContainer(Volume, float(V)); }
+		}
+		else if (FIntProperty* Int = CastField<FIntProperty>(Property))
+		{
+			bOk = ParseNumber(Prop.Value, V);
+			if (bOk) { Int->SetPropertyValue_InContainer(Volume, int32(V)); }
+		}
+		if (!bOk)
+		{
+			UE_LOG(LogUnrealRs, Error, TEXT("spawn: cannot set %s=%s on a PhysicsVolume"), *Prop.Key, *Prop.Value);
+			return nullptr;
+		}
+	}
+	UBrushComponent* Brush = Volume->GetBrushComponent();
+	UBodySetup* Body = NewObject<UBodySetup>(Brush);
+	Body->CollisionTraceFlag = CTF_UseSimpleAsComplex;
+	Body->AggGeom.BoxElems.Add(FKBoxElem(2.0 * Box.X, 2.0 * Box.Y, 2.0 * Box.Z));
+	Brush->BrushBodySetup = Body;
+	Volume->FinishSpawning(Transform);
+	Brush->RecreatePhysicsState();
+	Brush->UpdateBounds();
+	// Its collision came after it was spawned, so its overlaps with what was
+	// already there are found now, as a level's volume finds them at the start.
+	Brush->UpdateOverlaps();
+	UE_LOG(LogUnrealRs, Display, TEXT("volume %s: water=%d bounds %s, profile %s, overlaps %d"), *Name,
+		int32(Volume->bWaterVolume), *Brush->Bounds.GetBox().ToString(),
+		*Brush->GetCollisionProfileName().ToString(), int32(Brush->GetGenerateOverlapEvents()));
+	return Volume;
 }
 
 bool ASceneRecorder::ExportWorld()
@@ -860,7 +943,8 @@ bool ASceneRecorder::Input(const TArray<FString>& Tokens)
 		}
 		if (Key == TEXT("walk"))
 		{
-			if (!ParseNumbers(Value, 2, Walker->WalkInput))
+			// x,y, or x,y,z: swimming also takes input up and down.
+			if (!ParseNumbers(Value, 2, Walker->WalkInput) && !ParseNumbers(Value, 3, Walker->WalkInput))
 			{
 				return false;
 			}
@@ -883,6 +967,25 @@ bool ASceneRecorder::Input(const TArray<FString>& Tokens)
 
 void ASceneRecorder::RecordFrame()
 {
+	for (TPair<FString, FWalker>& Pair : Walkers)
+	{
+		// Movement modes are not compared, but logged where they change.
+		const ACharacter* Character = Pair.Value.Character.Get();
+		if (!Character)
+		{
+			continue;
+		}
+		const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+		const int32 Mode = int32(Movement->MovementMode.GetValue());
+		if (Mode != Pair.Value.LastMode)
+		{
+			Pair.Value.LastMode = Mode;
+			const APhysicsVolume* Volume = Movement->GetPhysicsVolume();
+			UE_LOG(LogUnrealRs, Display, TEXT("frame %lld: %s mode %s, volume %s, velocity %s"), Frame, *Pair.Key,
+				*UEnum::GetValueAsString(Movement->MovementMode.GetValue()),
+				Volume ? *Volume->GetName() : TEXT("none"), *Movement->Velocity.ToString());
+		}
+	}
 	TArray<FString> Poses;
 	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Actors)
 	{

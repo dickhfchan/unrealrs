@@ -1,0 +1,14 @@
+# Checks exporting physics volumes (export/check.sh): a water volume turned 30
+# degrees in yaw with its own FluidFriction, a dry one of higher Priority
+# inside it, and swimmers: one sinking slowly, one swimming up and along, one
+# starting in the dry volume.
+set kill_z=-100000
+spawn PhysicsVolume Pool loc=0,0,-500.5 rot=0,30,0 box=800,600,500.5 bWaterVolume=true FluidFriction=0.5
+spawn PhysicsVolume Dry loc=0,400,-500 box=200,100,200 Priority=1
+spawn Actor Floor loc=0,0,-1050 box=3000,3000,50 collision=block
+spawn Pawn Sinker loc=0,-200,-500 capsule=20,50 collision=block walk=0,0 Buoyancy=0.5
+spawn Pawn Swimmer loc=-300,0,-500 capsule=20,50 collision=block walk=0,0
+spawn Pawn Faller loc=0,400,-500 capsule=20,50 collision=block walk=0,0
+export
+input Swimmer walk=1,0,0.2
+run 150

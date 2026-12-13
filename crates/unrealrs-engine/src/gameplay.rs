@@ -26,6 +26,9 @@ pub(crate) fn register_builtins(world: &mut World) {
         Box::new(PlayerController::default())
     });
     world.register_class("GameModeBase", Some("Info"), || Box::new(GameModeBase));
+    world.register_class("PhysicsVolume", Some("Actor"), || {
+        Box::new(PhysicsVolume::default())
+    });
 
     world.register_component("SphereComponent", || Box::new(ShapeComponent::sphere(32.0)));
     world.register_component("BoxComponent", || {
@@ -104,6 +107,103 @@ impl GameModeBase {
 impl Behavior for GameModeBase {
     fn construct(&mut self, _me: ActorId, world: &mut World) {
         GameModeBase::restart_player(world);
+    }
+}
+
+/// `APhysicsVolume`: a region, the actor's first shape (normally a box), that
+/// changes how characters move inside it. A character is in the volume when
+/// its location (its capsule's centre) is inside the shape; where volumes
+/// overlap, the one with the highest `priority` counts. Spawn it with
+/// `box=` and the default `collision=overlap`, so that it reports overlaps
+/// and blocks nothing.
+pub struct PhysicsVolume {
+    /// Characters inside swim (`bWaterVolume`).
+    pub water: bool,
+    /// How much a swimmer is slowed (`FluidFriction`): its friction is half
+    /// this, times how deep it is in the water.
+    pub fluid_friction: f64,
+    /// The fastest a character falls inside the volume, cm/s (`TerminalVelocity`).
+    pub terminal_velocity: f64,
+    /// Which of two overlapping volumes counts (`Priority`, higher wins).
+    pub priority: i64,
+}
+
+impl Default for PhysicsVolume {
+    fn default() -> Self {
+        Self {
+            water: false,
+            fluid_friction: Self::DEFAULT.fluid_friction,
+            terminal_velocity: Self::DEFAULT.terminal_velocity,
+            priority: 0,
+        }
+    }
+}
+
+impl PhysicsVolume {
+    /// The world's default physics volume, which a character is in when it is
+    /// in no other (`ADefaultPhysicsVolume`).
+    pub const DEFAULT: PhysicsVolume = PhysicsVolume {
+        water: false,
+        fluid_friction: 0.3,
+        terminal_velocity: 4000.0,
+        priority: 0,
+    };
+
+    /// The volume `point` is in, and that volume's actor (`None` for the default one).
+    pub fn at(world: &World, point: Vector) -> (Option<ActorId>, &PhysicsVolume) {
+        let mut best: Option<(ActorId, &PhysicsVolume)> = None;
+        for id in world.actors_of_class("PhysicsVolume") {
+            let Some(volume) = world.behavior::<PhysicsVolume>(id) else {
+                continue;
+            };
+            if best.is_some_and(|(_, b)| b.priority >= volume.priority) {
+                continue;
+            }
+            if Self::span_above(world, id, point).is_some() {
+                best = Some((id, volume));
+            }
+        }
+        match best {
+            Some((id, volume)) => (Some(id), volume),
+            None => (None, &Self::DEFAULT),
+        }
+    }
+
+    /// If `point` is inside the volume `id`'s shape, how far above it the
+    /// shape's top is, straight up (for water, the depth of `point` below the
+    /// surface).
+    pub fn span_above(world: &World, id: ActorId, point: Vector) -> Option<f64> {
+        let shape = world.component::<ShapeComponent>(id)?;
+        let Shape::Box { half_extent: h } = shape.shape else {
+            return None;
+        };
+        let t = shape.relative.compose(&world.world_transform(id));
+        let inverse = t.rotation.inverse();
+        let local = inverse.rotate_vector(point - t.translation) / t.scale;
+        let up = inverse.rotate_vector(Vector::new(0.0, 0.0, 1.0)) / t.scale;
+        let mut exit = f64::INFINITY;
+        for (o, d, h) in [
+            (local.x, up.x, h.x),
+            (local.y, up.y, h.y),
+            (local.z, up.z, h.z),
+        ] {
+            if o.abs() > h {
+                return None;
+            }
+            if d.abs() > 1e-12 {
+                exit = exit.min(((h * d.signum()) - o) / d);
+            }
+        }
+        exit.is_finite().then_some(exit)
+    }
+}
+
+impl Behavior for PhysicsVolume {
+    crate::properties! {
+        "bWaterVolume" => water,
+        "FluidFriction" => fluid_friction,
+        "TerminalVelocity" => terminal_velocity,
+        "Priority" => priority,
     }
 }
 
@@ -546,6 +646,25 @@ pub struct CharacterMovementComponent {
     /// Falling rather than walking (`MOVE_Falling`). On its first tick a
     /// character walks if a floor is within `FLOOR_REACH`, and falls otherwise.
     pub falling: bool,
+    /// Swimming (`MOVE_Swimming`): its location is inside a water volume
+    /// (`PhysicsVolume::water`). Takes precedence over `falling`.
+    pub swimming: bool,
+    /// Whether its last swimming move stepped up against something too high
+    /// or steep to swim over (see `swim`).
+    swim_against_wall: bool,
+    /// The top swimming speed, cm/s (`MaxSwimSpeed`).
+    pub max_swim_speed: f64,
+    /// How much of gravity water cancels, fully immersed: 1 floats where it
+    /// is, more rises, less sinks (`Buoyancy`).
+    pub buoyancy: f64,
+    /// cm/s² of braking while swimming without input (`BrakingDecelerationSwimming`).
+    pub braking_deceleration_swimming: f64,
+    /// Not modelled: kept so scenes can set them (`JumpOutOfWaterPitch`,
+    /// `OutofWaterZ`, `MaxOutOfWaterStepHeight`); a character without a
+    /// controller never jumps out of water in UE 5.8.4 (`swim_shore.ues`).
+    pub jump_out_of_water_pitch: f64,
+    pub out_of_water_z: f64,
+    pub max_out_of_water_step_height: f64,
     /// Set to jump on the next tick, if walking (`ACharacter::Jump`).
     pub jump_pressed: bool,
     /// Crouch, or stand up again when there is room (`ACharacter::Crouch`,
@@ -624,6 +743,14 @@ impl Default for CharacterMovementComponent {
             orient_rotation_to_movement: false,
             rotation_rate: Vector::new(0.0, 360.0, 0.0),
             falling: true,
+            swimming: false,
+            swim_against_wall: false,
+            max_swim_speed: 300.0,
+            buoyancy: 1.0,
+            braking_deceleration_swimming: 0.0,
+            jump_out_of_water_pitch: 11.25,
+            out_of_water_z: 420.0,
+            max_out_of_water_step_height: 40.0,
             jump_pressed: false,
             wants_to_crouch: false,
             crouched_half_height: 40.0,
@@ -939,13 +1066,6 @@ impl CharacterMovementComponent {
         }
     }
 
-    /// The speed left after one frame of braking: friction (times
-    /// `braking_friction_factor`) in proportion to speed, plus a constant deceleration.
-    fn braked_speed(&self, how: &Lateral, speed: f64, dt: f64) -> f64 {
-        let friction = how.friction * self.braking_friction_factor;
-        speed - (friction * speed + how.braking) * dt
-    }
-
     /// The horizontal velocity after one frame, as UE 5.8.4 computes it both
     /// walking and falling, with the friction, braking and acceleration of `how`
     /// (`conformance/unreal/probes/acceleration.ues`, `overspeed.ues`,
@@ -959,12 +1079,51 @@ impl CharacterMovementComponent {
     /// without raising its speed. Without input it brakes, and stops at
     /// `BRAKING_STOP_SPEED` (`FRICTION_STOP_SPEED` with no braking deceleration).
     fn next_lateral_velocity(&self, how: &Lateral, dt: f64) -> Vector {
-        let v = Vector::new(self.velocity.x, self.velocity.y, 0.0);
-        let input = Vector::new(self.walk_input.x, self.walk_input.y, 0.0);
+        let top = match self.standing_half_height {
+            Some(_) if !self.falling => self.max_walk_speed_crouched,
+            _ => self.max_walk_speed,
+        };
+        Self::next_velocity(
+            Vector::new(self.velocity.x, self.velocity.y, 0.0),
+            Vector::new(self.walk_input.x, self.walk_input.y, 0.0),
+            top,
+            how,
+            self.braking_friction_factor,
+            false,
+            dt,
+        )
+    }
+
+    /// `next_lateral_velocity` for any velocity `v` and `input`, in three
+    /// dimensions, capped at `top` times the input's length. In a fluid
+    /// (`fluid`, swimming) the velocity also loses `friction * dt` of itself
+    /// after friction has turned or braked it, before acceleration is added
+    /// (UE 5.8.4, `swim_*.ues`: a swimmer coasting at 300 cm/s in a volume of
+    /// `FluidFriction` 0.3 keeps `(1 - 0.3 dt)(1 - 0.15 dt)` of its speed a
+    /// frame, one braking by 500 cm/s² loses `(0.3 v + 500) dt` and then
+    /// `0.15 dt` of what is left).
+    fn next_velocity(
+        v: Vector,
+        input: Vector,
+        top: f64,
+        how: &Lateral,
+        braking_friction_factor: f64,
+        fluid: bool,
+        dt: f64,
+    ) -> Vector {
+        let braked_speed = |speed: f64| {
+            speed - (how.friction * braking_friction_factor * speed + how.braking) * dt
+        };
+        let kept = if fluid {
+            1.0 - (how.friction * dt).min(1.0)
+        } else {
+            1.0
+        };
+        let drag = |v: Vector| v * kept;
         let amount = input.size().min(1.0);
         let speed = v.size();
         if amount <= 0.0 {
-            let braked = self.braked_speed(how, speed, dt);
+            let braked = braked_speed(speed);
             let stop = if how.braking > 0.0 {
                 Self::BRAKING_STOP_SPEED
             } else {
@@ -973,32 +1132,33 @@ impl CharacterMovementComponent {
             if speed == 0.0 || braked <= stop {
                 Vector::ZERO
             } else {
-                v * (braked / speed)
+                drag(v * (braked / speed))
             }
         } else {
             let dir = input / input.size();
-            let top = match self.standing_half_height {
-                Some(_) if !self.falling => self.max_walk_speed_crouched,
-                _ => self.max_walk_speed,
-            };
             let max_speed = top * amount;
             let (steered, limit) = if speed > max_speed + Self::OVER_SPEED_SLACK {
-                let mut braked = self.braked_speed(how, speed, dt).max(0.0);
+                let mut braked = braked_speed(speed).max(0.0);
                 if v.dot(dir) > 0.0 {
                     braked = braked.max(max_speed);
                 }
-                let limit =
-                    if braked * braked > Self::OVER_SPEED_KEPT_SQUARED * max_speed * max_speed {
-                        braked
-                    } else {
-                        max_speed
-                    };
+                // The limit is the speed left after the fluid's drag too (UE
+                // 5.8.4, `swim_shore.ues` `WalkIn`: walking into water at 600
+                // cm/s it keeps (1 - 0.3 dt)(1 - 0.15 dt) of its speed a frame).
+                let braked_on = braked * kept;
+                let limit = if braked_on * braked_on
+                    > Self::OVER_SPEED_KEPT_SQUARED * max_speed * max_speed
+                {
+                    braked_on
+                } else {
+                    max_speed
+                };
                 (v * (braked / speed), limit)
             } else {
                 let pull = (how.friction * dt).min(1.0);
                 (v - (v - dir * speed) * pull, max_speed)
             };
-            let next = steered + dir * (how.acceleration * amount * dt);
+            let next = drag(steered) + dir * (how.acceleration * amount * dt);
             if next.size() > limit {
                 next * (limit / next.size())
             } else {
@@ -1049,8 +1209,10 @@ impl CharacterMovementComponent {
                 return None;
             }
             used += (1.0 - used) * hit.time;
+            // It lands on what it can stand on even while still rising (UE
+            // 5.8.4, `swim_shore.ues` `RampUp`: swimming up a ramp out of the
+            // water, it falls at 100 cm/s up and lands on the ramp next frame).
             if self.falling
-                && self.velocity.z <= 0.0
                 && hit.normal.z >= Self::WALKABLE_FLOOR_Z
                 && Self::touches_within_radius(owner, world, &hit)
                 && self.perch_allows(owner, world, &hit, false)
@@ -1501,7 +1663,15 @@ impl CharacterMovementComponent {
         let gravity = world.settings.gravity_z * self.gravity_scale;
         let v0 = self.velocity;
         let lateral = self.next_lateral_velocity(&self.falling_settings(), dt);
-        self.velocity = Vector::new(lateral.x, lateral.y, v0.z + gravity * dt);
+        // No faster down than the volume's terminal velocity (UE 5.8.4,
+        // `swim_volumes.ues` `AirFall`: in a volume with `TerminalVelocity`
+        // 200 a falling character's vertical speed stops at 200 cm/s, its
+        // move that frame being the average of the last speed and 200; its
+        // horizontal speed is not limited).
+        let terminal = PhysicsVolume::at(world, world.location(owner))
+            .1
+            .terminal_velocity;
+        self.velocity = Vector::new(lateral.x, lateral.y, (v0.z + gravity * dt).max(-terminal));
         // A falling character moves by the average of its old and new velocity
         // (UE 5.8.4: half of each frame's change in speed shows in that frame's move).
         if let Some(used) = self.slide(
@@ -1518,6 +1688,269 @@ impl CharacterMovementComponent {
             // (conformance/unreal/probes/ledges.ues, Drop50).
             self.walk(owner, world, dt * (1.0 - used));
         }
+    }
+}
+
+impl CharacterMovementComponent {
+    /// A swimmer's input along `z` is cut to this (cm/s² of acceleration) while
+    /// it is less than `SURFACE_DEPTH` immersed, so it cannot swim up out of
+    /// the water (UE 5.8.4, `swim_basics.ues` `Up`: back in the water after
+    /// leaving it, swimming up, it brakes as without input).
+    const SURFACE_ACCELERATION_Z: f64 = 0.1;
+    const SURFACE_DEPTH: f64 = 0.65;
+    /// A swimmer rising faster than this share of `max_swim_speed` while
+    /// buoyed at all has its rise cut to its speed times its immersion
+    /// squared, but not below that share (UE 5.8.4, `swim_basics.ues` `Up`,
+    /// `B2`, `Rise`: reaching the surface at 300, 802 and 400 cm/s).
+    const SURFACE_RISE_SHARE: f64 = 0.33;
+    /// See `swim`: how far clear of what it touches a swimmer is pushed.
+    const SWIM_DEPENETRATION: f64 = 0.25;
+    const SWIM_TOUCH: f64 = 1e-5;
+
+    /// The water volume the character's location is in, if any.
+    fn water_at(owner: ActorId, world: &World) -> Option<ActorId> {
+        let (id, volume) = PhysicsVolume::at(world, world.location(owner));
+        if volume.water {
+            id
+        } else {
+            None
+        }
+    }
+
+    /// How much of the capsule is under the water's surface, 0 to 1
+    /// (`ImmersionDepth`): the share of its height (twice its half-height)
+    /// below the top of the water volume straight above its location.
+    fn immersion(owner: ActorId, world: &World, water: ActorId) -> f64 {
+        let at = world.location(owner);
+        let Some(depth) = PhysicsVolume::span_above(world, water, at) else {
+            return 0.0;
+        };
+        let half_height = match world.component::<ShapeComponent>(owner).map(|s| &s.shape) {
+            Some(Shape::Capsule { half_height, .. }) => *half_height,
+            Some(Shape::Sphere { radius }) => *radius,
+            _ => return 1.0,
+        };
+        if half_height <= 0.0 {
+            return 1.0;
+        }
+        ((depth + half_height) / (2.0 * half_height)).clamp(0.0, 1.0)
+    }
+
+    /// After a walking or falling move: a character whose location is now in
+    /// water swims from the next frame, keeping its velocity (UE 5.8.4,
+    /// `swim_basics.ues` `Diver`: falling into water, the frame it enters is a
+    /// whole falling move; `swim_shore.ues` `WalkIn`: walking in likewise).
+    fn enter_water(&mut self, owner: ActorId, world: &mut World) {
+        if !world.is_valid(owner) || Self::water_at(owner, world).is_none() {
+            return;
+        }
+        self.swimming = true;
+        self.falling = false;
+        self.base = None;
+        self.floor_accepted = false;
+        self.floor_surface = None;
+        self.floor_plane = None;
+        world.log(format!("StartSwimming {}", world.actor_name(owner)));
+    }
+
+    /// A frame of swimming, as UE 5.8.4 does it (`swim_*.ues`), for a
+    /// character immersed `d` (`immersion`) in a volume of fluid friction `F`:
+    ///
+    /// 1. Rising faster than `SURFACE_RISE_SHARE` of `max_swim_speed` while
+    ///    buoyed, the rise is cut to `max(share, v.z d²)`; otherwise, less than
+    ///    `SURFACE_DEPTH` immersed, input up is all but cut.
+    /// 2. The velocity changes as walking does (`next_velocity`), in three
+    ///    dimensions, with friction `F d / 2`, braking
+    ///    `braking_deceleration_swimming`, top speed `max_swim_speed`, and the
+    ///    fluid's drag on top.
+    /// 3. Gravity is added less the buoyancy, `g (1 - buoyancy d)`.
+    /// 4. The character moves by the velocity (not, as falling, the average of
+    ///    the old and new), sliding along or stepping up what is in the way
+    ///    (`swim_move`), and its velocity becomes the move it made.
+    /// 5. If its location has left the water it falls from the next frame.
+    fn swim(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        let Some(water) = Self::water_at(owner, world) else {
+            self.swimming = false;
+            self.falling = true;
+            self.fall(owner, world, dt);
+            return;
+        };
+        let fluid_friction = world
+            .behavior::<PhysicsVolume>(water)
+            .map_or(PhysicsVolume::DEFAULT.fluid_friction, |v| v.fluid_friction);
+        let depth = Self::immersion(owner, world, water);
+        let buoyed = self.buoyancy * depth;
+        let mut input = self.walk_input;
+        if input.size() > 1.0 {
+            input = input / input.size();
+        }
+        // The top speed follows the input's length before any cut below (UE
+        // 5.8.4, `swim_shore.ues` `L20up`: swimming up and along at the surface,
+        // its input up cut, it keeps 300 cm/s, not 300 times the input left).
+        let amount = input.size();
+        let share = Self::SURFACE_RISE_SHARE * self.max_swim_speed;
+        if self.velocity.z > share && buoyed != 0.0 {
+            self.velocity.z = share.max(self.velocity.z * depth * depth);
+        } else if depth < Self::SURFACE_DEPTH
+            && !(self.velocity.z > 0.0 && self.swim_against_wall)
+            && self.max_acceleration > 0.0
+        {
+            // Not while rising against a wall it stepped up at (UE 5.8.4,
+            // `swim_shore.ues` `L20up`: sunk to 0.65 immersed at a ledge, it
+            // swims up at full acceleration until the rise is cut, above).
+            input.z = input
+                .z
+                .min(Self::SURFACE_ACCELERATION_Z / self.max_acceleration);
+        }
+        let top = if input.size() > 0.0 {
+            self.max_swim_speed * amount / input.size()
+        } else {
+            self.max_swim_speed
+        };
+        let how = Lateral {
+            friction: 0.5 * fluid_friction * depth,
+            braking: self.braking_deceleration_swimming,
+            acceleration: self.max_acceleration,
+        };
+        let mut velocity = Self::next_velocity(
+            self.velocity,
+            input,
+            top,
+            &how,
+            self.braking_friction_factor,
+            true,
+            dt,
+        );
+        velocity.z += world.settings.gravity_z * self.gravity_scale * (1.0 - buoyed) * dt;
+        self.velocity = velocity;
+        // A swimmer that has come to within `SWIM_TOUCH` of what is below it,
+        // or sunk into it by rounding, is first pushed out along the contact
+        // to `SWIM_DEPENETRATION` clear of it (UE 5.8.4, `swim_basics.ues`
+        // `Over`: swimming along the bottom while sinking ever more slowly
+        // onto it, 4.3e-5 cm above it it swims on, 3e-6 cm above it it rises
+        // to 0.25 cm, and the push is not part of its velocity).
+        let at = world.location(owner);
+        let probe = at - Vector::new(0.0, 0.0, Self::SWIM_TOUCH);
+        if let Some(&(_, normal, depth)) = world.penetrations(owner, probe).first() {
+            let gap = Self::SWIM_TOUCH * normal.z - depth;
+            if normal.z > 0.0 && depth > 0.0 && gap < Self::SWIM_TOUCH {
+                let out = normal * (Self::SWIM_DEPENETRATION - gap);
+                world.set_location(owner, at + out);
+            }
+        }
+        let before = world.location(owner);
+        let stepped = self.swim_move(owner, world, velocity * dt);
+        self.swim_against_wall = stepped;
+        if !world.is_valid(owner) {
+            return;
+        }
+        // After a step-up its velocity across is the move it made, and it
+        // keeps no speed down (UE 5.8.4: `swim_steps.ues` `Dn`, swimming down
+        // into a wall, each frame sinks by one frame's acceleration from rest;
+        // `swim_shore.ues` `L20up`, swimming up into a ledge, keeps rising).
+        if dt > 0.0 {
+            let moved = (world.location(owner) - before) / dt;
+            self.velocity = if stepped {
+                Vector::new(moved.x, moved.y, velocity.z.max(0.0))
+            } else {
+                moved
+            };
+        }
+        if Self::water_at(owner, world).is_none() {
+            self.swimming = false;
+            self.falling = true;
+            world.log(format!("StartFalling {}", world.actor_name(owner)));
+        }
+    }
+
+    /// A swimmer's move by `delta`. Blocked by something too steep to stand
+    /// on, it steps up (`swim_step_up`); otherwise, or if that fails, it
+    /// slides along what blocked it. Every blocked move is a hit
+    /// (UE 5.8.4, `swim_shore.ues` `S30`: pressed against the bottom by its
+    /// own weight, a swimmer reaching a step hits the bottom and then the
+    /// step every frame).
+    ///
+    /// Returns whether it stepped up.
+    fn swim_move(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
+        let mut remaining = delta;
+        for attempt in 0..3 {
+            if remaining.size() < 1e-9 {
+                break;
+            }
+            let Some(hit) = world.move_actor_closing(owner, remaining) else {
+                break;
+            };
+            world.notify_hit(owner, &hit);
+            if !world.is_valid(owner) {
+                return false;
+            }
+            let left = remaining * (1.0 - hit.time);
+            if attempt == 0
+                && (hit.normal.z < Self::WALKABLE_FLOOR_Z || world.hit_on_edge(&hit))
+                && self.swim_step_up(owner, world, left)
+            {
+                return true;
+            }
+            remaining = left - hit.normal * left.dot(hit.normal);
+        }
+        false
+    }
+
+    /// A swimmer's step-up onto what blocked it, with `delta` left to move:
+    /// rise `max_step_height` (and any rise in `delta`), make the rest of the
+    /// move across, then sink back as far (and any sink in `delta`), all swept. It needs no floor (UE 5.8.4, `swim_steps.ues`: a swimmer
+    /// in open water meeting a step 30 or 44 cm above its bottom ends the frame
+    /// with the whole move made, resting on the step's edge; at 46 cm it would
+    /// come down on the edge more than a step up, and the step is undone).
+    ///
+    /// The step is undone, with its hits, if it would make no headway, across
+    /// or up and down (UE 5.8.4: `swim_shore.ues` `W`, swimming level into a
+    /// wall, hits it once a frame; `swim_steps.ues` `Dn`, swimming down into
+    /// it, and `swim_shore.ues` `L*`, bobbing at a ledge, twice), if what it
+    /// comes down on is more than a step above its bottom before the step-up,
+    /// or if it comes down on an edge at its capsule's rim.
+    fn swim_step_up(&mut self, owner: ActorId, world: &mut World, delta: Vector) -> bool {
+        let start = world.location(owner);
+        let up = self.max_step_height + delta.z.max(0.0);
+        world.move_actor(owner, Vector::new(0.0, 0.0, up), true);
+        let raised = world.location(owner);
+        let rise = raised.z - start.z;
+        let blocked = world.move_actor(owner, Vector::new(delta.x, delta.y, 0.0), true);
+        let moved = world.location(owner);
+        let progress = Vector::new(moved.x - raised.x, moved.y - raised.y, delta.z);
+        if progress.size() < World::MIN_BLOCKED_ADVANCE {
+            world.set_location(owner, start);
+            return false;
+        }
+        let down = Vector::new(0.0, 0.0, delta.z - rise);
+        let landing = world.sweep_actor(owner, down);
+        if let (Some(hit), Some(bottom)) = (&landing, world.shape_bottom(owner)) {
+            // What it comes down on may be no higher than a step above its
+            // bottom before the step-up.
+            let contact = world
+                .sweep_contact_z(owner, hit)
+                .unwrap_or(bottom - hit.distance);
+            let lowest = bottom - rise;
+            // Nor may it come down on an edge at the very rim of its capsule
+            // (UE 5.8.4, `swim_steps.ues`: `Sl44`, edging onto a step 44 cm up
+            // at 15 cm/s, would land on it 19.98 cm out and stays below it;
+            // `H44`, at 300 cm/s, lands 19.64 cm out and steps up).
+            let rim = match (world.contact_offset(owner, hit), world.round_radius(owner)) {
+                (Some(offset), Some(radius)) => offset > radius - Self::EDGE_INSET,
+                _ => false,
+            };
+            if rim || contact - lowest > self.max_step_height + Self::ROUNDING_SLACK {
+                world.set_location(owner, start);
+                return false;
+            }
+        }
+        if let Some(hit) = blocked {
+            world.notify_hit(owner, &hit);
+        }
+        if let Some(hit) = world.move_actor(owner, down, true) {
+            world.notify_hit(owner, &hit);
+        }
+        true
     }
 }
 
@@ -1588,18 +2021,25 @@ impl Component for CharacterMovementComponent {
         // Based movement comes first, except on the frame the character jumps
         // off (UE 5.8.4, `moving_base2.ues` `JumpX`: it moves only by the
         // platform's velocity, taken along, that frame).
-        let jumping = self.jump_pressed && !self.falling;
-        let carried = if (!self.falling || !self.started) && !jumping {
+        let jumping = self.jump_pressed && !self.falling && !self.swimming;
+        let carried = if (!self.falling || !self.started) && !jumping && !self.swimming {
             self.follow_base(owner, world, dt)
         } else {
             (Vector::ZERO, Vector::ZERO)
         };
         if !self.started {
             self.started = true;
+            // A character that starts in water swims from the first frame,
+            // even standing on the bottom (UE 5.8.4, `swim_*.ues`).
+            if Self::water_at(owner, world).is_some() {
+                self.swimming = true;
+                self.falling = false;
+                self.base = None;
+            }
             // The first floor check already keeps the floor gap (UE 5.8.4: a
             // tilted character whose upright capsule starts buried rises two
             // checks' worth on the first frame, `tilted_buried.ues`).
-            if self.falling {
+            else if self.falling {
                 if let Some(floor) = self.find_floor(owner, world) {
                     self.falling = false;
                     Self::keep_floor_gap(owner, world, floor.gap);
@@ -1608,7 +2048,9 @@ impl Component for CharacterMovementComponent {
             }
         }
         self.update_crouch(owner, world);
-        if self.jump_pressed && !self.falling {
+        // Jumping takes off from the ground only: a swimmer ignores it (UE
+        // 5.8.4, `swim_basics.ues` `Jump`).
+        if self.jump_pressed && !self.falling && !self.swimming {
             // Take off with the ground velocity it has, and the base's.
             self.leave_base(owner, world);
             self.velocity.z = self.jump_z_velocity;
@@ -1619,10 +2061,15 @@ impl Component for CharacterMovementComponent {
         if self.orient_rotation_to_movement {
             self.orient_to_movement(owner, world, dt);
         }
-        if self.falling {
-            self.fall(owner, world, dt);
+        if self.swimming {
+            self.swim(owner, world, dt);
         } else {
-            self.walk(owner, world, dt);
+            if self.falling {
+                self.fall(owner, world, dt);
+            } else {
+                self.walk(owner, world, dt);
+            }
+            self.enter_water(owner, world);
         }
         (self.base_velocity, self.base_spin) = if self.base.is_some() {
             carried
@@ -1659,5 +2106,12 @@ impl Component for CharacterMovementComponent {
         "PerchRadiusThreshold" => perch_radius_threshold,
         "PerchAdditionalHeight" => perch_additional_height,
         "bIgnoreBaseRotation" => ignore_base_rotation,
+        "bSwimming" => swimming,
+        "MaxSwimSpeed" => max_swim_speed,
+        "Buoyancy" => buoyancy,
+        "BrakingDecelerationSwimming" => braking_deceleration_swimming,
+        "JumpOutOfWaterPitch" => jump_out_of_water_pitch,
+        "OutofWaterZ" => out_of_water_z,
+        "MaxOutOfWaterStepHeight" => max_out_of_water_step_height,
     }
 }

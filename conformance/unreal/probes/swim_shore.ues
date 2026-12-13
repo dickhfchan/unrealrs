@@ -1,0 +1,40 @@
+# Swimmers meeting walls, steps and shores in a water volume (top at z=0,
+# 1000 cm deep): a wall head on (W) and at 30 degrees (WA30), diving at the
+# bottom (Fdiag), steps 30 and 50 cm high on the bottom (S30, S50, with no
+# buoyancy), ledges 20 to 100 cm above the surface swum into at the surface
+# (L*; L*up also swimming up; L40jp with JumpOutOfWaterPitch=-90, which with no
+# controller does not jump out), a 20 degree ramp swum up out of the water
+# (RampUp), walking into and out of the water along the bottom (WalkIn,
+# WalkOut), and falling in from 300 cm up while moving at 300 cm/s (DiveIn).
+set kill_z=-100000
+spawn PhysicsVolume Pool loc=0,0,-500.5 box=2000,4000,500.5 bWaterVolume=true
+spawn Actor Floor loc=0,0,-1050 box=12000,8000,50 collision=block
+spawn Actor WallW loc=320,-3200,-400 box=20,150,600 collision=block
+spawn Actor WallA loc=320,-2800,-400 box=20,150,600 collision=block
+spawn Actor Step30 loc=400,-2000,-985.0 box=100,150,15.0 collision=block
+spawn Actor Step50 loc=400,-1600,-975.0 box=100,150,25.0 collision=block
+spawn Actor LedgeL20 loc=600,-1200,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeL40 loc=600,-800,-480.0 box=300,150,520.0 collision=block
+spawn Actor LedgeL60 loc=600,-400,-470.0 box=300,150,530.0 collision=block
+spawn Actor LedgeL100 loc=600,0,-450.0 box=300,150,550.0 collision=block
+spawn Actor LedgeL20up loc=600,400,-490.0 box=300,150,510.0 collision=block
+spawn Actor LedgeL40up loc=600,800,-480.0 box=300,150,520.0 collision=block
+spawn Actor LedgeL40jp loc=600,1200,-480.0 box=300,150,520.0 collision=block
+spawn Actor Ramp loc=600,1600,25.76 rot=20,0,0 box=400,150,10 collision=block
+spawn Pawn W loc=0,-3200,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn WA30 loc=0,-2800,-500 capsule=20,50 collision=block walk=0.866025,0.5,0
+spawn Pawn Fdiag loc=0,-2400,-900 capsule=20,50 collision=block walk=1,0,-1
+spawn Pawn S30 loc=0,-2000,-947.85 capsule=20,50 collision=block walk=1,0,0 Buoyancy=0
+spawn Pawn S50 loc=0,-1600,-947.85 capsule=20,50 collision=block walk=1,0,0 Buoyancy=0
+spawn Pawn L20 loc=0,-1200,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn L40 loc=0,-800,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn L60 loc=0,-400,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn L100 loc=0,0,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn L20up loc=0,400,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2
+spawn Pawn L40up loc=0,800,-33.3333 capsule=20,50 collision=block walk=1,0,1 Buoyancy=1.2
+spawn Pawn L40jp loc=0,1200,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2 JumpOutOfWaterPitch=-90
+spawn Pawn RampUp loc=0,1600,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn WalkIn loc=-2300,2000,-947.85 capsule=20,50 collision=block walk=1,0
+spawn Pawn WalkOut loc=1800,2400,-947.85 capsule=20,50 collision=block walk=1,0 Buoyancy=0
+spawn Pawn DiveIn loc=-300,2800,300 capsule=20,50 collision=block walk=1,0 Velocity=300,0,0
+run 240

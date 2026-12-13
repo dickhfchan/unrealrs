@@ -486,7 +486,7 @@ fn script_drives_a_character() {
         ),
         (
             "spawn Pawn A capsule=20,50 collision=block walk=1",
-            "walk: expected x,y, got '1'",
+            "walk: expected x,y or x,y,z, got '1'",
         ),
         (
             "input Floor walk=1,0",

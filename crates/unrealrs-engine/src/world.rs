@@ -723,6 +723,20 @@ impl World {
         ignore: &[ActorId],
         grazes_block: bool,
     ) -> Option<Hit> {
+        self.cast_with(mover, origin, delta, ignore, grazes_block, false)
+    }
+
+    /// `cast`; with `closing`, any move that closes on a shape it meets is
+    /// blocked by it, however shallow the angle (see `move_actor_closing`).
+    fn cast_with(
+        &self,
+        mover: &Solid,
+        origin: Vector,
+        delta: Vector,
+        ignore: &[ActorId],
+        grazes_block: bool,
+        closing: bool,
+    ) -> Option<Hit> {
         let swept = mover.aabb().union(&mover.translated(delta).aabb());
         let mut best: Option<Hit> = None;
         for id in self.actor_ids() {
@@ -750,7 +764,9 @@ impl World {
                 // With `grazes_block`, a contact the mover only slides along does block.
                 let along = normal.dot(delta);
                 let grazes = grazes_block && along.abs() <= 5e-4 * delta.size();
+                let closes = closing && time > 0.0 && along < 0.0;
                 if along > -5e-4 * delta.size()
+                    && !closes
                     && !grazes
                     && !(time > 0.0 && Self::ends_inside(&solid, mover, delta, normal))
                 {
@@ -1082,9 +1098,27 @@ impl World {
     /// and `distance` describing where the actor stopped, so `1 - time` is the
     /// share of the move left over. Without `sweep` the actor teleports.
     pub fn move_actor(&mut self, id: ActorId, delta: Vector, sweep: bool) -> Option<Hit> {
+        self.move_actor_with(id, delta, sweep, false)
+    }
+
+    /// `move_actor` with a sweep that is blocked by whatever it closes on, at
+    /// any angle: a swimmer sinking onto the bottom as it swims along it
+    /// meets it however shallow its descent (UE 5.8.4, `swim_basics.ues`
+    /// `Over`: descents of 1e-4 of the move still hit the bottom).
+    pub(crate) fn move_actor_closing(&mut self, id: ActorId, delta: Vector) -> Option<Hit> {
+        self.move_actor_with(id, delta, true, true)
+    }
+
+    fn move_actor_with(
+        &mut self,
+        id: ActorId,
+        delta: Vector,
+        sweep: bool,
+        closing: bool,
+    ) -> Option<Hit> {
         let start = self.location(id);
         let hit = match self.blocking_solid(id) {
-            Some(solid) if sweep => self.cast(&solid, start, delta, &[id], false),
+            Some(solid) if sweep => self.cast_with(&solid, start, delta, &[id], false, closing),
             _ => None,
         };
         let Some(hit) = hit else {

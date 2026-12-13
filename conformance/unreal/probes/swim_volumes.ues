@@ -1,0 +1,25 @@
+# Physics volumes' settings: water with FluidFriction 1 (Thick) and 0 with
+# TerminalVelocity 200 (Thin), coasting from 300 cm/s, swimming, sinking with
+# no buoyancy and falling in from 1000 cm up; a dry volume of higher Priority
+# inside the water (Dry1 starts in it and falls until it leaves it); a dry
+# volume with TerminalVelocity 200 and FluidFriction 2 (Air): falling from rest
+# and at 300 cm/s, and walking in.
+set kill_z=-100000
+spawn PhysicsVolume Pool loc=0,0,-500.5 box=1000,2000,500.5 bWaterVolume=true
+spawn PhysicsVolume Dry loc=0,0,-500 box=300,150,300 Priority=1
+spawn PhysicsVolume Thick loc=3000,0,-500.5 box=500,2000,500.5 bWaterVolume=true FluidFriction=1
+spawn PhysicsVolume Thin loc=4500,0,-500.5 box=500,2000,500.5 bWaterVolume=true FluidFriction=0 TerminalVelocity=200
+spawn PhysicsVolume Air loc=8000,0,1000 box=500,2000,1000 TerminalVelocity=200 FluidFriction=2
+spawn Actor Floor loc=0,0,-1050 box=12000,4000,50 collision=block
+spawn Pawn Dry1 loc=0,0,-500 capsule=20,50 collision=block walk=0,0
+spawn Pawn ThickCoast loc=3000,-1600,-500 capsule=20,50 collision=block walk=0,0 Velocity=300,0,0
+spawn Pawn ThickSwim loc=3000,-1200,-500 capsule=20,50 collision=block walk=1,0
+spawn Pawn ThickB0 loc=3000,-800,-500 capsule=20,50 collision=block walk=0,0 Buoyancy=0
+spawn Pawn ThinCoast loc=4500,-1600,-500 capsule=20,50 collision=block walk=0,0 Velocity=300,0,0
+spawn Pawn ThinB0 loc=4500,-1200,-500 capsule=20,50 collision=block walk=0,0 Buoyancy=0
+spawn Pawn ThinFall loc=4500,-800,1000 capsule=20,50 collision=block walk=0,0
+spawn Pawn ThinSwim loc=4500,-400,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn AirFall loc=8000,-1000,1800 capsule=20,50 collision=block walk=0,0
+spawn Pawn AirVel loc=8000,-600,1800 capsule=20,50 collision=block walk=0,0 Velocity=300,0,0
+spawn Pawn AirWalk loc=7000,-200,-947.85 capsule=20,50 collision=block walk=1,0
+run 180

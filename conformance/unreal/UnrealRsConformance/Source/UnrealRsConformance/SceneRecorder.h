@@ -21,10 +21,13 @@ class ACharacter;
  * friction=, restitution=, damping=, angdamping=; spawn Pawn with capsule= collision=block walk= and character movement
  * properties by their Unreal names (MaxAcceleration=2048, Velocity=600,0,0, ...); attach;
  * add <Actor> <Name> <shape> [loc= rot= scale= collision= parent=], recorded as "Actor.Name";
+ * spawn PhysicsVolume <Name> box= with APhysicsVolume properties by their Unreal names
+ * (bWaterVolume=true, FluidFriction=, TerminalVelocity=, Priority=), its brush's collision
+ * given as one box (see SpawnVolume);
  * spawn StaticMeshActor <Name> mesh=<asset path> (recorder only); export, which writes the
  * world as a scene script to -UnrealRsExport=<out.ues> (see LevelExporter.h). With
  * -UnrealRsExport and no -UnrealRsScene, the loaded map is exported and the run ends;
- * input walk=/jump=/crouch=; run <frames>. Each frame also lists the
+ * input walk=x,y[,z]/jump=/crouch=; run <frames>. Each frame also lists the
  * BeginOverlap, EndOverlap and Hit events of the scene's actors that fired
  * since the previous one, as "events": ["BeginOverlap A B", ...]. gamemode, PlayerStart, trace and dump are
  * skipped. Anything else stops the run with an error.
@@ -52,6 +55,7 @@ private:
 		FVector WalkInput = FVector::ZeroVector;
 		bool bJump = false;
 		bool bCrouch = false;
+		int32 LastMode = -1;
 	};
 
 	UFUNCTION()
@@ -69,6 +73,9 @@ private:
 	static bool SetMovementProperty(class UCharacterMovementComponent* Movement, const FString& Key,
 		const FString& Value);
 	bool Input(const TArray<FString>& Tokens);
+	/** A PhysicsVolume with a box for its brush (`spawn PhysicsVolume <Name> box= ...`). */
+	class APhysicsVolume* SpawnVolume(const FString& Name, const FTransform& Transform, const FVector& Box,
+		const TArray<TPair<FString, FString>>& Props);
 	bool Set(const TArray<FString>& Tokens);
 	bool Attach(const TArray<FString>& Tokens);
 	bool Add(const TArray<FString>& Tokens);

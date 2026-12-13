@@ -21,11 +21,15 @@ One command per line; # starts a comment.
           [collision=overlap|block|ignore]      default overlap
           [vel=x,y,z] [gravity=<scale>] [bounce=<bounciness>]   projectile movement
           [spin=pitch,yaw,roll]   rotating movement, deg/s in the actor's own frame
-          [walk=x,y]     character movement (needs a blocking shape); x,y is the
-                         direction of travel, length 0..1 of full walking speed
+          [walk=x,y[,z]] character movement (needs a blocking shape); x,y is the
+                         direction of travel, length 0..1 of full walking speed;
+                         z counts only while swimming
           [lifespan=<s>] [tag=<t>] [<Property>=<value> ...]
                          a property of the actor, else of its first component
                          that has it (such as MaxAcceleration=1000)
+    spawn PhysicsVolume <Name> box=hx,hy,hz [bWaterVolume=true] [FluidFriction=]
+          [TerminalVelocity=] [Priority=]   a volume; characters whose location is in a
+                         water volume swim
     attach <Child> <Parent>
     spawn ... physics=true [vel=x,y,z] [angvel=x,y,z] [mass=kg] [friction=] [restitution=]
           [damping=] [angdamping=]   a simulated rigid body on its shape (collision=block)
@@ -33,7 +37,7 @@ One command per line; # starts a comment.
           [parent=<Name>]       another shape on the actor, relative to the actor or
                                 to its shape <Name>; recorded as <Actor>.<Name>
     destroy <Name>
-    input <Name> [walk=x,y] [jump=true] [crouch=true|false]   steer a character
+    input <Name> [walk=x,y[,z]] [jump=true] [crouch=true|false]   steer a character
     move <Name> <dx,dy,dz> [sweep=true]   offset an actor; with sweep it stops at
                                           the first blocking shape in the way
     run <frames> [dt=<seconds>]      default dt is 1/60
@@ -156,11 +160,16 @@ fn collision_arg(value: &str) -> Result<CollisionResponse, String> {
         .ok_or_else(|| format!("collision: expected overlap, block or ignore, got '{value}'"))
 }
 
+/// `x,y`, or `x,y,z` (swimming also takes input up and down).
 fn walk_input(key: &str, value: &str) -> Result<Vector, String> {
-    let bad = || format!("{key}: expected x,y, got '{value}'");
-    let (x, y) = value.split_once(',').ok_or_else(bad)?;
-    match (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
-        (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => Ok(Vector::new(x, y, 0.0)),
+    let bad = || format!("{key}: expected x,y or x,y,z, got '{value}'");
+    let parts: Vec<f64> = value
+        .split(',')
+        .map(|p| p.trim().parse::<f64>().map_err(|_| bad()))
+        .collect::<Result<_, _>>()?;
+    match parts[..] {
+        [x, y] if x.is_finite() && y.is_finite() => Ok(Vector::new(x, y, 0.0)),
+        [x, y, z] if x.is_finite() && y.is_finite() && z.is_finite() => Ok(Vector::new(x, y, z)),
         _ => Err(bad()),
     }
 }

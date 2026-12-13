@@ -1,0 +1,50 @@
+# Swimmers meeting steps and ledges in a water volume (top at z=0, 1000 cm
+# deep), swimming level at mid-depth into blocks whose tops are H<cm> above the
+# capsule's bottom (H10 to H110), or edging onto them at 15 cm/s (Sl10, Sl44);
+# into ledges at the surface whose tops are at z=<cm> (LT: far above, L0,
+# Lm10, L10), floating at neutral buoyancy 10 cm lower (U20, U0, Um20);
+# swimming down into a wall (Dn) and at 30 degrees into it (WA).
+set kill_z=-100000
+spawn PhysicsVolume Pool loc=0,0,-500.5 box=2000,6000,500.5 bWaterVolume=true
+spawn Actor Floor loc=0,0,-1050 box=12000,8000,50 collision=block
+spawn Actor BH10 loc=600,-5600,-770.0 box=300,150,230.0 collision=block
+spawn Actor BH30 loc=600,-5200,-760.0 box=300,150,240.0 collision=block
+spawn Actor BH44 loc=600,-4800,-753.0 box=300,150,247.0 collision=block
+spawn Actor BH46 loc=600,-4400,-752.0 box=300,150,248.0 collision=block
+spawn Actor BH60 loc=600,-4000,-745.0 box=300,150,255.0 collision=block
+spawn Actor BH90 loc=600,-3600,-730.0 box=300,150,270.0 collision=block
+spawn Actor BH99 loc=600,-3200,-725.5 box=300,150,274.5 collision=block
+spawn Actor BH101 loc=600,-2800,-724.5 box=300,150,275.5 collision=block
+spawn Actor BH110 loc=600,-2400,-720.0 box=300,150,280.0 collision=block
+spawn Actor BLT loc=600,-2000,-350.0 box=300,150,650.0 collision=block
+spawn Actor BL0 loc=600,-1600,-500.0 box=300,150,500.0 collision=block
+spawn Actor BLm10 loc=600,-1200,-505.0 box=300,150,495.0 collision=block
+spawn Actor BL10 loc=600,-800,-495.0 box=300,150,505.0 collision=block
+spawn Actor BU20 loc=600,-400,-490.0 box=300,150,510.0 collision=block
+spawn Actor BU0 loc=600,0,-500.0 box=300,150,500.0 collision=block
+spawn Actor BUm20 loc=600,400,-510.0 box=300,150,490.0 collision=block
+spawn Actor BDn loc=600,800,-350.0 box=300,150,650.0 collision=block
+spawn Actor BWA loc=600,1200,-350.0 box=300,150,650.0 collision=block
+spawn Actor BSl10 loc=600,1600,-770.0 box=300,150,230.0 collision=block
+spawn Actor BSl44 loc=600,2000,-753.0 box=300,150,247.0 collision=block
+spawn Pawn H10 loc=0,-5600,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H30 loc=0,-5200,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H44 loc=0,-4800,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H46 loc=0,-4400,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H60 loc=0,-4000,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H90 loc=0,-3600,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H99 loc=0,-3200,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H101 loc=0,-2800,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn H110 loc=0,-2400,-500 capsule=20,50 collision=block walk=1,0,0
+spawn Pawn LT loc=0,-2000,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn L0 loc=0,-1600,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn Lm10 loc=0,-1200,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn L10 loc=0,-800,-33.3333 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1.2
+spawn Pawn U20 loc=0,-400,-60 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1
+spawn Pawn U0 loc=0,0,-60 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1
+spawn Pawn Um20 loc=0,400,-60 capsule=20,50 collision=block walk=1,0,0 Buoyancy=1
+spawn Pawn Dn loc=0,800,-500 capsule=20,50 collision=block walk=1,0,-0.3
+spawn Pawn WA loc=0,1200,-500 capsule=20,50 collision=block walk=0.866025,0.5,0
+spawn Pawn Sl10 loc=270,1600,-500 capsule=20,50 collision=block walk=0.05,0,0
+spawn Pawn Sl44 loc=270,2000,-500 capsule=20,50 collision=block walk=0.05,0,0
+run 150

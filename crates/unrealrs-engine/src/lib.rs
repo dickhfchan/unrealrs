@@ -13,8 +13,8 @@ mod world;
 
 pub use collision::{CollisionResponse, Shape};
 pub use gameplay::{
-    CharacterMovementComponent, GameModeBase, PlayerController, ProjectileMovementComponent,
-    RotatingMovementComponent, ShapeComponent,
+    CharacterMovementComponent, GameModeBase, PhysicsVolume, PlayerController,
+    ProjectileMovementComponent, RotatingMovementComponent, ShapeComponent,
 };
 pub use physics::RigidBodyComponent;
 pub use unrealrs_core::{PropertyType, Value};

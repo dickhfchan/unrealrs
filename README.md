@@ -81,7 +81,10 @@ macro. The release binary is about 0.5 MB.
   bounces (bounciness, friction), raises a hit event on both actors, and comes to rest when slow enough.
 - `CharacterMovementComponent` (much reduced): walking at a set speed, sliding along walls, climbing and
   descending walkable slopes, falling off ledges, landing, jumping, and crouching (`input crouch=true`:
-  a shorter capsule, `MaxWalkSpeedCrouched`, no walking off ledges, standing up only where it fits).
+  a shorter capsule, `MaxWalkSpeedCrouched`, no walking off ledges, standing up only where it fits),
+  and swimming in water volumes (`spawn PhysicsVolume <Name> box= bWaterVolume=true`, with
+  `FluidFriction`, `TerminalVelocity` and `Priority`; `MaxSwimSpeed`, `Buoyancy`,
+  `BrakingDecelerationSwimming`; `walk=x,y,z` swims up and down).
 
 ### Game logic in Rust
 
@@ -150,7 +153,9 @@ not "a drop-in replacement for Unreal".
 
 - An actor moves by sweeping only its first blocking shape, without rotation. Blocking shapes that start
   inside each other are not pushed apart.
-- Character movement has no swimming. It rides moving and turning floors (based movement,
+- Swimming covers box-shaped water volumes only, and a character never jumps out of the water
+  (`JumpOutOfWaterPitch`, `OutofWaterZ` are read but unused: with no controller, neither is
+  Unreal's). Character movement rides moving and turning floors (based movement,
   `bIgnoreBaseRotation`), but only the base's location and yaw are followed, and tick order is
   emulated only as far as recordings show it (a character ticks after what it has stood on).
   Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings, but there is

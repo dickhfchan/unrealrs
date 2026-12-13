@@ -40,7 +40,19 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   names a `UCharacterMovementComponent` property (`MaxAcceleration=500`, `Velocity=600,0,0`,
   `bOrientRotationToMovement=true`, `RotationRate=0,90,0` as pitch,yaw,roll, ...)
   sets it; unrealrs reads the same names.
-- `input <Name> walk=x,y jump=true crouch=true|false` maps to `AddMovementInput`, `Jump` and
+- `spawn PhysicsVolume <Name> box=x,y,z [loc=] [rot=] [bWaterVolume=true] [FluidFriction=]
+  [TerminalVelocity=] [Priority=]` spawns a stock `APhysicsVolume` with those properties. A brush
+  cannot be built while the game runs, so its `UBrushComponent` is given collision directly: the
+  volume is spawned deferred, its properties set by reflection, its brush given a new `UBodySetup`
+  (`CTF_UseSimpleAsComplex`, one `FKBoxElem` of the full box), and then it finishes spawning,
+  recreates its physics state and updates its bounds and overlaps. Its profile stays the stock
+  `OverlapAllDynamic`, so it raises overlap events and characters find it as their physics volume,
+  exactly as a box volume placed in the editor would. No map is needed. Spawn volumes before the
+  characters in them: a character spawned before the volume it stands in reads an immersion of 0 on
+  its first frame. The recorder logs each character's movement mode and physics volume whenever
+  its mode changes.
+- `input <Name> walk=x,y[,z] jump=true crouch=true|false` maps to `AddMovementInput` (z matters
+  only while swimming or flying), `Jump` and
   `Crouch`/`UnCrouch` (characters are spawned with `bCanCrouch`); `CrouchedHalfHeight=` calls
   `SetCrouchedHalfHeight`.
 - Each frame also lists, as `"events"`, the `OnActorBeginOverlap`, `OnActorEndOverlap` and
@@ -67,6 +79,13 @@ see `docs/uasset.md`). The map must be loadable by the conformance project: an e
   `# convex collision as its bounding box`). One shape at the actor's root is
   one `spawn`; anything else is a bare `spawn` plus an `add` per shape, placed relative to the root.
 - Simulated bodies with one shape at the root get `physics=true` and their velocities and damping.
+- Plain `APhysicsVolume`s (not the world's default one, nor kill or pain volumes) as
+  `spawn PhysicsVolume ... box=` with `bWaterVolume`, `FluidFriction`, `TerminalVelocity` and
+  `Priority`: the box is the bounding box of the brush's collision in the volume's own space, which
+  is exact for a volume made with the box brush builder. Characters' swimming settings are exported
+  with their other movement settings. `export/check.sh export/water.ues <dir>` checks it: a water
+  volume turned 30° with its own `FluidFriction`, a dry one of higher `Priority` inside it and three
+  swimmers match to 0.0001 cm for 150 frames, every event in its frame.
 - The collision of each shape is its response to the Pawn channel. What cannot be exported (meshes
   with complex collision only, BSP brushes, landscapes, simulated bodies of several shapes) is
   listed in comments at the end.
@@ -161,6 +180,44 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rigid_ball_hit.ues` | a ball rolling at 100–400 cm/s into one resting 300 cm ahead, of default mass, 5 kg or 50 kg, frictionless, or hit 60 cm ahead while still sliding | the ball hit leaves at the speed of the hit alone but spinning at about two steps of floor friction (`F0`: 81.9 deg/s, one step 40.9), and the ball that hit loses as much more spin: each contact's friction a step is capped by friction × the normal impulse it keeps, and what the push's friction left unused stops the slip the bounce gave |
 | `rigid_spin_land.ues` | 40 cm boxes dropped 60 cm spinning about y at 90–540 deg/s (friction 0, moving at 100 cm/s, turned 30° in yaw); balls rolling at 0.8, 1.5 and 3 cm/s and a box sliding at 30 cm/s | a box landing on an edge or corner takes the impulse through the contact where free flight put it (`F0` matches to 0.004 cm/s in the landing frame); landing on an edge it also starts turning about x and z by 30–60 deg/s, as if the edge's two ends were solved one after the other; a ball rolling at 0.8 cm/s freezes from frame 5 (asleep: under 1 cm/s and 0.05 rad/s), at 1.5 and 3 it rolls on; the box sliding at 30 cm/s freezes from frame 15 |
 
+### Swimming
+
+The water volume is a `PhysicsVolume` with `bWaterVolume=true`, spawned by the recorder as above
+(no map needed). Scenes put the water's top at z = 0 and its bottom 1 cm into the floor.
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `swim_basics.ues` | `Buoyancy` 0–2 from rest at mid-depth; swimming up, down, diagonally, at half input, with a higher `MaxSwimSpeed` and lower `MaxAcceleration`; coasting and braking (`BrakingDecelerationSwimming`); rising at 600 cm/s; floating at the surface; falling in, straight and at 300 cm/s, then sinking onto the bottom; turning; jump at the surface; `bOrientRotationToMovement` | see the rules below |
+| `swim_volumes.ues` | water with `FluidFriction` 1 and 0 (with `TerminalVelocity` 200); a dry volume of higher `Priority` inside water; a dry volume with `TerminalVelocity` 200 and `FluidFriction` 2 | `FluidFriction` only acts in water; `TerminalVelocity` limits falling (down only) and not swimming; inside the higher-priority dry volume a character falls, and swims as soon as its location is back in the water |
+| `swim_shore.ues` | swimming level into a wall, head on and at 30°; at the bottom into steps 30 and 50 cm high; at the surface into ledges 20–100 cm above it, also swimming up; up a 20° ramp out of the water; walking into and out of the water along the bottom; falling in while moving | a character with no controller never climbs out at a ledge (nor with `JumpOutOfWaterPitch=-90`); up the ramp it leaves the water, falls one frame and walks |
+| `swim_steps.ues` | swimming at mid-depth into blocks 10–110 cm above the capsule's bottom, edging onto them at 15 cm/s; into ledges near the surface; down into a wall | blocks up to 45 cm (`MaxStepHeight`, no floor needed) are stepped onto, 46 and over are not; edging onto the 44 cm one at its capsule's rim it does not step |
+
+Rules, from these recordings (`CharacterMovementComponent::swim` in unrealrs, for a capsule of half
+height h whose location is z, under water whose top straight above it is at s):
+
+- Immersion d = clamp((s − (z − h)) / 2h, 0, 1). The character swims while its location is in a water
+  volume (the highest-`Priority` volume containing it), from its first frame if spawned there, even
+  standing on the bottom; falling or walking in, the frame it enters is finished as a fall or walk
+  and it swims from the next. If the location leaves the water it falls from the next frame,
+  keeping its velocity, and lands even while still rising.
+- Each frame: if v.z > 0.33 `MaxSwimSpeed` and it is buoyed, v.z becomes max(0.33 `MaxSwimSpeed`,
+  v.z d²); otherwise, if d < 0.65 (and it is not rising at a wall it stepped at), input up is cut to
+  0.1 / `MaxAcceleration`, so that it cannot swim out of the top. Then velocity changes as walking
+  does, in three dimensions, with friction `FluidFriction` × d / 2, braking
+  `BrakingDecelerationSwimming`, top speed `MaxSwimSpeed` × input, and the fluid's drag
+  v (1 − friction dt) after the braking step (the over-speed limit included). Then
+  v.z += g (1 − `Buoyancy` d) dt. The move is v dt (not the average a fall uses), and afterwards the
+  velocity is the move made over dt.
+- Blocked moves are hits. Blocked by anything too steep to stand on (or an edge) on the first try, it
+  steps up `MaxStepHeight` (plus any rise in the move), makes the rest of the move across, and
+  sinks back as far (plus any sink in the move). The step is undone if it makes no headway at all,
+  if what it comes down on is more than `MaxStepHeight` above its bottom before the step, or if it
+  lands on an edge at its capsule's rim (outside radius − 0.15 cm). After a step its velocity across
+  is the move made and it keeps no speed down. Otherwise it slides along what blocked it. A
+  swimmer that has come within 1e-5 cm of the bottom is pushed up 0.25 cm clear of it first.
+- Jumping does nothing in water. `TerminalVelocity` clamps only falling (v.z ≥ −terminal), and comes
+  from the volume at the location.
+
 ## Results against UE 5.8.4
 
 Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
@@ -214,6 +271,10 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rigid_ball_hit.ues` | 5.23 cm (was 13.2) | 2 (`V100DA`); `NearB` 5.2 cm (open difference 5), every other lane 0.98 cm or less |
 | `probes/rigid_spin_land.ues` | 12.9 cm | 1 (`Box30`); boxes landing spinning on an edge 1.8–13 cm (they turn out of square on landing: open difference 5), slow balls and box 0.12 cm or less, asleep in the same frames |
 | `probes/events.ues` | 0.0001 cm | none; every event in its frame |
+| `probes/swim_basics.ues` | 0.0003 cm | none; every event in its frame |
+| `probes/swim_volumes.ues` | 0.0023 cm | none; every event in its frame |
+| `probes/swim_shore.ues` | 19.4 cm | 65 (`L20up`/`L40up`, swimming up into a ledge at the surface, open difference 8); every other lane 0.0005 cm or less; events differ in 2 frames (the same lanes) |
+| `probes/swim_steps.ues` | 0.48 cm | 64 (`Dn`, swimming down into a wall, open difference 8); every other lane 0.0001 cm or less; every event in its frame |
 | `probes/crouch.ues` | 0 | none; every event in its frame |
 | `probes/moving_base.ues` | 0.25 cm | 52 (`PStop`, a platform reaching a wall exactly at the end of a move, open difference 7) |
 | `probes/moving_spin.ues` | 0.0001 cm | none |
@@ -405,3 +466,10 @@ Open differences:
    unrealrs follows Unreal's tick order only as far as these recordings show it: a character ticks
    after anything it has stood on and before other movers. Bases moved some other way than by
    projectile or rotating movement, and a base's pitch and roll, are not recorded yet.
+8. **Swimming into a wall.** Two lanes. Swimming up and along into a ledge at the surface
+   (`swim_shore.ues` `L20up`, `L40up`), Unreal's vertical speed the frames after the first step at
+   the ledge goes −7.42, −5.19, −7.40, then −4.7 cm/s each frame (rising from rest by one frame of
+   gravity less buoyancy); unrealrs restarts it from rest from the first frame, 0.04 cm apart, which
+   delays by a frame the moment it sinks to 0.65 immersed and swims up again, and it then bobs at the
+   ledge out of step (19 cm). Swimming down into a wall (`swim_steps.ues` `Dn`) is out by 0.42 cm in
+   the frame after it reaches it and steady after. Neither rule is clear from the recordings yet.

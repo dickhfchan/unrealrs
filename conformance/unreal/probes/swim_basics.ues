@@ -1,0 +1,36 @@
+# Swimming in a water volume (a PhysicsVolume with bWaterVolume=true, its top
+# at z=0, 1000 cm deep, its bottom 1 cm into the floor): buoyancy B<value>
+# (Buoyancy 0 to 2, from rest at mid-depth), swimming Up, Down, diagonally up
+# (Diag), at half input (Half), a faster MaxSwimSpeed with a lower
+# MaxAcceleration (Fast), coasting and braking from 300 cm/s (Coast, Brake with
+# BrakingDecelerationSwimming=500), rising at 600 cm/s (Rise), floating at the
+# surface (Surf, SurfB15), falling in at 300 cm/s from 1000 cm up and then
+# sinking onto the bottom (Over), falling straight in (Diver), turning (Turn),
+# pressing jump at the surface (Jump), turning to the movement in three
+# dimensions (Orient).
+set kill_z=-100000
+spawn PhysicsVolume Pool loc=0,0,-500.5 box=2000,8000,500.5 bWaterVolume=true
+spawn Actor Floor loc=0,0,-1050 box=6000,8000,50 collision=block
+spawn Pawn B0 loc=0,-6000,-500 capsule=20,50 collision=block walk=0,0 Buoyancy=0
+spawn Pawn B05 loc=0,-5600,-500 capsule=20,50 collision=block walk=0,0 Buoyancy=0.5
+spawn Pawn B12 loc=0,-5200,-500 capsule=20,50 collision=block walk=0,0 Buoyancy=1.2
+spawn Pawn B2 loc=0,-4800,-500 capsule=20,50 collision=block walk=0,0 Buoyancy=2
+spawn Pawn Up loc=0,-4400,-500 capsule=20,50 collision=block walk=0,0,1
+spawn Pawn Down loc=0,-4000,-500 capsule=20,50 collision=block walk=0,0,-1
+spawn Pawn Diag loc=0,-3600,-500 capsule=20,50 collision=block walk=1,0,1
+spawn Pawn Half loc=0,-3200,-500 capsule=20,50 collision=block walk=0.5,0
+spawn Pawn Fast loc=0,-2800,-500 capsule=20,50 collision=block walk=1,0 MaxSwimSpeed=500 MaxAcceleration=500
+spawn Pawn Brake loc=0,-2400,-500 capsule=20,50 collision=block walk=0,0 Velocity=300,0,0 BrakingDecelerationSwimming=500
+spawn Pawn Coast loc=0,-2000,-500 capsule=20,50 collision=block walk=0,0 Velocity=300,0,0
+spawn Pawn Rise loc=0,-1600,-500 capsule=20,50 collision=block walk=0,0 Velocity=0,0,600
+spawn Pawn Surf loc=0,-1200,0 capsule=20,50 collision=block walk=0,0
+spawn Pawn SurfB15 loc=0,-800,0 capsule=20,50 collision=block walk=0,0 Buoyancy=1.5
+spawn Pawn Over loc=0,-400,1000 capsule=20,50 collision=block walk=0,0 Velocity=300,0,0
+spawn Pawn Turn loc=0,0,-500 capsule=20,50 collision=block walk=0,1 Velocity=300,0,0
+spawn Pawn Jump loc=0,400,-20 capsule=20,50 collision=block walk=0,0 Buoyancy=1.2
+spawn Pawn Orient loc=0,800,-500 capsule=20,50 collision=block walk=0,1,0.5 bOrientRotationToMovement=true
+spawn Pawn Diver loc=0,-6400,600 capsule=20,50 collision=block walk=0,0
+run 60
+input Jump jump=true
+input Turn walk=0,0
+run 120
