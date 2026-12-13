@@ -218,6 +218,30 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   the stock `FGameplayTag`, `FGameplayTagContainer` and `FGameplayTagQuery` and add each answer
   (`TagCheck ...`, `TagMatch ...`, `TagValid ...`, `TagList ...`) to the frame's events; the tags
   must be listed in `Config/DefaultGameplayTags.ini`.
+- Gameplay Ability System (`SceneRecorderGAS.cpp`, `ConformanceGAS.h`; the `GameplayAbilities`
+  plugin is enabled in the `.uproject` and `Build.cs`): `gas init` gives the actor a stock
+  `UAbilitySystemComponent` (`InitAbilityActorInfo` with the actor as owner and avatar) and one
+  `UConformanceAttributeSet`, whose attributes are fixed (`Health`, `MaxHealth`, `Mana`, `MaxMana`,
+  `Strength`, `Armor`) and set to the scene's `attributeset` values; its `PreAttributeChange` and
+  `PostGameplayEffectExecute` apply the scene's `clamp=`s. Each `effect` is a `UGameplayEffect`
+  made with `NewObject` and set up as the script says: `DurationPolicy`, `DurationMagnitude`,
+  `Period`, `bExecutePeriodicEffectOnApplication`, `Modifiers` (`AddBase`, `MultiplyAdditive`,
+  `DivideAdditive`, `MultiplyCompound`, `AddFinal`, `Override`), the stacking properties, and gameplay
+  effect components for asset tags, granted tags, tag requirements and immunity (a query on the
+  incoming effect's tags), applied with a spec built from the object. Each `ability` runs as one of
+  six `UConformanceAbilityN` classes whose tags, instancing policy, retrigger and triggers are set
+  from the scene in their constructors (and their default objects), and whose `ActivateAbility`
+  runs the steps with `CommitAbility`, `UAbilityTask_WaitDelay`, `UAbilityTask_WaitGameplayEvent`,
+  `EndAbility` and `CancelAbility`; cost and cooldown come from `GetCostGameplayEffect` /
+  `GetCooldownGameplayEffect` / `GetCooldownTags`, applied as specs of the scene's objects. `gas
+  apply|remove|grant|activate|cancel|event|tag|setbase` call the component's functions
+  (`ApplyGameplayEffectSpecToTarget/Self`, `RemoveActiveGameplayEffect`, `GiveAbility`,
+  `TryActivateAbility(AbilitiesByTag)`, `CancelAbilityHandle`, `CancelAbilities`,
+  `HandleGameplayEvent`, loose tags, `SetNumericAttributeBase`). Each frame the attributes'
+  current and base values and the owned tags are sampled and listed as `Attr` / `GASTags` events
+  when they change; `OnGameplayEffectAppliedDelegateToSelf`, `OnAnyGameplayEffectRemovedDelegate`,
+  `AbilityActivatedCallbacks`, `OnAbilityEnded` and `AbilityFailedCallbacks` give the other
+  events. Gameplay cues are not recorded (unrealrs only logs them).
 - `gamemode GameModeBase`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
@@ -544,13 +568,17 @@ their triangles as simple collision (`SceneRecorderMesh.cpp`). The OBJ files are
 | `mesh_bounce.ues` | bouncing projectiles on a 30° slope, terrain and a flat panel (one shot up at it from below); rigid spheres and boxes dropped, thrown and slid on the slope, the terrain and a two-triangle floor, one landing across the seam | projectiles bounce off triangles as off box faces, from either side; bodies rest and roll on them |
 | `mesh_back_walk.ues`, `mesh_back_bounce.ues` | the same scenes with every triangle facing down or in | a triangle a, b, c faces along (c − a) × (b − a): that is the `ImpactNormal` Unreal reports (and points down here). Casts meet a triangle from either side, but a character judges whether it can walk on a hit by its `ImpactNormal`: a ramp facing down blocks it as a wall, and a step-up onto stairs facing down fails, while a floor facing down is walked on (the floor check's line trace finds it, its normal toward the tracer). Rigid bodies fall through triangles facing away from them |
 
-### Game framework, gameplay tags and tick order
+### Game framework, gameplay tags, the ability system and tick order
 
 | probe | what it varies | what UE 5.8.4 does |
 |---|---|---|
 | `framework_auto.ues` | `AGameMode` without a delayed start, one player start (yaw 30), 130 frames | before frame 1: `WaitingToStart`, then (the player has logged in) `InProgress`, the pawn spawned at the start and possessed, then actors' BeginPlay; `ElapsedTime` 1 at frame 60 and 2 at 120; `PlayerId` 256; the player's name is the computer's, cut to 20 characters |
 | `framework_match.ues` | `bDelayedStart`, `startmatch` after 5 frames, the pawn destroyed and restarted, restarted at a tagged start, `findplayerstart` with and without the tag, `endmatch` | `WaitingToStart` before frame 1 (actors begin play and tick), `InProgress` and the pawn in the frame of `startmatch`; the pawn's rotation is the start's yaw only (start 10, 45, 5: pawn 0, 45, 0); a destroyed pawn is unpossessed before its EndPlay and the controller keeps its player state; `RestartPlayer` and `FindPlayerStart` without a tag go back to the start found when the player logged in, also after a restart elsewhere; `ElapsedTime` counts from the game state's spawn (1 at frame 60, though the match started at 6) and stops after `WaitingPostMatch`. Which start the player gets at login, `ChoosePlayerStart`, is random as documented: with two starts one run took the first and another the second, and of four untagged starts one took the last; so the probe spawns its tagged start after the login (the recorder spawns player starts that come after the first `run` when it reaches them). A tag no start has gives the login start |
 | `gameplay_tags.ues` | 58 tag matches, container tests and queries, implicit parent tags, `AddLeafTag`, `RemoveTag`, `GetGameplayTagParents` | as documented: `A.1` matches `A`, not the reverse; `{A.1}` has `A`; an empty set gives false except for the `All` forms; an empty query matches nothing; `all()`, `none()`, `allexpr()`, `noexpr()` match; parents of registered tags are valid tags; `AddLeafTag` drops the tag's parents and adds nothing if a child is there; unrealrs agrees on every answer |
+| `gas_effects.ues` | instant, duration and infinite effects; periods of 0.25 s (executed on application) and 0.1 s (not), one infinite and removed; two `Multiply`s, two `Divide`s with an `Add`, `MultiplyCompound` and `AddFinal`, `Override` with an `Add`; an instant `Multiply`; `Health` clamped to 0..`MaxHealth` while `MaxHealth` drops | the documented aggregation: ((10 + 5) × (1 + 1 + 2)) / (1 + 1 + 1) = 20, (10 × 1.5 × 2) + 1 = 31, `Override` wins; instant and periodic effects change the base, duration effects the current value; a duration or period of k frames started in frame F (a command before frame F runs in it) ends in frame F + k; a period ending in the frame the duration does still executes, before the effect goes; `PreAttributeChange` clamps `Health` only when `Health` itself changes, not when `MaxHealth` drops below it |
+| `gas_stacking.ues` | stacking by target (limit 3, applied 4 times), by source (two sources, limit 2), duration never refreshed with `RemoveSingleStackAndRefreshDuration`, `RefreshDuration` expiry, a periodic effect stacked with and without period reset | modifiers and periodic executions scale with the stack count; an application over the limit keeps the count and still refreshes the duration; by source keeps one effect per source; a single stack expires each duration; `RefreshDuration` lasts until removed (`stacks=1` takes one stack off); a stack that resets the period executes the effect at once, then counts a full period |
+| `gas_abilities.ues` | an ability with cost and cooldown activated while active, during its cooldown and around its end, until the cost cannot be paid and then with exactly enough; `BlockAbilitiesWithTag`, `CancelAbilitiesWithTag`, `ActivationBlockedTags`, `WaitGameplayEvent`, a `GameplayEvent` trigger on an instanced-per-execution ability, activation by tag | activation while active, on cooldown, blocked or unaffordable fails with `AbilityFailed`; the cooldown's granted tag blocks until it is removed, k frames after the commit's frame; paying down to exactly 0 is allowed; `ActivationOwnedTags` are owned while active; a block tag blocks without cancelling; a cancel tag cancels the other ability before the new one runs; `WaitDelay` ends k frames after the frame it starts in; a triggered ability runs within `HandleGameplayEvent` |
+| `gas_tags.ues` | an infinite effect with an ongoing requirement, satisfied by another effect and by a loose tag; an application requirement (`IgnoreTags`), a `RequireTags` one, and immunity by asset tag | an effect whose ongoing requirement fails stays but is inhibited (no modifiers, no granted tags) and comes back when it is met; application requirements and immunity stop the effect without an event |
 | `tick_prereq.ues` | probes in all four groups; at their 4th–8th ticks three add prerequisites in the same, a later and an earlier group | without prerequisites, a group ticks in spawn order; a prerequisite added during a frame counts from the next; when the walk through a group reaches an actor whose prerequisite has not ticked, the prerequisite is queued at once and the actor ticks after the rest of the group (A after C in A B C E gives C B E A); a prerequisite in a later group delays the actor to the end of that group; one in an earlier group changes nothing |
 | `tick_spawn.ues` | probes spawning probes during PrePhysics and PostPhysics, into PrePhysics and PostPhysics | an actor spawned while the frame ticks ticks in that frame, at the end of its own group or of the group after the spawning one, whichever is later (spawned in PrePhysics: a PrePhysics one after the DuringPhysics ticks, a PostPhysics one last in PostPhysics; spawned in PostPhysics: both after PostUpdateWork); from the next frame on, those spawned during PrePhysics tick first in their group and those spawned during PostPhysics last (fitted in unrealrs) |
 
@@ -691,6 +719,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/mesh_back_bounce.ues` | 76.5 cm (was 1207) | none (was 57); the projectiles as in `mesh_bounce.ues` (`B4`, crossing terrain triangles, too); the bodies fall through as in Unreal (`K3` 45 cm, `K7` 77 cm on the way, turned by the contacts they still meet) |
 | `probes/framework_auto.ues`, `probes/framework_match.ues` | 0 | none; every event in its frame (the game mode, game state, controller and player state are not recorded) |
 | `probes/gameplay_tags.ues`, `probes/tick_prereq.ues`, `probes/tick_spawn.ues` | 0 | none; every event (each answer, each tick in its place) in its frame |
+| `probes/gas_effects.ues`, `probes/gas_stacking.ues`, `probes/gas_abilities.ues`, `probes/gas_tags.ues` | 0 | none; every attribute value, owned tag set, effect and ability event in its frame |
 | `probes/swim_jump.ues` | 174 cm | `Adeep` 174 (leaves the water at 420 cm/s in Unreal) and `Aupm20` 155 (steps out onto the ledge below the surface), open difference 8; `Aup03` 19.4 (steps while rising at the surface); every other lane 0.0004 cm or less; events differ in 52 frames (hits at the ledges) |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for

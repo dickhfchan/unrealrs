@@ -105,7 +105,7 @@ between calls), `inspect` (world state as JSON) and `reset`.
 | Crate | Contents |
 |---|---|
 | `unrealrs-core` | `Vector`, `Rotator`, `Quat`, `Transform` in Unreal's conventions (left-handed, Z-up, cm, degrees, f64); `Value` and `PropertyType` for reflected properties; a JSON parser and writer |
-| `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups and prerequisites, timers, attachment, `KillZ`, life span, the game mode, game state, player state and match flow, gameplay tags, collision, the replication model (a server and in-process clients), scene save/load, and the scene script |
+| `unrealrs-engine` | `World`, actors with generational handles, components, class registry with inheritance, the spawn → construct → BeginPlay → Tick → EndPlay lifecycle, tick groups and prerequisites, timers, attachment, `KillZ`, life span, the game mode, game state, player state and match flow, gameplay tags, the Gameplay Ability System, collision, the replication model (a server and in-process clients), scene save/load, and the scene script |
 | `unrealrs-cli` | the `unrealrs` binary: script runner, MCP server, the `play` server and page, and the sample game's classes |
 
 **No external crates**, by design: std only, including the JSON parser, the MCP server and the reflection
@@ -317,6 +317,24 @@ macro. The release binary is about 0.5 MB.
   forms, and tag queries (`any(..)`, `all(..)`, `none(..)`, `anyexact(..)`, `allexact(..)`,
   `anyexpr(..)`, `allexpr(..)`, `noexpr(..)`), each answer an event (`tags check`); 58 answers agree
   with UE 5.8.4's. `tags dump` prints them as JSON; save/load keeps the registry and the containers.
+- The Gameplay Ability System (`gas.rs`, `abilities.rs`, `gas_script.rs`; rules from Unreal's
+  GAS documentation, timing and undocumented cases from UE 5.8.4, `conformance/unreal/probes/gas_*.ues`,
+  all matched frame for frame): an `AbilitySystemComponent` on an actor (`gas init <Actor>
+  sets=...`) with attribute sets (`attributeset <Set> Health=100 ... clamp=Health:0:MaxHealth`,
+  or Rust `AttributeSetRules` for `PreAttributeChange`, `PreAttributeBaseChange` and
+  `PostGameplayEffectExecute`); gameplay effects (`effect <Name> ...`) instant, with a duration
+  or infinite, periodic (executing on application or not), with `Add`, `Multiply`, `Divide`,
+  `MultiplyCompound`, `AddFinal` and `Override` modifiers aggregated as documented, stacking by
+  source or target (limit, duration refresh, period reset, expiration policies), granted tags,
+  application and ongoing tag requirements, immunity and loose tags; abilities written in Rust
+  (`GameplayAbility`) or as a list of steps (`ability <Name> ... end`), granted and activated by
+  handle, by tag or by a gameplay event trigger (`gas grant|activate|cancel|event`), with costs
+  and cooldowns as effects (`CommitAbility`), activation owned/required/blocked tags,
+  `BlockAbilitiesWithTag`, `CancelAbilitiesWithTag`, per-actor or per-execution instancing and
+  `WaitDelay` / `WaitGameplayEvent` tasks. Frames list attribute values and owned tags when they
+  change (`Attr`, `GASTags`) and the effect, ability and gameplay event events; `gas dump`
+  prints the state as JSON. Effect durations and periods, `WaitDelay` and cooldowns end k frames
+  after the frame they start in (`World::set_timer_from_frame_end`).
 - Tick prerequisites (`prereq <Actor> <Prerequisite>`, `World::add_tick_prerequisite_actor`): an
   actor ticks after its prerequisites, after the rest of its group (a prerequisite still to tick is
   moved up to where the actor was), and in the prerequisite's group if that is later; actors spawned while the frame ticks tick in that frame, at the end of their own
@@ -415,7 +433,8 @@ only as a benchmark baseline. The same strategy is what makes an Unreal counterp
   exported from inside Unreal instead (`conformance/unreal/export/export.sh`, see `docs/uasset.md`).
 - Blueprints: the logic lives in assets as bytecode, so running existing Blueprint projects needs both the
   asset reader and a VM.
-- Behavioural parity for character movement, Chaos physics, animation, and the Gameplay Ability System.
+- Behavioural parity for character movement, Chaos physics and animation (the Gameplay Ability
+  System's basics are done here).
 - Wire compatibility with real Unreal clients or servers.
 
 **Out of reach or out of scope**
@@ -478,6 +497,14 @@ not "a drop-in replacement for Unreal".
   Unreal's sight time-slicing (`MaxTracesPerTick`) was not seen with five pawns and is not modelled.
   Blackboard decorators compare keys with constants only; there are no `BTTask_SetKeyValue`-style
   key-to-key operations, EQS, or senses other than sight and hearing.
+- Gameplay Ability System: magnitudes are plain numbers (no scalable floats, curve tables, levels,
+  set-by-caller, attribute-based or custom calculations, no executions); attributes are `f64` where
+  Unreal keeps `float` (values are compared to three decimals); no prediction or replication,
+  `MaxDuration`, overflow effects, `bDenyOverflowApplication`, removal tag requirements, effects
+  that remove others or grant abilities, periodic inhibition policies, or ability triggers other
+  than gameplay events; `TryActivateAbilitiesByTag` takes abilities whose tags have all the given
+  ones; gameplay cues are only logged (`GameplayCue <Actor> <Tag> Executed|OnActive|Removed`) and
+  were not recorded. The ability system's attribute sets are not saved with the scene.
 - Class and actor names are case-insensitive strings rather than interned `FName`s.
 - Input: several explicit triggers on one mapping trigger when any one does (no implicit or blocker
   triggers, no chorded actions, no per-player input modifiers or `bConsumeInput` off); the highest
@@ -539,3 +566,7 @@ not "a drop-in replacement for Unreal".
 11. Networking: record a dedicated server and `-game` clients with `-nullrhi` on localhost to check
    roles, initial-only and owner-only properties, RepNotify order and the relevant timeout against
    Unreal; client-side prediction and correction for autonomous character movement.
+12. Gameplay Ability System: record gameplay cues (an actor with `IGameplayCueInterface`),
+   retriggered abilities, level-scaled magnitudes and executions; check whether every Unreal timer
+   set before the timer manager ticks counts from the end of its frame, as the ability system's do
+   (`World::set_timer` counts that frame).
