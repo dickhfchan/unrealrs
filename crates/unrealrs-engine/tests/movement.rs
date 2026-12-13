@@ -112,6 +112,34 @@ fn character_accelerates_to_max_walk_speed_and_brakes_to_a_stop() {
 }
 
 #[test]
+fn separate_braking_friction_and_braking_sub_steps() {
+    // UE 5.8.4 (conformance/unreal/probes/braking_friction.ues), from 600 cm/s:
+    // (bUseSeparateBrakingFriction, BrakingFriction, BrakingSubStepTime).
+    let cases = [
+        // BrakingFriction 0 in place of GroundFriction: deceleration only.
+        ((true, 0.0, 1.0 / 33.0), [565.867, 531.733, 497.600]),
+        // BrakingFriction 4 (times BrakingFrictionFactor 2).
+        ((true, 4.0, 1.0 / 33.0), [485.867, 386.951, 301.224]),
+        // A BrakingSubStepTime under the frame brakes in two half steps.
+        ((false, 0.0, 0.01), [418.809, 282.714, 180.492]),
+    ];
+    for ((separate, friction, sub_step), speeds) in cases {
+        let mut w = World::new();
+        let hero = landed_hero(&mut w, 4000.0);
+        walk(&mut w, hero, 1.0, 0.0, 40);
+        let m = w.component_mut::<CharacterMovementComponent>(hero).unwrap();
+        m.use_separate_braking_friction = separate;
+        m.braking_friction = friction;
+        m.braking_sub_step_time = sub_step;
+        for expected in speeds {
+            walk(&mut w, hero, 0.0, 0.0, 1);
+            let speed = ground_speed(&w, hero);
+            assert!((speed - expected).abs() < 1e-3, "{speed} != {expected}");
+        }
+    }
+}
+
+#[test]
 fn character_over_its_max_speed_brakes_down_to_it() {
     // UE 5.8.4 (conformance/unreal/probes/overspeed.ues): at 600 cm/s, half input
     // (a 300 cm/s cap) along the motion brakes to the cap and no further; across

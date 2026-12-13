@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 
-use unrealrs_core::{json_str, num, Json, Rotator, Transform, Value, Vector};
+use unrealrs_core::{json_str, num, Json, Quat, Rotator, Transform, Value, Vector};
 
 use crate::collision::{
     mesh_hit_better, overlapping_pairs, Aabb, CollisionResponse, Manifold, MeshContact, Shape,
@@ -1188,6 +1188,22 @@ impl World {
     /// share of the move left over. Without `sweep` the actor teleports.
     pub fn move_actor(&mut self, id: ActorId, delta: Vector, sweep: bool) -> Option<Hit> {
         self.move_actor_with(id, delta, sweep, false)
+    }
+
+    /// `SetActorLocationAndRotation`: `move_actor`, and the actor takes
+    /// `rotation`. The sweep is of the shape as it stands, without turning.
+    pub fn move_actor_turning(
+        &mut self,
+        id: ActorId,
+        delta: Vector,
+        rotation: Quat,
+        sweep: bool,
+    ) -> Option<Hit> {
+        let hit = self.move_actor_with(id, delta, sweep, false);
+        let mut transform = self.world_transform(id);
+        transform.rotation = rotation;
+        self.set_world_transform(id, transform);
+        hit
     }
 
     /// `move_actor` with a sweep that is blocked by whatever it closes on, at

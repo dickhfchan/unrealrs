@@ -674,8 +674,11 @@ impl Default for PhysicsInteraction {
 
 /// What drives a character's horizontal velocity: on the ground or in the air.
 struct Lateral {
-    /// Turns the velocity toward the input; doubled (`braking_friction_factor`) to brake.
+    /// Turns the velocity toward the input.
     friction: f64,
+    /// Brakes the velocity, with `braking`: the friction, or
+    /// `BrakingFriction`, times `BrakingFrictionFactor` (see `braking_friction`).
+    braking_friction: f64,
     /// cm/s² of braking on top of friction, without input.
     braking: f64,
     /// cm/s² at full input.
@@ -713,8 +716,19 @@ pub struct CharacterMovementComponent {
     pub ground_friction: f64,
     /// cm/s² of braking on top of friction, without input (`BrakingDecelerationWalking`).
     pub braking_deceleration_walking: f64,
-    /// Multiplies `ground_friction` while braking (`BrakingFrictionFactor`).
+    /// Multiplies the friction used while braking, `ground_friction` (or
+    /// `falling_lateral_friction`) or, with `use_separate_braking_friction`,
+    /// `braking_friction` (`BrakingFrictionFactor`).
     pub braking_friction_factor: f64,
+    /// Brake by `braking_friction` rather than by the friction that turns
+    /// the velocity, walking and falling (`bUseSeparateBrakingFriction`).
+    pub use_separate_braking_friction: bool,
+    /// The friction used for braking with `use_separate_braking_friction`
+    /// (`BrakingFriction`).
+    pub braking_friction: f64,
+    /// Braking is applied in steps of at most this many seconds
+    /// (`BrakingSubStepTime`).
+    pub braking_sub_step_time: f64,
     /// The share of `max_acceleration` available while falling (`AirControl`).
     pub air_control: f64,
     /// `air_control` is multiplied by this, up to full control, while the
@@ -845,6 +859,9 @@ impl Default for CharacterMovementComponent {
             ground_friction: 8.0,
             braking_deceleration_walking: 2048.0,
             braking_friction_factor: 2.0,
+            use_separate_braking_friction: false,
+            braking_friction: 0.0,
+            braking_sub_step_time: 1.0 / 33.0,
             air_control: 0.05,
             air_control_boost_multiplier: 2.0,
             air_control_boost_velocity_threshold: 25.0,
@@ -1231,9 +1248,25 @@ impl CharacterMovementComponent {
         }
     }
 
+    /// The friction braking uses when `friction` turns the velocity: that
+    /// friction, or `braking_friction` with `use_separate_braking_friction`,
+    /// times `braking_friction_factor`, in every movement mode (documented;
+    /// UE 5.8.4, `conformance/unreal/probes/braking_friction.ues`: walking,
+    /// falling, over speed with input; a separate one leaves turning to
+    /// `friction`).
+    fn braking_friction(&self, friction: f64) -> f64 {
+        let friction = if self.use_separate_braking_friction {
+            self.braking_friction
+        } else {
+            friction
+        };
+        friction * self.braking_friction_factor
+    }
+
     fn walking_settings(&self) -> Lateral {
         Lateral {
             friction: self.ground_friction,
+            braking_friction: self.braking_friction(self.ground_friction),
             braking: self.braking_deceleration_walking,
             acceleration: self.max_acceleration,
         }
@@ -1252,6 +1285,7 @@ impl CharacterMovementComponent {
         };
         Lateral {
             friction: self.falling_lateral_friction,
+            braking_friction: self.braking_friction(self.falling_lateral_friction),
             braking: self.braking_deceleration_falling,
             acceleration: self.max_acceleration * (self.air_control * boost).min(1.0),
         }
@@ -1279,7 +1313,7 @@ impl CharacterMovementComponent {
             Vector::new(self.walk_input.x, self.walk_input.y, 0.0),
             top,
             how,
-            self.braking_friction_factor,
+            self.braking_sub_step_time,
             false,
             dt,
         )
@@ -1298,12 +1332,33 @@ impl CharacterMovementComponent {
         input: Vector,
         top: f64,
         how: &Lateral,
-        braking_friction_factor: f64,
+        braking_sub_step: f64,
         fluid: bool,
         dt: f64,
     ) -> Vector {
+        // Braking is applied in steps: one if the frame is no longer than
+        // `BrakingSubStepTime` (held to 1/75..1/20 s), otherwise steps of at
+        // most that long and at most half of what is left; a step that would
+        // reverse the velocity stops it (UE 5.8.4, `braking_friction.ues`:
+        // `BrakingSubStepTime` 0.005 and 0.01 both brake a 1/60 s frame in two
+        // halves, 1/33 in one; fitted).
+        let max_step = braking_sub_step.clamp(1.0 / 75.0, 0.05);
         let braked_speed = |speed: f64| {
-            speed - (how.friction * braking_friction_factor * speed + how.braking) * dt
+            let mut speed = speed;
+            let mut left = dt;
+            while left > 1e-6 {
+                let step = if left > max_step {
+                    max_step.min(0.5 * left)
+                } else {
+                    left
+                };
+                speed -= (how.braking_friction * speed + how.braking) * step;
+                if speed <= 0.0 {
+                    return speed;
+                }
+                left -= step;
+            }
+            speed
         };
         let kept = if fluid {
             1.0 - (how.friction * dt).min(1.0)
@@ -2205,6 +2260,7 @@ impl CharacterMovementComponent {
         };
         let how = Lateral {
             friction: 0.5 * fluid_friction * depth,
+            braking_friction: self.braking_friction(0.5 * fluid_friction * depth),
             braking: self.braking_deceleration_swimming,
             acceleration: self.max_acceleration,
         };
@@ -2213,7 +2269,7 @@ impl CharacterMovementComponent {
             input,
             top,
             &how,
-            self.braking_friction_factor,
+            self.braking_sub_step_time,
             true,
             dt,
         );
@@ -2533,6 +2589,9 @@ impl Component for CharacterMovementComponent {
         "GroundFriction" => ground_friction,
         "BrakingDecelerationWalking" => braking_deceleration_walking,
         "BrakingFrictionFactor" => braking_friction_factor,
+        "bUseSeparateBrakingFriction" => use_separate_braking_friction,
+        "BrakingFriction" => braking_friction,
+        "BrakingSubStepTime" => braking_sub_step_time,
         "AirControl" => air_control,
         "AirControlBoostMultiplier" => air_control_boost_multiplier,
         "AirControlBoostVelocityThreshold" => air_control_boost_velocity_threshold,

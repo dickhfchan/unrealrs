@@ -234,8 +234,8 @@ not "a drop-in replacement for Unreal".
   control pitch, `swim_jump.ues`). Character movement rides moving and turning floors (based movement,
   `bIgnoreBaseRotation`), but only the base's location and yaw are followed, and tick order is
   emulated only as far as recordings show it (a character ticks after what it has stood on).
-  Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings, but there is
-  no separate braking friction (`bUseSeparateBrakingFriction`).
+  Acceleration and braking, walking and in the air, follow Unreal's settings, fitted to recordings,
+  separate braking friction and braking sub-steps included.
 - Triangle meshes are static only (no simulated or swept meshes), have no per-triangle
   materials, and a body touching one uses the deepest triangle's contacts merged with those
   of triangles along the same normal; a ball rolls down a mesh slope 8% faster than in UE

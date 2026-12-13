@@ -126,6 +126,8 @@ private:
 	class APlayerController* PlayerControllerFor(int32 Index);
 	/** object=: sets the shape's object type by name. */
 	static bool SetObjectType(class UPrimitiveComponent* Shape, const FString& Name);
+	/** `move <Name> dx,dy,dz [rot=] [sweep=true]` (SceneRecorderMove.cpp). */
+	bool MoveActor(AActor* Actor, const TArray<FString>& Tokens);
 	/** `impulse` and `radialimpulse` on a character's movement or a body. */
 	bool Impulse(const TArray<FString>& Tokens);
 	/** Logs each controlled character's control rotation (LogUnrealRsMotion). */

@@ -90,8 +90,9 @@ One command per line; # starts a comment.
                          record its path as \"paths\" and its moves as events
     stopmove <Name>      abort the move under way
     navdump              print the navmesh's polygons, by tile
-    move <Name> <dx,dy,dz> [sweep=true]   offset an actor; with sweep it stops at
-                                          the first blocking shape in the way
+    move <Name> <dx,dy,dz> [rot=dpitch,dyaw,droll] [sweep=true]
+                         offset (and turn) an actor; with sweep it stops at the
+                         first blocking shape in the way
     run <frames> [dt=<seconds>]      default dt is 1/60
     trace <x,y,z> <x,y,z> [radius=<cm>]   first blocking hit along the segment
     dump                             print world state as JSON
@@ -804,13 +805,27 @@ impl Session {
         let id = self.find(name)?;
         let delta = vec3("move", delta)?;
         let mut sweep = false;
+        let mut turn = None;
         for &(k, v) in &args.pairs {
             match (k, v) {
                 ("sweep", "true") => sweep = true,
                 ("sweep", "false") => sweep = false,
                 ("sweep", _) => return Err(format!("sweep: expected true or false, got '{v}'")),
+                ("rot", _) => turn = Some(vec3(k, v)?),
                 _ => return Err(format!("unknown move option '{k}'")),
             }
+        }
+        if let Some(turn) = turn {
+            let mut transform = self.world.world_transform(id);
+            let r = transform.rotation.rotator();
+            transform.rotation =
+                Rotator::new(r.pitch + turn.x, r.yaw + turn.y, r.roll + turn.z).quaternion();
+            return Ok(self
+                .world
+                .move_actor_turning(id, delta, transform.rotation, sweep)
+                .map(|hit| self.describe(&hit))
+                .into_iter()
+                .collect());
         }
         let hit = self.world.move_actor(id, delta, sweep);
         Ok(hit.map(|hit| self.describe(&hit)).into_iter().collect())

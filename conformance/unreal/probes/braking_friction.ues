@@ -1,0 +1,86 @@
+# Separate braking friction: bUseSeparateBrakingFriction, BrakingFriction,
+# BrakingFrictionFactor and BrakingSubStepTime, walking (released, turning,
+# over speed at half input) and falling (coasting, steering, over speed).
+set kill_z=-100000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Pawn Def loc=-7000,-7800,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn S0 loc=-7000,-7550,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=0
+spawn Pawn S4 loc=-7000,-7300,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=4
+spawn Pawn S4F1 loc=-7000,-7050,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=4 BrakingFrictionFactor=1
+spawn Pawn N4 loc=-7000,-6800,52.15 capsule=20,50 collision=block walk=0,0 BrakingFriction=4
+spawn Pawn S4D0 loc=-7000,-6550,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=4 BrakingDecelerationWalking=0
+spawn Pawn S100D0 loc=-7000,-6300,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=100 BrakingDecelerationWalking=0
+spawn Pawn S40 loc=-7000,-6050,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=40
+spawn Pawn Sub5 loc=-7000,-5800,52.15 capsule=20,50 collision=block walk=0,0 BrakingSubStepTime=0.005
+spawn Pawn Sub5S40 loc=-7000,-5550,52.15 capsule=20,50 collision=block walk=0,0 BrakingSubStepTime=0.005 bUseSeparateBrakingFriction=true BrakingFriction=40
+spawn Pawn Sub10S40D0 loc=-7000,-5300,52.15 capsule=20,50 collision=block walk=0,0 BrakingSubStepTime=0.01 bUseSeparateBrakingFriction=true BrakingFriction=40 BrakingDecelerationWalking=0
+spawn Pawn Sub10 loc=-7000,-5050,52.15 capsule=20,50 collision=block walk=0,0 BrakingSubStepTime=0.01
+spawn Pawn Sub10D0 loc=-7000,-4800,52.15 capsule=20,50 collision=block walk=0,0 BrakingSubStepTime=0.01 BrakingDecelerationWalking=0
+spawn Pawn GF0S4 loc=-7000,-4550,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=0 bUseSeparateBrakingFriction=true BrakingFriction=4
+spawn Pawn F1 loc=-7000,-4300,52.15 capsule=20,50 collision=block walk=0,0 BrakingFrictionFactor=1
+spawn Pawn TDef loc=-7000,3000,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn TS1G20 loc=-7000,4600,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=20 bUseSeparateBrakingFriction=true BrakingFriction=1
+spawn Pawn TS20G1 loc=-7000,6200,52.15 capsule=20,50 collision=block walk=0,0 GroundFriction=1 bUseSeparateBrakingFriction=true BrakingFriction=20
+spawn Pawn ODef loc=-7000,-4050,52.15 capsule=20,50 collision=block walk=0,0
+spawn Pawn OS1 loc=-7000,-3800,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=1
+spawn Pawn OS20 loc=-7000,-3550,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=20
+spawn Pawn OSub5 loc=-7000,-3300,52.15 capsule=20,50 collision=block walk=0,0 BrakingSubStepTime=0.005
+spawn Pawn OS20Sub5 loc=-7000,-3050,52.15 capsule=20,50 collision=block walk=0,0 bUseSeparateBrakingFriction=true BrakingFriction=20 BrakingSubStepTime=0.005
+spawn Pawn FDef loc=-6000,9500,5000 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0
+spawn Pawn FS2 loc=-6000,9900,5000 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 bUseSeparateBrakingFriction=true BrakingFriction=2
+spawn Pawn FS2L4 loc=-6000,10300,5000 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 bUseSeparateBrakingFriction=true BrakingFriction=2 FallingLateralFriction=4
+spawn Pawn FN2 loc=-6000,10700,5000 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 BrakingFriction=2
+spawn Pawn FS2Sub5 loc=-6000,11100,5000 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 bUseSeparateBrakingFriction=true BrakingFriction=2 BrakingSubStepTime=0.005
+spawn Pawn FS2B500 loc=-6000,11500,5000 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 bUseSeparateBrakingFriction=true BrakingFriction=2 BrakingDecelerationFalling=500
+spawn Pawn FL4Sub5 loc=-6000,11900,5000 capsule=20,50 collision=block walk=0,0 Velocity=600,0,0 FallingLateralFriction=4 BrakingSubStepTime=0.005
+spawn Pawn FTS2 loc=-6000,12300,5000 capsule=20,50 collision=block walk=0,1 Velocity=600,0,0 bUseSeparateBrakingFriction=true BrakingFriction=2 AirControl=1
+spawn Pawn FOS2 loc=-6000,12700,5000 capsule=20,50 collision=block walk=1,0 Velocity=1000,0,0 bUseSeparateBrakingFriction=true BrakingFriction=2 AirControl=1
+run 10
+input Def walk=1,0
+input S0 walk=1,0
+input S4 walk=1,0
+input S4F1 walk=1,0
+input N4 walk=1,0
+input S4D0 walk=1,0
+input S100D0 walk=1,0
+input S40 walk=1,0
+input Sub5 walk=1,0
+input Sub5S40 walk=1,0
+input Sub10S40D0 walk=1,0
+input Sub10 walk=1,0
+input Sub10D0 walk=1,0
+input GF0S4 walk=1,0
+input F1 walk=1,0
+input TDef walk=1,0
+input TS1G20 walk=1,0
+input TS20G1 walk=1,0
+input ODef walk=1,0
+input OS1 walk=1,0
+input OS20 walk=1,0
+input OSub5 walk=1,0
+input OS20Sub5 walk=1,0
+run 50
+input Def walk=0,0
+input S0 walk=0,0
+input S4 walk=0,0
+input S4F1 walk=0,0
+input N4 walk=0,0
+input S4D0 walk=0,0
+input S100D0 walk=0,0
+input S40 walk=0,0
+input Sub5 walk=0,0
+input Sub5S40 walk=0,0
+input Sub10S40D0 walk=0,0
+input Sub10 walk=0,0
+input Sub10D0 walk=0,0
+input GF0S4 walk=0,0
+input F1 walk=0,0
+input TDef walk=0,1
+input TS1G20 walk=0,1
+input TS20G1 walk=0,1
+input ODef walk=0.5,0
+input OS1 walk=0.5,0
+input OS20 walk=0.5,0
+input OSub5 walk=0.5,0
+input OS20Sub5 walk=0.5,0
+run 120

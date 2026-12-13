@@ -1,0 +1,36 @@
+# Which shapes a move sweeps, and whether it sweeps rotation: bars turned by
+# RotatingMovement or by a swept move with a turn, into posts and a character;
+# swept moves that turn and translate toward a wall; a swept actor and a
+# walking character with a blocking shape attached ahead of their root; a
+# spinning box projectile.
+set kill_z=-100000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+# A bar turning at 90 deg/s with a post in its way.
+spawn Actor RBar loc=0,-2000,1000 box=100,5,5 collision=block spin=0,90,0
+spawn Actor RPost loc=60,-1940,1000 box=10,10,50 collision=block
+# A bar turning at 90 deg/s into a standing character.
+spawn Actor RBar2 loc=0,-1500,60 box=100,5,5 collision=block spin=0,90,0
+spawn Pawn RChar loc=60,-1440,52.15 capsule=20,50 collision=block walk=0,0
+# A bar turned 90 degrees in one swept move, a post in the way.
+spawn Actor MRot loc=0,-1000,1000 box=100,5,5 collision=block
+spawn Actor MPost loc=60,-940,1000 box=10,10,50 collision=block
+# Bars moved 100 cm at a wall 50 cm past their tips while turning 45 degrees
+# (from along x) or -90 (from across).
+spawn Actor Wall loc=250,0,1000 box=100,800,100 collision=block
+spawn Actor MTurn loc=0,-500,1000 box=100,5,5 collision=block
+spawn Actor MUnturn loc=0,-250,1000 rot=0,90,0 box=100,5,5 collision=block
+# A root sphere with a blocking box attached 60 cm ahead, moved 200 cm at the wall.
+spawn Actor Lead loc=0,0,1000 radius=10 collision=block
+add Lead Nose box=10,10,10 loc=60,0,0 collision=block
+# A spinning box thrown at the wall.
+spawn Actor PSpin loc=0,500,1000 box=20,20,20 collision=block vel=200,0,0 gravity=0 spin=0,90,0
+# A walking character with a blocking box attached 50 cm ahead.
+spawn Actor Wall2 loc=100,1000,100 box=100,200,100 collision=block
+spawn Pawn CArm loc=-300,1000,52.15 capsule=20,50 collision=block walk=1,0
+add CArm Arm box=10,10,10 loc=50,0,0 collision=block
+run 10
+move MRot 0,0,0 rot=0,90,0 sweep=true
+move MTurn 100,0,0 rot=0,45,0 sweep=true
+move MUnturn 100,0,0 rot=0,-90,0 sweep=true
+move Lead 200,0,0 sweep=true
+run 110

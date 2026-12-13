@@ -332,16 +332,8 @@ bool ASceneRecorder::RunCommand(const FString& RawLine)
 			Actor->Destroy();
 			return true;
 		}
-		// move <Name> dx,dy,dz: a teleport, as unrealrs's `move` without sweep.
-		FVector Offset;
-		if (Tokens.Num() != 3 || !ParseNumbers(Tokens[2], 3, Offset))
-		{
-			UE_LOG(LogUnrealRs, Error, TEXT("move: only 'move <Name> dx,dy,dz' is supported"));
-			return false;
-		}
-		UE_LOG(LogUnrealRs, Display, TEXT("frame %d: moving %s by %s"), int32(Frame), *Tokens[1], *Offset.ToString());
-		Actor->SetActorLocation(Actor->GetActorLocation() + Offset, false, nullptr, ETeleportType::TeleportPhysics);
-		return true;
+		// move <Name> dx,dy,dz [rot=] [sweep=true] (SceneRecorderMove.cpp).
+		return MoveActor(Actor, Tokens);
 	}
 	if (Command == TEXT("navdump"))
 	{
@@ -1007,6 +999,12 @@ void ASceneRecorder::OnEndOverlap(AActor* Overlapped, AActor* Other)
 void ASceneRecorder::OnHit(AActor* Self, AActor* Other, FVector NormalImpulse, const FHitResult& Hit)
 {
 	AddEvent(TEXT("Hit"), Self, Other);
+	if (Hit.bStartPenetrating)
+	{
+		UE_LOG(LogUnrealRsMotion, Display, TEXT("penetrating hit %lld %s %s normal %s depth %.6f time %.6f"), Frame,
+			*Self->GetName(), Other ? *Other->GetName() : TEXT("-"), *Hit.Normal.ToString(), Hit.PenetrationDepth,
+			Hit.Time);
+	}
 	if (Cast<ACharacter>(Self) || Cast<ACharacter>(Other))
 	{
 		UE_LOG(LogUnrealRsMotion, Display, TEXT("hit %lld %s %s point %s normal %s impactnormal %s impulse %s"), Frame,
