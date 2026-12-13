@@ -540,6 +540,7 @@ impl Component for ProjectileMovementComponent {
                             normal,
                             distance: 0.0,
                             start_penetrating: true,
+                            face: None,
                         };
                         world.notify_hit(owner, &hit);
                         reported = true;
