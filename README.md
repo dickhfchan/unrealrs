@@ -121,7 +121,8 @@ macro. The release binary is about 0.5 MB.
   and angular damping, spin, contacts found where a move ends and pushed out at up to 1000 cm/s,
   restitution and friction averaged with the other surface's, spheres that roll, and bodies that hit
   each other sharing the push by mass and keeping momentum, all stepped together. Contacts have up
-  to four points, solved together, so boxes tip off edges, rest in stacks and tip on landing (a
+  to four points, solved together (an edge resting across a face touches along its length), so
+  boxes tip off edges and ledges, rest in stacks and tip on landing (a
   bouncing contact point by point in a fixed order, its friction along world x and y with each
   point's bounce, as UE 5.8.4 turns a landing box; the push's friction point by point in the last
   4 of its 8 passes, each time taking back half of the point's slip so far, so a box sliding along
@@ -500,9 +501,12 @@ not "a drop-in replacement for Unreal".
    is and looks like rounding inside Unreal.
 3. Rigid bodies: the frame a sliding contact starts matches Unreal, but a lasting contact is settled
    rather than warm-started, so resting boxes do not jitter as Unreal's do and boxes tumbling after
-   a landing differ by a few cm; a box pivoting on a ledge's edge touches it at one end only and
-   rolls off sideways (`rigid_ledge.ues` `O35`), and a ball hit at rest spins differently
-   (`rigid_ball_hit.ues` `NearA`) (open difference 5 in `conformance/unreal/README.md`).
+   a landing differ by a few cm, drifting sideways the other way from Unreal's; a ball hit at rest
+   spins differently (`rigid_ball_hit.ues` `NearA`). A plain warm start of the pushes was measured
+   and changes nothing systematic; Unreal's resting boxes in their second frame of contact move as
+   if friction held each point where the contact was found the step before (open difference 5 in
+   `conformance/unreal/README.md`): a probe varying how a box first touches (falling onto the
+   floor from 0.01–1 cm, sliding 5–20 cm/s) would separate that from the start of the step.
 4. Characters pushing boxes: the boxes tip and tumble differently once pushed (open difference 11
    in `conformance/unreal/README.md`), and a light plank under a heavy character is not held by
    the floor.

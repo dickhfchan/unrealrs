@@ -599,7 +599,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rigid_box_tip.ues` | 2.97 cm (was 2.87) | 2 (`C`; `P30F0` 3.0 cm, `D10` 2.3, `C` 2.3, `P30` 1.7 (was 0.9), `DC` 1.5, landing and tipping onto a face, open difference 5); every first frame within 0.0004 cm |
 | `probes/rigid_box_slide.ues` | 4.14 cm (was 7.29) | 1 (`Tall`; `Tall` 4.1 cm, `TallSlow` 3.2, `L500F1` 1.7 (was 6.9), `L300F1` 1.1 (was 7.3): open difference 5); boxes resting while sliding 0.23 cm or less, `L100F1` 0.49 cm |
 | `probes/rigid_box_stack.ues` | 0.33 cm (was 0.25) | 1 (`S3a`); `S3c` 0.33 cm, `Offa`/`Offb` 0.03 cm, asleep from frame 5 as in Unreal |
-| `probes/rigid_ledge.ues` | 18.2 cm (was 11.4) | 2 (`O25`; `O35` 18.2 cm (was 1.7), rolling sideways off the ledge's edge, open difference 5; `O25` 8.8 (was 11.4) while it tumbles); boxes sliding off 0.06 cm or less |
+| `probes/rigid_ledge.ues` | 13.6 cm (was 18.2) | 2 (`O35` 13.6 cm and `O25` 11.3, both within 0.4 cm until they land on the floor and tumble, drifting sideways the other way from Unreal's, open difference 5); boxes sliding off 0.06 cm or less |
 | `probes/rigid_ball_hit.ues` | 9.81 cm (was 5.23) | 2 (`V100DA`); `NearA` 9.8 cm (was 1.0) and `NearB` 1.3 (was 5.2), open difference 5; `V400M5B` 1.4, every other lane 0.7 cm or less |
 | `probes/rigid_spin_land.ues` | 4.89 cm (was 3.71) | 2 (`Ball08`); boxes landing spinning on an edge 0.5–4.9 cm (`S270V` 4.9, `S270F0` 3.8, `S270` 2.4: open difference 5), slow balls and box 0.1 cm or less, asleep in the same frames |
 | `probes/rigid_land_flat.ues` | 1.77 cm (was 5.70) | 9 (`H5`); cubes landing flat with friction 1.1 cm or less, `F0` 1.8, `X100` (sliding) 1.5 cm (was 5.7) |
@@ -825,9 +825,28 @@ Open differences:
      boxes jitter by ±0.5 cm/s and ±3 deg/s for a few frames (`rigid_fric_hold.ues` `H*`), unrealrs's
      do not; and the velocity pass's friction is point by point as the bounce's, fitted on
      `rigid_ledge.ues`, `compound_hammer.ues` and `rigid_spin_land.ues` rather than measured;
-   - a box pivoting on a ledge's edge touches it at one end of the edge in unrealrs (two edges
-     crossing, a contact-generation matter), so with friction now holding 15/16 rather than all of
-     the slip it rolls sideways off the ledge (`rigid_ledge.ues` `O35`, 18.2 cm, was 1.7);
+   - a box pivoting on a ledge's edge rests on both ends of it (an edge across a face within 1e-6
+     of square to it touches with the face as the reference; before, rolled by 0.01°, the nearest
+     axis was the two edges' cross product and it touched at one corner and rolled off sideways):
+     `rigid_ledge.ues` `O35` and `O25` follow Unreal within 0.4 cm until they land on the floor,
+     where, as every box that tumbles end over end on landing, they drift sideways by 2–8 cm,
+     here the other way from Unreal's (Unreal drifts to −y in `O25`, `O35`, `rigid_drop.ues`
+     `SlideRough` and `rigid_box_slide.ues` `L500F1` alike; unrealrs's direction follows from a
+     0.002–0.008 cm difference in depth between the two ends of the edge it pivots on);
+   - a warm start was tried and measured, not adopted: each body keeps last step's contact points
+     (keyed by the other actor, the pair of shapes and the point's place on the body, within 1 cm)
+     and a lasting contact's points start the position solve from last step's pushes (all or
+     part of them), with one sweep a pass in place of the 16. Against the stored recordings it
+     changed no lane's first frames and moved tumbling lanes both ways (19 of 141 scenes changed;
+     the error summed over every rigid lane's first 30 frames moved by 0.1%), and it kept the
+     standing hammer (`compound_hammer.ues` `Up`) just over the sleep threshold so it falls over
+     (141 cm). Unreal's resting boxes in `rigid_fric_hold.ues` `H*` show something else: in the
+     frame after the contact starts they move on 0.6–0.7 of their starting speed (`H5` 3.59 cm/s,
+     `H20` 12.26, unrealrs about 0), ending close to where free flight put them in the first frame,
+     as if friction held each point at where the contact was found last step rather than where it
+     started this one; holding the points there gives those frames (3.58 and 10.99 cm/s) but rocks
+     them ±2 cm/s after (Unreal ±0.5) and breaks `rigid_land_air4.ues` `K1R0`, matched now to
+     0.001 cm, whose second frame needs the start of the step;
    - a box landing on an edge on a slab turned with it in yaw (`rigid_fric_edge2.ues` `KS45`, `KS30`)
      and a flat box spawned before its slab (`FSwap`, turning mirrored about x = y) differ;
    - once a box tumbles, where it ends up follows from that (`rigid_drop.ues` `SlideRough`,
