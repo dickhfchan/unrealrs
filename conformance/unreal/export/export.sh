@@ -8,6 +8,9 @@
 # /Engine/Maps/Entry or /Game/Maps/MyLevel (copy or migrate a level into
 # conformance/unreal/UnrealRsConformance/Content to export it). The map is
 # played with the conformance game mode, so its own game mode does not run.
+# Static meshes whose collision is their triangles (complex used as simple, or
+# no simple collision at all) are written as `tris=` with every collision
+# triangle, so the level keeps its real geometry (LevelExporterMesh.cpp).
 # UE_ROOT and UNREALRS_NO_BUILD work as in record.sh.
 set -eu
 
