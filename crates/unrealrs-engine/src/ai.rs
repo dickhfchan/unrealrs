@@ -221,6 +221,9 @@ pub struct AIControllerComponent {
     pub(crate) last_finished: Option<(u64, MoveResult)>,
     /// The path as last written to the frame log, so only changes are written.
     logged_path: Vec<Vector>,
+    /// The controller's team (`SetGenericTeamId`; `team <Pawn> <id>`), which
+    /// its perception judges others by. NoTeam by default.
+    pub team: crate::perception::TeamId,
 }
 
 /// An AI controller possesses a character (`SpawnDefaultController`, what

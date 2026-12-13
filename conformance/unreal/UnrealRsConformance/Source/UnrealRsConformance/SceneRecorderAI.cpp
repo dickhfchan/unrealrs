@@ -11,6 +11,7 @@
 #include "BehaviorTree/Composites/BTComposite_Sequence.h"
 #include "BehaviorTree/Composites/BTComposite_SimpleParallel.h"
 #include "BehaviorTree/Decorators/BTDecorator_Blackboard.h"
+#include "BehaviorTree/Decorators/BTDecorator_CompareBBEntries.h"
 #include "BehaviorTree/Decorators/BTDecorator_Cooldown.h"
 #include "BehaviorTree/Decorators/BTDecorator_ForceSuccess.h"
 #include "BehaviorTree/Decorators/BTDecorator_IsAtLocation.h"
@@ -25,10 +26,14 @@
 #include "BehaviorTree/Tasks/BTTask_WaitBlackboardTime.h"
 #include "GameFramework/Character.h"
 #include "Perception/AIPerceptionComponent.h"
+#include "Perception/AISense_Damage.h"
 #include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
+#include "Perception/AISense_Touch.h"
+#include "Perception/AISenseConfig_Damage.h"
 #include "Perception/AISenseConfig_Hearing.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISenseConfig_Touch.h"
 #include "SceneRecorder.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogUnrealRsAI, Log, All);
@@ -246,6 +251,14 @@ namespace
 			const FString* Notify = Pairs.Find(TEXT("notify"));
 			SetProp(D, TEXT("NotifyObserver"), Notify && *Notify == TEXT("value") ? TEXT("ValueChange") : TEXT("ResultChange"));
 			Decorator = D;
+		}
+		else if (Kind == TEXT("compare") && Pos.Num() == 4 && (Pos[2] == TEXT("==") || Pos[2] == TEXT("!=")))
+		{
+			// @compare <KeyA> ==|!= <KeyB>: UBTDecorator_CompareBBEntries.
+			Decorator = NewObject<UBTDecorator_CompareBBEntries>(Tree);
+			SetProp(Decorator, TEXT("BlackboardKeyA"), KeyText(Pos[1]));
+			SetProp(Decorator, TEXT("BlackboardKeyB"), KeyText(Pos[3]));
+			SetProp(Decorator, TEXT("Operator"), Pos[2] == TEXT("==") ? TEXT("Equal") : TEXT("NotEqual"));
 		}
 		else if (Kind == TEXT("cooldown") && Pos.Num() == 2)
 		{
@@ -541,6 +554,14 @@ void UConformancePerceptionListener::OnTargetPerceptionUpdated(AActor* Actor, FA
 	{
 		Sense = TEXT("Hearing");
 	}
+	else if (Stimulus.Type == UAISense::GetSenseID<UAISense_Damage>())
+	{
+		Sense = TEXT("Damage");
+	}
+	else if (Stimulus.Type == UAISense::GetSenseID<UAISense_Touch>())
+	{
+		Sense = TEXT("Touch");
+	}
 	const TCHAR* What = Stimulus.WasSuccessfullySensed() ? TEXT("Sensed") : TEXT("Lost");
 	UE_LOG(LogUnrealRsAI, Display, TEXT("perception %s %s %s %s: at %s from %s strength %g age %g expired %d tag %s"),
 		*ListenerName, *Target, *Sense, What, *Stimulus.StimulusLocation.ToString(),
@@ -643,7 +664,8 @@ bool ASceneRecorder::AICommand(const FString& Line, const TArray<FString>& Token
 	}
 	bHandled = Command == TEXT("focus") || Command == TEXT("clearfocus") || Command == TEXT("perception") ||
 		Command == TEXT("noise") || Command == TEXT("runtree") || Command == TEXT("stoptree") ||
-		Command == TEXT("bbset") || Command == TEXT("bbclear");
+		Command == TEXT("bbset") || Command == TEXT("bbclear") || Command == TEXT("team") ||
+		Command == TEXT("reportdamage") || Command == TEXT("reporttouch");
 	if (!bHandled)
 	{
 		return false;
@@ -692,6 +714,50 @@ bool ASceneRecorder::AICommand(const FString& Line, const TArray<FString>& Token
 		UAISense_Hearing::ReportNoiseEvent(this, Location, float(Loudness), Instigator, float(Range), Tag);
 		return true;
 	}
+	if (Command == TEXT("reportdamage") || Command == TEXT("reporttouch"))
+	{
+		// reportdamage <Damaged> <Instigator> [amount=] [loc=] [hit=] [tag=]: UAISense_Damage::ReportDamageEvent
+		// (loc, the event's location, defaults to the instigator's, hit to the damaged actor's).
+		// reporttouch <Receiver> <Other> [loc=]: UAISense_Touch::ReportTouchEvent (loc defaults to Other's).
+		AActor* First = FindActor(Tokens[1]);
+		AActor* Second = Tokens.Num() >= 3 ? FindActor(Tokens[2]) : nullptr;
+		if (!First || !Second)
+		{
+			return false;
+		}
+		double Amount = 1.0;
+		FVector Location = Second->GetActorLocation();
+		FVector Hit = First->GetActorLocation();
+		FName Tag = NAME_None;
+		for (int32 i = 3; i < Tokens.Num(); ++i)
+		{
+			FString Key, Value;
+			if (!Tokens[i].Split(TEXT("="), &Key, &Value))
+			{
+				return false;
+			}
+			bool bOk = true;
+			if (Key == TEXT("loc")) { bOk = ParseAIVector(Value, Location); }
+			else if (Key == TEXT("hit") && Command == TEXT("reportdamage")) { bOk = ParseAIVector(Value, Hit); }
+			else if (Key == TEXT("amount") && Command == TEXT("reportdamage")) { bOk = ParseAINumber(Value, Amount); }
+			else if (Key == TEXT("tag") && Command == TEXT("reportdamage")) { Tag = FName(*Value); }
+			else { bOk = false; }
+			if (!bOk)
+			{
+				return false;
+			}
+		}
+		UE_LOG(LogUnrealRsAI, Display, TEXT("frame %lld: %s"), Frame, *Line.TrimStartAndEnd());
+		if (Command == TEXT("reportdamage"))
+		{
+			UAISense_Damage::ReportDamageEvent(this, First, Second, float(Amount), Location, Hit, Tag);
+		}
+		else
+		{
+			UAISense_Touch::ReportTouchEvent(this, First, Second, Location);
+		}
+		return true;
+	}
 	if (!Controller)
 	{
 		UE_LOG(LogUnrealRsAI, Error, TEXT("%s: '%s' is not a character spawned with ai=true"), *Command, *Tokens[1]);
@@ -706,6 +772,22 @@ bool ASceneRecorder::AICommand(const FString& Line, const TArray<FString>& Token
 		}
 		UE_LOG(LogUnrealRsAI, Display, TEXT("frame %lld: runtree %s %s"), Frame, *Tokens[1], *Tokens[2]);
 		return Controller->RunBehaviorTree(Tree);
+	}
+	if (Command == TEXT("team") && Tokens.Num() == 3)
+	{
+		// team <Pawn> <id>: the AI controller's SetGenericTeamId (255 is FGenericTeamId::NoTeam).
+		double Id;
+		if (!ParseAINumber(Tokens[2], Id) || Id < 0 || Id > 255)
+		{
+			return false;
+		}
+		Controller->SetGenericTeamId(FGenericTeamId(uint8(Id)));
+		UE_LOG(LogUnrealRsAI, Display, TEXT("frame %lld: team %s %d"), Frame, *Tokens[1], int32(Controller->GetGenericTeamId().GetId()));
+		if (UAIPerceptionComponent* P = Controller->GetAIPerceptionComponent())
+		{
+			P->RequestStimuliListenerUpdate();
+		}
+		return true;
 	}
 	if (Command == TEXT("stoptree"))
 	{
@@ -791,10 +873,27 @@ bool ASceneRecorder::AICommand(const FString& Line, const TArray<FString>& Token
 		Controller->ClearFocus(Priority);
 		return true;
 	}
-	// perception <Pawn> sight|hearing [MaxAge=] [<sense config property>=...]
-	if (Tokens.Num() < 3 || (Tokens[2] != TEXT("sight") && Tokens[2] != TEXT("hearing")))
+	// perception <Pawn> sight|hearing|damage|touch [MaxAge=] [enemies= neutrals= friendlies=]
+	// [<sense config property>=...]
+	if (Tokens.Num() < 3 || (Tokens[2] != TEXT("sight") && Tokens[2] != TEXT("hearing") &&
+		Tokens[2] != TEXT("damage") && Tokens[2] != TEXT("touch")))
 	{
 		return false;
+	}
+	static bool bLoggedSight = false;
+	if (!bLoggedSight && Tokens[2] == TEXT("sight"))
+	{
+		bLoggedSight = true;
+		UObject* Sense = const_cast<UAISense_Sight*>(GetDefault<UAISense_Sight>());
+		FString Text;
+		for (const TCHAR* Name : {TEXT("MaxTracesPerTick"), TEXT("MaxAsyncTracesPerTick"), TEXT("MinQueriesPerTimeSliceCheck"),
+			TEXT("MaxTimeSlicePerTick"), TEXT("HighImportanceQueryDistanceThreshold"), TEXT("MaxQueryImportance"),
+			TEXT("SightLimitQueryImportance"), TEXT("PendingQueriesBudgetReductionRatio"),
+			TEXT("bUseAsynchronousTraceForDefaultSightQueries")})
+		{
+			Text += FString::Printf(TEXT(" %s %s"), Name, *PropText(Sense, Name));
+		}
+		UE_LOG(LogUnrealRsAI, Display, TEXT("AISense_Sight settings:%s"), *Text);
 	}
 	UAIPerceptionComponent* Perception = Controller->GetAIPerceptionComponent();
 	const bool bNew = Perception == nullptr;
@@ -826,16 +925,29 @@ bool ASceneRecorder::AICommand(const FString& Line, const TArray<FString>& Token
 		Affiliation = &Sight->DetectionByAffiliation;
 		Config = Sight;
 	}
-	else
+	else if (Tokens[2] == TEXT("hearing"))
 	{
 		UAISenseConfig_Hearing* Hearing = NewObject<UAISenseConfig_Hearing>(Perception);
 		Affiliation = &Hearing->DetectionByAffiliation;
 		Config = Hearing;
 	}
-	// No teams: everything is neutral, so detect every affiliation.
-	Affiliation->bDetectEnemies = true;
-	Affiliation->bDetectNeutrals = true;
-	Affiliation->bDetectFriendlies = true;
+	else if (Tokens[2] == TEXT("touch"))
+	{
+		UAISenseConfig_Touch* Touch = NewObject<UAISenseConfig_Touch>(Perception);
+		Affiliation = &Touch->DetectionByAffiliation;
+		Config = Touch;
+	}
+	else
+	{
+		Config = NewObject<UAISenseConfig_Damage>(Perception);
+	}
+	// Every affiliation is detected unless the scene says otherwise (enemies=, neutrals=, friendlies=).
+	if (Affiliation)
+	{
+		Affiliation->bDetectEnemies = true;
+		Affiliation->bDetectNeutrals = true;
+		Affiliation->bDetectFriendlies = true;
+	}
 	for (int32 i = 3; i < Tokens.Num(); ++i)
 	{
 		FString Key, Value;
@@ -843,6 +955,18 @@ bool ASceneRecorder::AICommand(const FString& Line, const TArray<FString>& Token
 		if (!Tokens[i].Split(TEXT("="), &Key, &Value))
 		{
 			return false;
+		}
+		if (Affiliation && (Key == TEXT("enemies") || Key == TEXT("neutrals") || Key == TEXT("friendlies")))
+		{
+			if (Value != TEXT("true") && Value != TEXT("false"))
+			{
+				return false;
+			}
+			const bool bOn = Value == TEXT("true");
+			if (Key == TEXT("enemies")) { Affiliation->bDetectEnemies = bOn; }
+			else if (Key == TEXT("neutrals")) { Affiliation->bDetectNeutrals = bOn; }
+			else { Affiliation->bDetectFriendlies = bOn; }
+			continue;
 		}
 		if (Key == TEXT("MaxAge") && ParseAINumber(Value, V))
 		{
@@ -866,6 +990,40 @@ bool ASceneRecorder::AICommand(const FString& Line, const TArray<FString>& Token
 
 void ASceneRecorder::PollAI()
 {
+	// Every sight stimulus whose location changed since the last frame was refreshed by a
+	// successful trace this frame (the targets move): logged as "sighttrace <frame> <Listener>
+	// <Target>", to see how Unreal spreads its sight traces over frames.
+	static TMap<FString, FVector> GLastSeenAt;
+	const FAISenseID SightID = UAISense::GetSenseID<UAISense_Sight>();
+	for (const TPair<FString, TWeakObjectPtr<AConformanceAIController>>& Pair : AIs)
+	{
+		const AConformanceAIController* Controller = Pair.Value.Get();
+		const UAIPerceptionComponent* Perception = Controller ? Controller->GetAIPerceptionComponent() : nullptr;
+		if (!Perception)
+		{
+			continue;
+		}
+		for (auto It = Perception->GetPerceptualDataConstIterator(); It; ++It)
+		{
+			const AActor* Target = It->Value.Target.Get();
+			for (const FAIStimulus& Stimulus : It->Value.LastSensedStimuli)
+			{
+				if (Stimulus.Type != SightID || !Target)
+				{
+					continue;
+				}
+				const FString Name = GAIName ? GAIName(Target) : Target->GetName();
+				const FString Key = Pair.Key + TEXT(" ") + Name;
+				const FVector* Last = GLastSeenAt.Find(Key);
+				if (!Last || !Last->Equals(Stimulus.StimulusLocation, 1e-3))
+				{
+					GLastSeenAt.Add(Key, Stimulus.StimulusLocation);
+					UE_LOG(LogUnrealRsAI, Display, TEXT("sighttrace %lld %s %s sensed %d"), Frame, *Pair.Key, *Name,
+						int32(Stimulus.WasSuccessfullySensed()));
+				}
+			}
+		}
+	}
 	for (const TPair<FString, TWeakObjectPtr<AConformanceAIController>>& Pair : AIs)
 	{
 		const AConformanceAIController* Controller = Pair.Value.Get();

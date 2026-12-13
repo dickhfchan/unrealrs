@@ -1,0 +1,68 @@
+# Probe: perception by affiliation (DetectionByAffiliation) with team ids
+# (IGenericTeamAgentInterface). Three listeners on team 1 detect only enemies,
+# only friendlies or only neutrals, by sight, hearing and touch. Targets: pawns
+# with a team of their own (team=, a character class with the interface) on
+# team 1, team 2 and NoTeam (255); a pawn whose AI controller is on team 2
+# (the pawn itself has no team); a pawn with no controller. Later a listener's
+# controller changes team, and a listener with no team hears and is touched.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block
+spawn Pawn E loc=0,-400,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn F loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn N loc=0,400,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn X loc=0,800,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Mate loc=800,-400,90.15 capsule=34,88 collision=block walk=0,0 team=1
+spawn Pawn Foe loc=800,-200,90.15 capsule=34,88 collision=block walk=0,0 team=2
+spawn Pawn Nobody loc=800,0,90.15 capsule=34,88 collision=block walk=0,0 team=255
+spawn Pawn Led loc=800,200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Plain loc=800,400,90.15 capsule=34,88 collision=block walk=0,0
+team E 1
+team F 1
+team N 1
+team Led 2
+perception E sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60 enemies=true neutrals=false friendlies=false
+perception E hearing HearingRange=3000 enemies=true neutrals=false friendlies=false
+perception E touch enemies=true neutrals=false friendlies=false
+perception F sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60 enemies=false neutrals=false friendlies=true
+perception F hearing HearingRange=3000 enemies=false neutrals=false friendlies=true
+perception F touch enemies=false neutrals=false friendlies=true
+perception N sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60 enemies=false neutrals=true friendlies=false
+perception N hearing HearingRange=3000 enemies=false neutrals=true friendlies=false
+perception N touch enemies=false neutrals=true friendlies=false
+perception X hearing HearingRange=3000 enemies=true neutrals=false friendlies=false
+perception X touch enemies=false neutrals=false friendlies=true
+run 20
+noise Mate
+run 5
+noise Foe
+run 5
+noise Nobody
+run 5
+noise Led
+run 5
+noise Plain
+run 5
+reporttouch E Mate
+reporttouch E Foe
+reporttouch E Nobody
+reporttouch E Led
+reporttouch E Plain
+reporttouch F Mate
+reporttouch F Foe
+reporttouch F Nobody
+reporttouch F Led
+reporttouch F Plain
+reporttouch N Mate
+reporttouch N Foe
+reporttouch N Nobody
+reporttouch N Led
+reporttouch N Plain
+reporttouch X Mate
+reporttouch X Plain
+run 5
+team F 2
+run 30
+noise Mate
+run 5
+noise Foe
+run 30

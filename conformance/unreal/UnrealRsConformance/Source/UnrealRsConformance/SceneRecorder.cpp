@@ -24,6 +24,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "GameFramework/RotatingMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "ConformanceTeam.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
@@ -563,7 +564,8 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	double Mass = 0.0, Friction = 0.0, Restitution = 0.0, Damping = 0.0, AngDamping = 0.0;
 	FString Collision = TEXT("overlap");
 	FString MeshPath;
-	bool bAI = false, bPlayer = false;
+	bool bAI = false, bPlayer = false, bTeam = false;
+	double TeamId = 255;
 	// bCanBeDamaged=false on any actor (AActor::SetCanBeDamaged).
 	bool bDamageable = true;
 	// object=worlddynamic|physicsbody|pawn|worldstatic: the shape's object type
@@ -615,6 +617,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 			VolumeProps.Emplace(Key, Value);
 		}
 		else if (Key == TEXT("ai")) { bAI = Value == TEXT("true"); bOk = bAI || Value == TEXT("false"); }
+		else if (Key == TEXT("team")) { bOk = ParseNumber(Value, TeamId) && TeamId >= 0 && TeamId <= 255; bTeam = bOk; }
 		else if (Key == TEXT("player")) { bPlayer = Value == TEXT("true"); bOk = bPlayer || Value == TEXT("false"); }
 		else if (Key == TEXT("object")) { ObjectType = Value; }
 		else if (Key == TEXT("bDynamicObstacle") || Key == TEXT("AreaClassOverride")) { NavShapeProps.Emplace(Key, Value); }
@@ -703,8 +706,13 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		// Named as in the script, so that overlaps begun while it spawns name it too.
 		FActorSpawnParameters CharacterParams = Params;
 		CharacterParams.bDeferConstruction = true;
-		ACharacter* Character = GetWorld()->SpawnActor<ACharacter>(ACharacter::StaticClass(), Transform,
-			CharacterParams);
+		// team=<id>: a character with a team of its own (ConformanceTeam.h).
+		ACharacter* Character = GetWorld()->SpawnActor<ACharacter>(
+			bTeam ? AConformanceTeamCharacter::StaticClass() : ACharacter::StaticClass(), Transform, CharacterParams);
+		if (bTeam && Character)
+		{
+			Cast<AConformanceTeamCharacter>(Character)->SetGenericTeamId(FGenericTeamId(uint8(TeamId)));
+		}
 		if (!Character)
 		{
 			return false;

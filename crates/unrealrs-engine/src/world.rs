@@ -1003,6 +1003,31 @@ impl World {
             any.downcast_ref()
         })
     }
+    /// Runs `f` with the actor's first `T` component checked out of the
+    /// world (so `f` can use the world too), then puts it back; `None` if the
+    /// actor has none (or it is checked out already, as while it ticks).
+    pub fn with_component<T: Component, R>(
+        &mut self,
+        id: ActorId,
+        f: impl FnOnce(&mut T, &mut World) -> R,
+    ) -> Option<R> {
+        let index = self.actor(id)?.components.iter().position(|c| {
+            c.as_ref().is_some_and(|c| {
+                let any: &dyn Any = c.as_ref();
+                any.is::<T>()
+            })
+        })?;
+        let mut component = self.actor_mut(id)?.components.get_mut(index)?.take()?;
+        let result = {
+            let any: &mut dyn Any = component.as_mut();
+            any.downcast_mut::<T>().map(|t| f(t, self))
+        };
+        if let Some(slot) = self.raw_mut(id).and_then(|a| a.components.get_mut(index)) {
+            *slot = Some(component);
+        }
+        result
+    }
+
     pub fn component_mut<T: Component>(&mut self, id: ActorId) -> Option<&mut T> {
         self.actor_mut(id)?
             .components

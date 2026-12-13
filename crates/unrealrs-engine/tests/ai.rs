@@ -373,3 +373,165 @@ fn hearing_hears_loud_noises_further_and_forgets_after_max_age() {
         ]
     );
 }
+
+#[test]
+fn compare_bb_entries_aborts_both_ways_on_either_key() {
+    let (_, out) = scene(&format!(
+        "{BOT}blackboard B2 A:int B:int\n\
+         tree T blackboard=B2\n\
+         selector\n\
+         \x20 @compare A == B abort=both\n\
+         \x20 wait 10 name=Same\n\
+         \x20 wait 10 name=Diff\n\
+         end\n\
+         runtree Bot T\n\
+         run 5\n\
+         bbset Bot A 3\n\
+         run 5\n\
+         bbset Bot B 3\n\
+         run 5\n\
+         bbset Bot B 4\n\
+         run 5\n"
+    ));
+    assert_eq!(
+        events(&out, &["BTActive"]),
+        [
+            "BTActive Bot Same",
+            "BTActive Bot Diff",
+            "BTActive Bot Same",
+            "BTActive Bot Diff"
+        ]
+    );
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(
+        "blackboard B A:int\ntree T blackboard=B\nselector\n  @compare A < A\n  wait 1\nend",
+    );
+    assert!(err.unwrap().contains("@compare"));
+}
+
+#[test]
+fn a_delayed_parallel_ends_in_the_tick_its_background_finishes() {
+    // As UE 5.8.4 runs ai_bt_aborts.ues: the main wait ends first, the
+    // background's own parallel runs out, and the next node runs at once.
+    let (_, out) = scene(&format!(
+        "{BOT}tree T blackboard=BB\n\
+         sequence\n\
+         \x20 parallel finish=delayed\n\
+         \x20   wait 0.22 name=Main\n\
+         \x20   parallel name=Inner\n\
+         \x20     wait 0.35 name=InnerMain\n\
+         \x20     wait 0.09 name=Tick\n\
+         \x20 log name=Done\n\
+         \x20 wait 5\n\
+         end\n\
+         runtree Bot T\n\
+         run 40\n"
+    ));
+    let done = framed(&out, "BTLog Bot Done");
+    // Main at 1, InnerMain at 2; ⌈0.35 × 60⌉ = 21 ticks later it is done.
+    assert_eq!(done, [(24, "BTLog Bot Done".into())], "{out:?}");
+}
+
+#[test]
+fn affiliation_and_teams_decide_what_is_sensed() {
+    let (_, out) = scene(
+        "spawn Pawn E loc=0,-400,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         spawn Pawn N loc=0,400,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         spawn Pawn Foe loc=800,-200,90.15 capsule=34,88 collision=block walk=0,0 team=2\n\
+         spawn Pawn Plain loc=800,200,90.15 capsule=34,88 collision=block walk=0,0\n\
+         team E 1\n\
+         team N 1\n\
+         perception E sight PeripheralVisionAngleDegrees=60 neutrals=false friendlies=false\n\
+         perception E hearing HearingRange=3000 neutrals=false friendlies=false\n\
+         perception N sight PeripheralVisionAngleDegrees=60 enemies=false friendlies=false\n\
+         run 5\n\
+         noise Plain\n\
+         run 5\n\
+         reporttouch E Plain\n\
+         run 1\n",
+    );
+    let mut seen: Vec<String> = framed(&out, "TargetPerceptionUpdated")
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect();
+    seen.sort();
+    // Sight: a pawn without a team of its own is neutral; hearing: an enemy
+    // (NoTeam against team 1). E has no touch sense.
+    assert_eq!(
+        seen,
+        [
+            "TargetPerceptionUpdated E Foe Sight Sensed",
+            "TargetPerceptionUpdated E Plain Hearing Sensed",
+            "TargetPerceptionUpdated N Plain Sight Sensed"
+        ]
+    );
+    assert_eq!(
+        perception::team_attitude(perception::TeamId(3), perception::TeamId(3)),
+        perception::Attitude::Friendly
+    );
+}
+
+#[test]
+fn damage_and_touch_are_sensed_in_the_frame_reported_and_forgotten() {
+    let (_, out) = scene(
+        "spawn Pawn Victim loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         spawn Pawn Hitter loc=500,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         perception Victim damage MaxAge=1\n\
+         perception Victim touch\n\
+         run 30\n\
+         reportdamage Victim Hitter amount=3 tag=Bullet\n\
+         reporttouch Victim Hitter\n\
+         run 10\n\
+         damage Victim 10 instigator=Hitter\n\
+         run 60\n",
+    );
+    assert_eq!(
+        framed(&out, "TargetPerceptionUpdated"),
+        [
+            (
+                31,
+                "TargetPerceptionUpdated Victim Hitter Damage Sensed".into()
+            ),
+            (
+                31,
+                "TargetPerceptionUpdated Victim Hitter Touch Sensed".into()
+            ),
+            // Aged at frames 36, 54, 72, 90: forgotten at 1.2 s. Applying
+            // damage reports nothing to the sense.
+            (
+                90,
+                "TargetPerceptionUpdated Victim Hitter Damage Lost".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn sight_makes_at_most_six_traces_a_frame_nearest_first() {
+    let mut lines = String::from(
+        "spawn Pawn Guard loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true\n",
+    );
+    for i in 0..12 {
+        lines.push_str(&format!(
+            "spawn Pawn T{i} loc={},{},90.15 capsule=34,88 collision=block walk=0,0\n",
+            400 + 100 * i,
+            if i % 2 == 0 { -150 } else { 150 }
+        ));
+    }
+    lines.push_str("perception Guard sight\nrun 30\n");
+    let (_, out) = scene(&lines);
+    let seen = framed(&out, "TargetPerceptionUpdated");
+    assert_eq!(seen.len(), 12);
+    // Frame 1 has six (the nearest), and the farther ones come later.
+    let first: Vec<&str> = seen
+        .iter()
+        .filter(|(f, _)| *f == 1)
+        .map(|(_, e)| e.split(' ').nth(2).unwrap())
+        .collect();
+    assert_eq!(first, ["T0", "T1", "T2", "T3", "T4", "T5"]);
+    assert!(seen.iter().all(|(f, _)| *f <= 30));
+    let frames: Vec<u64> = seen.iter().map(|(f, _)| *f).collect();
+    assert!(frames.windows(2).all(|w| w[0] <= w[1]));
+    // Pawns do not hide each other from sight.
+    assert!(seen.iter().any(|(_, e)| e.contains(" T11 ")));
+}

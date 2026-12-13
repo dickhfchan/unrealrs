@@ -1,0 +1,24 @@
+# Probe: the damage and touch senses. Damage events reported with
+# ReportDamageEvent (with default and given locations, and a tag), a touch
+# reported with ReportTouchEvent, and ApplyDamage, to see whether it reports
+# to the damage sense by itself; both senses forget after MaxAge.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=3000,3000,10 collision=block
+spawn Pawn Victim loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Hitter loc=500,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn Bumper loc=0,300,90.15 capsule=34,88 collision=block walk=0,0
+perception Victim damage MaxAge=1
+perception Victim touch MaxAge=2
+run 10
+reportdamage Victim Hitter amount=5
+run 20
+reportdamage Victim Hitter amount=3 loc=100,0,0 hit=0,0,90 tag=Bullet
+run 10
+reporttouch Victim Bumper
+run 30
+damage Victim 10 instigator=Hitter
+run 60
+reporttouch Victim Bumper loc=0,50,90
+run 5
+reportdamage Victim Bumper amount=2
+run 150

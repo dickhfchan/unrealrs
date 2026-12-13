@@ -1,0 +1,56 @@
+# Probe: sight with many listeners and targets, to see whether Unreal spreads its
+# sight traces over frames. Four guards look along +x past a screen at sixteen
+# targets; the screen is lifted away (every target comes into view at once),
+# put back (every target is lost at once), lifted again, and then the targets
+# walk off in different directions, leaving the view cone or the sight radius.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block
+spawn Actor Screen loc=400,0,150 box=20,1500,150 collision=block
+spawn Pawn G1 loc=0,-300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn G2 loc=0,-100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn G3 loc=0,100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn G4 loc=0,300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn T1 loc=800,-600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=200
+spawn Pawn T2 loc=800,-200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=200
+spawn Pawn T3 loc=800,200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=200
+spawn Pawn T4 loc=800,600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=200
+spawn Pawn T5 loc=1000,-600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=250
+spawn Pawn T6 loc=1000,-200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=250
+spawn Pawn T7 loc=1000,200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=250
+spawn Pawn T8 loc=1000,600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=250
+spawn Pawn T9 loc=1200,-600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=300
+spawn Pawn T10 loc=1200,-200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=300
+spawn Pawn T11 loc=1200,200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=300
+spawn Pawn T12 loc=1200,600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=300
+spawn Pawn T13 loc=1400,-600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=350
+spawn Pawn T14 loc=1400,-200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=350
+spawn Pawn T15 loc=1400,200,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=350
+spawn Pawn T16 loc=1400,600,90.15 capsule=34,88 collision=block walk=0,0 MaxWalkSpeed=350
+perception G1 sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60
+perception G2 sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60
+perception G3 sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60
+perception G4 sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60
+run 20
+move Screen 0,0,1000
+run 40
+move Screen 0,0,-1000
+run 40
+move Screen 0,0,1000
+run 20
+input T1 walk=0,-1
+input T2 walk=1,0
+input T3 walk=0,1
+input T4 walk=1,1
+input T5 walk=0,-1
+input T6 walk=1,0
+input T7 walk=0,1
+input T8 walk=-1,1
+input T9 walk=0,-1
+input T10 walk=1,0
+input T11 walk=0,1
+input T12 walk=1,0
+input T13 walk=0,-1
+input T14 walk=1,0
+input T15 walk=0,1
+input T16 walk=1,0
+run 300

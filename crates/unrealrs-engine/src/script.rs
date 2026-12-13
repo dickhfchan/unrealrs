@@ -43,6 +43,7 @@ One command per line; # starts a comment.
                          direction of travel, length 0..1 of full walking speed;
                          z counts only while swimming
           [ai=true]      with walk=: possessed by an AI controller, for moveto
+          [team=<0-255>]  a team of the pawn's own (IGenericTeamAgentInterface on it)
           [player=true]  with walk=: possessed by a player controller
           [bCanBeDamaged=false]   damage passes it by
           [object=worldstatic|worlddynamic|physicsbody|pawn]   its shape's object type;
@@ -155,9 +156,17 @@ One command per line; # starts a comment.
     perception <Name> sight [SightRadius=] [LoseSightRadius=] [PeripheralVisionAngleDegrees=]
           [AutoSuccessRangeFromLastSeenLocation=] [MaxAge=]
     perception <Name> hearing [HearingRange=] [MaxAge=]
+    perception <Name> touch [MaxAge=] | damage [MaxAge=]
                          give an ai=true pawn's controller a perception sense; frames
-                         list \"TargetPerceptionUpdated <Name> <Target> <Sense> Sensed|Lost\"
+                         list \"TargetPerceptionUpdated <Name> <Target> <Sense> Sensed|Lost\";
+                         sight, hearing and touch take [enemies= neutrals= friendlies=]
+                         (DetectionByAffiliation, all true by default)
+    team <Name> <0-255>  an ai=true pawn's controller's team (255: NoTeam); spawn a
+                         pawn with team=<id> to give the pawn a team of its own
     noise <Instigator> [loc=x,y,z] [loudness=] [range=<cm>] [tag=]   ReportNoiseEvent
+    reportdamage <Damaged> <Instigator> [amount=] [loc=x,y,z] [hit=x,y,z] [tag=]
+                         ReportDamageEvent (loc defaults to the instigator's location)
+    reporttouch <Receiver> <Other> [loc=x,y,z]   ReportTouchEvent
     navdump              print the navmesh's polygons, by tile
     tags register <Tag> ...              make gameplay tags (and their parents) valid
     tags add|remove|addleaf <Actor> <Tag> ...   change an actor's gameplay tags
@@ -623,6 +632,13 @@ impl Session {
             }
             ("perception", [name, sense]) => self.perception(name, sense, &args)?,
             ("noise", [name]) => self.noise(name, &args)?,
+            ("team", [name, team]) => {
+                args.no_pairs()?;
+                self.team(name, team)?
+            }
+            ("reportdamage" | "reporttouch", [a, b]) => {
+                self.report_sense_event(command, a, b, &args)?
+            }
             ("move", [name, delta]) => out.extend(self.move_actor(name, delta, &args)?),
             ("damage" | "pointdamage" | "radialdamage", positional) => {
                 crate::damage::command(&mut self.world, command, positional, &args.pairs)?
@@ -997,6 +1013,7 @@ impl Session {
         let mut life_span = 0.0;
         let mut physics = false;
         let mut ai = false;
+        let mut team = None;
         let mut player = false;
         let mut damageable = true;
         let mut object = None;
@@ -1063,6 +1080,12 @@ impl Session {
                 }
                 "walk" => character = Some(walk_input(k, v)?),
                 "ai" => ai = flag(k, v)?,
+                "team" => {
+                    team = Some(crate::perception::TeamId(
+                        v.parse::<u8>()
+                            .map_err(|_| format!("team: expected 0 to 255, got '{v}'"))?,
+                    ))
+                }
                 "player" => player = flag(k, v)?,
                 "bCanBeDamaged" => damageable = flag(k, v)?,
                 "object" => {
@@ -1177,6 +1200,9 @@ impl Session {
             if ai {
                 crate::ai::possess(world, id)?;
             }
+        }
+        if let Some(team) = team {
+            world.add_component(id, crate::perception::TeamAgentComponent { team });
         }
         if let Err(e) = crate::nav_areas::obstacle_props(world, id, dynamic_obstacle, obstacle_area)
         {
@@ -1359,64 +1385,152 @@ impl Session {
         Ok(())
     }
 
-    /// `perception <Pawn> sight|hearing [<config property>=...]`.
+    /// `perception <Pawn> sight|hearing|damage|touch [<config property>=...]
+    /// [enemies= neutrals= friendlies=]`.
     fn perception(&mut self, name: &str, sense: &str, args: &Args) -> Result<(), String> {
-        use crate::perception::{AIPerceptionComponent, HearingConfig, SightConfig};
+        use crate::perception::{
+            AIPerceptionComponent, Affiliation, DamageConfig, HearingConfig, SightConfig,
+            TouchConfig,
+        };
         let id = self.find(name)?;
         if self.world.component::<AIControllerComponent>(id).is_none() {
             return Err(format!(
                 "'{name}' has no AI controller (spawn it with ai=true)"
             ));
         }
-        let (mut sight, mut hearing) = match self.world.component::<AIPerceptionComponent>(id) {
-            Some(p) => (p.sight, p.hearing),
-            None => (None, None),
-        };
+        if self.world.component::<AIPerceptionComponent>(id).is_none() {
+            self.world
+                .add_component(id, AIPerceptionComponent::default());
+        }
+        // The affiliation keys, for the senses that have a filter.
+        let mut affiliation = Affiliation::default();
+        let mut rest = Vec::new();
+        for &(k, v) in &args.pairs {
+            match k {
+                "enemies" => affiliation.enemies = flag(k, v)?,
+                "neutrals" => affiliation.neutrals = flag(k, v)?,
+                "friendlies" => affiliation.friendlies = flag(k, v)?,
+                _ => rest.push((k, number(k, v)?)),
+            }
+        }
+        let filtered = rest.len() != args.pairs.len();
+        let unknown = |k: &str| Err(format!("perception {sense}: unknown setting '{k}'"));
+        let p = self
+            .world
+            .component_mut::<AIPerceptionComponent>(id)
+            .ok_or("no perception")?;
         match sense {
             "sight" => {
-                let mut c = SightConfig::default();
-                for &(k, v) in &args.pairs {
-                    let n = number(k, v)?;
+                let mut c = SightConfig {
+                    affiliation,
+                    ..SightConfig::default()
+                };
+                for (k, n) in rest {
                     match k {
                         "SightRadius" => c.sight_radius = n,
                         "LoseSightRadius" => c.lose_sight_radius = n,
                         "PeripheralVisionAngleDegrees" => c.peripheral_vision_angle = n,
                         "AutoSuccessRangeFromLastSeenLocation" => c.auto_success_range = n,
                         "MaxAge" => c.max_age = n,
-                        _ => return Err(format!("perception sight: unknown setting '{k}'")),
+                        _ => return unknown(k),
                     }
                 }
-                sight = Some(c);
+                p.sight = Some(c);
             }
             "hearing" => {
-                let mut c = HearingConfig::default();
-                for &(k, v) in &args.pairs {
-                    let n = number(k, v)?;
+                let mut c = HearingConfig {
+                    affiliation,
+                    ..HearingConfig::default()
+                };
+                for (k, n) in rest {
                     match k {
                         "HearingRange" => c.hearing_range = n,
                         "MaxAge" => c.max_age = n,
-                        _ => return Err(format!("perception hearing: unknown setting '{k}'")),
+                        _ => return unknown(k),
                     }
                 }
-                hearing = Some(c);
+                p.hearing = Some(c);
+            }
+            "touch" => {
+                let mut c = TouchConfig {
+                    affiliation,
+                    ..TouchConfig::default()
+                };
+                for (k, n) in rest {
+                    match k {
+                        "MaxAge" => c.max_age = n,
+                        _ => return unknown(k),
+                    }
+                }
+                p.touch = Some(c);
+            }
+            "damage" => {
+                if filtered {
+                    return Err(
+                        "perception damage: the damage sense has no affiliation filter".into(),
+                    );
+                }
+                let mut c = DamageConfig::default();
+                for (k, n) in rest {
+                    match k {
+                        "MaxAge" => c.max_age = n,
+                        _ => return unknown(k),
+                    }
+                }
+                p.damage = Some(c);
             }
             _ => {
                 return Err(format!(
-                    "perception: expected sight or hearing, got '{sense}'"
+                    "perception: expected sight, hearing, damage or touch, got '{sense}'"
                 ))
             }
         }
-        match self.world.component_mut::<AIPerceptionComponent>(id) {
-            Some(p) => {
-                p.sight = sight;
-                p.hearing = hearing;
+        Ok(())
+    }
+
+    /// `team <Pawn> <id>`: the AI controller's team (`SetGenericTeamId`).
+    fn team(&mut self, name: &str, team: &str) -> Result<(), String> {
+        let id = self.find(name)?;
+        let team = team
+            .parse::<u8>()
+            .map_err(|_| format!("team: expected 0 to 255, got '{team}'"))?;
+        self.world
+            .component_mut::<AIControllerComponent>(id)
+            .ok_or_else(|| format!("'{name}' has no AI controller (spawn it with ai=true)"))?
+            .team = crate::perception::TeamId(team);
+        Ok(())
+    }
+
+    /// `reportdamage <Damaged> <Instigator> [amount=] [loc=] [hit=] [tag=]` and
+    /// `reporttouch <Receiver> <Other> [loc=]`.
+    fn report_sense_event(
+        &mut self,
+        command: &str,
+        first: &str,
+        second: &str,
+        args: &Args,
+    ) -> Result<(), String> {
+        let (a, b) = (self.find(first)?, self.find(second)?);
+        let mut amount = 1.0;
+        let mut location = self.world.location(b);
+        let mut tag = String::new();
+        let damage = command == "reportdamage";
+        for &(k, v) in &args.pairs {
+            match k {
+                "loc" => location = vec3(k, v)?,
+                "amount" if damage => amount = number(k, v)?,
+                // The hit location is recorded by Unreal but senses nothing more.
+                "hit" if damage => {
+                    vec3(k, v)?;
+                }
+                "tag" if damage => tag = v.to_string(),
+                _ => return Err(format!("{command}: unknown option '{k}'")),
             }
-            None => {
-                let mut p = AIPerceptionComponent::default();
-                p.sight = sight;
-                p.hearing = hearing;
-                self.world.add_component(id, p);
-            }
+        }
+        if damage {
+            crate::perception::report_damage_event(&mut self.world, a, b, amount, location, &tag);
+        } else {
+            crate::perception::report_touch_event(&mut self.world, a, b, location);
         }
         Ok(())
     }

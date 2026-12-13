@@ -1,0 +1,40 @@
+# Probe: how Unreal spreads sight traces over frames. Two guards look along +x
+# at eighteen targets in view at distances from 150 to 1900 cm, drifting
+# slowly sideways so that every successful trace moves the stimulus (the
+# recorder logs each as "sighttrace"); three more stand behind the guards and
+# two beyond the sight radius. Halfway, a screen drops between them.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block
+spawn Actor Screen loc=-2000,0,150 box=20,1500,150 collision=block
+spawn Pawn G1 loc=0,-100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn G2 loc=0,100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn T1 loc=123,-86,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T2 loc=235,-86,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T3 loc=349,-31,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T4 loc=443,78,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T5 loc=498,232,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T6 loc=498,418,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T7 loc=614,-430,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T8 loc=799,-291,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T9 loc=946,-83,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T10 loc=1034,182,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T11 loc=1042,486,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T12 loc=958,803,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T13 loc=1106,-774,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T14 loc=1363,-496,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T15 loc=1544,-135,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T16 loc=1625,287,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T17 loc=1586,740,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T18 loc=1417,1189,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T19 loc=-500,-300,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T20 loc=-600,0,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T21 loc=-500,300,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T22 loc=2300,-300,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+spawn Pawn T23 loc=2400,300,90.15 capsule=34,88 collision=block walk=0,1 MaxWalkSpeed=3
+perception G1 sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60
+perception G2 sight SightRadius=2000 LoseSightRadius=2200 PeripheralVisionAngleDegrees=60
+run 90
+move Screen 2200,0,0
+run 60
+move Screen 0,0,1000
+run 60

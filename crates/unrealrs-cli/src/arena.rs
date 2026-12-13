@@ -764,6 +764,7 @@ impl Behavior for ArenaEnemy {
         perception.hearing = Some(HearingConfig {
             hearing_range: self.hearing_range,
             max_age: 0.0,
+            ..HearingConfig::default()
         });
         world.add_component(me, perception);
         match world.ai.tree(&self.tree) {
@@ -850,7 +851,8 @@ impl Behavior for ArenaEnemy {
                     set_tag(world, me, ALERTED, true);
                 }
             }
-            (Sense::Hearing, false) => {}
+            // The arena's enemies have no damage or touch senses.
+            (Sense::Hearing, false) | (Sense::Damage, _) | (Sense::Touch, _) => {}
         }
     }
 
