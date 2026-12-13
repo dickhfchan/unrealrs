@@ -10,8 +10,8 @@ spawn Pawn CStill15 loc=-5,-1800,52.15 capsule=20,50 collision=block walk=0,0
 spawn Pawn CDeep loc=10,-1600,52.15 capsule=20,50 collision=block walk=0,0
 spawn Pawn CInto loc=-15,-1400,52.15 capsule=20,50 collision=block walk=1,0
 spawn Pawn CAway loc=-15,-1200,52.15 capsule=20,50 collision=block walk=-1,0
-spawn Pawn CAlong loc=-15,-1000,52.15 capsule=20,50 collision=block walk=0,1
-spawn Pawn CDiag loc=-12,-800,52.15 capsule=20,50 collision=block walk=1,1
+spawn Pawn CAlong loc=-15,0,52.15 capsule=20,50 collision=block walk=0,1
+spawn Pawn CDiag loc=-12,1200,52.15 capsule=20,50 collision=block walk=1,1
 # Falling beside the wall, 5 cm into it.
 spawn Pawn CAir loc=-15,-600,300 capsule=20,50 collision=block walk=0,0
 # Teleported 10 cm into the wall at frame 30.
@@ -31,6 +31,9 @@ spawn Actor PDeep loc=15,-1000,1000 radius=10 collision=block vel=0,100,0 gravit
 spawn Actor PSlow loc=-5,-800,1000 radius=10 collision=block vel=0,10,0 gravity=0
 spawn Actor PTele loc=-100,-600,1000 radius=10 collision=block vel=0,100,0 gravity=0
 spawn Actor PBox loc=-15,-400,1000 box=20,20,20 collision=block vel=0,100,0 gravity=0
+# Bouncing balls 5 cm into the floor, at rest and thrown down into it.
+spawn Actor PFloor loc=-600,-2000,5 radius=10 collision=block bounce=0.5
+spawn Actor PFloorDown loc=-600,-1800,5 radius=10 collision=block vel=0,0,-200 bounce=0.5
 # Plain actors 5 cm into a third wall, moved with sweep at frame 10 and 40.
 spawn Actor Wall3 loc=100,0,2000 box=100,2500,100 collision=block
 spawn Actor MAway loc=-5,-2000,2000 box=10,10,10 collision=block
