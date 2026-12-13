@@ -1561,6 +1561,7 @@ impl World {
                     matches!(
                         kind,
                         "BeginOverlap" | "EndOverlap" | "Hit" | "MoveRequest" | "MoveCompleted"
+                        | "ConstraintBroken"
                     )
                 })
                 .map(|e| json_str(&e.message))

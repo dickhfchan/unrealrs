@@ -13,6 +13,7 @@
 use unrealrs_core::{Quat, Transform, Vector};
 
 use crate::collision::Shape;
+use crate::constraints;
 use crate::gameplay::ShapeComponent;
 use crate::world::{ActorId, Component, World};
 
@@ -171,17 +172,17 @@ impl RigidBodyComponent {
 }
 
 /// A body's state while the world's bodies are stepped together.
-struct Body {
-    id: ActorId,
-    rb: RigidBodyComponent,
+pub(crate) struct Body {
+    pub(crate) id: ActorId,
+    pub(crate) rb: RigidBodyComponent,
     /// The velocity after free flight, before any contact: what a bounce reflects.
     approach: Vector,
     /// Where it ends the step.
-    x: Vector,
+    pub(crate) x: Vector,
     /// Sphere radius: spheres turn on contact, other shapes do not.
     radius: Option<f64>,
     /// The rotation it starts the step with.
-    start_rotation: Quat,
+    pub(crate) start_rotation: Quat,
     /// The angular velocity (deg/s) friction gave it while it was pushed out:
     /// it turns by that in the same step.
     turned: Vector,
@@ -191,27 +192,30 @@ struct Body {
     /// boxes turn on contact through the contact points.
     inertia: Option<Vector>,
     /// The rotation it ends the step with, while contacts turn a box.
-    rotation: Quat,
+    pub(crate) rotation: Quat,
     /// How far contact points have pushed it this step (cm, and radians
     /// about each world axis): the push becomes velocity.
-    push_dx: Vector,
-    push_dth: Vector,
+    pub(crate) push_dx: Vector,
+    pub(crate) push_dth: Vector,
     /// Where it starts the step.
     x0: Vector,
     /// The rotation free flight gives it, where its contacts are found.
     pred_rotation: Quat,
     /// Asleep all through the step: it is left where it is.
     slept: bool,
+    /// Held by a joint: its velocity comes from how far it moved and turned
+    /// this step.
+    jointed: bool,
 }
 
 impl Body {
-    fn inv_mass(&self) -> f64 {
+    pub(crate) fn inv_mass(&self) -> f64 {
         1.0 / self.rb.mass
     }
 
     /// The inverse inertia applied to `v`, in world space: a box's from its
     /// axes, a sphere's 2/5 m r², nothing for other shapes.
-    fn inv_inertia(&self, v: Vector) -> Vector {
+    pub(crate) fn inv_inertia(&self, v: Vector) -> Vector {
         if let Some(i) = self.inertia {
             let local = self.rotation.inverse().rotate_vector(v);
             let local = Vector::new(local.x / i.x, local.y / i.y, local.z / i.z);
@@ -250,7 +254,7 @@ impl Body {
     }
 
     /// Changes its velocity by an impulse (kg cm/s) and its moment.
-    fn kick_by(&mut self, impulse: Vector, moment: Vector) {
+    pub(crate) fn kick_by(&mut self, impulse: Vector, moment: Vector) {
         self.rb.velocity = self.rb.velocity + impulse * self.inv_mass();
         let dw = self.inv_inertia(moment);
         self.rb.angular_velocity = self.rb.angular_velocity + dw * (1.0 / TO_RAD);
@@ -282,7 +286,7 @@ impl Body {
     }
 
     /// The velocity of the point at offset `r`.
-    fn velocity_at(&self, r: Vector) -> Vector {
+    pub(crate) fn velocity_at(&self, r: Vector) -> Vector {
         self.rb.velocity + (self.rb.angular_velocity * TO_RAD).cross(r)
     }
 }
@@ -339,6 +343,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     if dt <= 0.0 {
         return;
     }
+    let joints = constraints::joints(world);
     let mut bodies: Vec<Body> = Vec::new();
     for id in world.actor_ids() {
         if !world.has_begun(id) {
@@ -372,7 +377,32 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
                     m * (h.x * h.x + h.y * h.y),
                 ))
             }
+            Some(Shape::Sphere { radius }) => {
+                let s = world.world_transform(id).scale.x.abs();
+                Some(Vector::ONE * (0.4 * rb.mass * (radius * s).powi(2)))
+            }
             _ => None,
+        };
+        let reach = constraints::joint_reach(&joints, id);
+        let jointed = joints
+            .iter()
+            .any(|(_, c)| c.actor1 == Some(id) || c.actor2 == Some(id));
+        let inertia = if jointed {
+            let extent = match shape {
+                Some(Shape::Sphere { radius }) => radius * world.world_transform(id).scale.x.abs(),
+                Some(Shape::Box { half_extent }) => {
+                    let s = world.world_transform(id).scale;
+                    (half_extent.x * s.x.abs())
+                        .max(half_extent.y * s.y.abs())
+                        .max(half_extent.z * s.z.abs())
+                }
+                _ => 0.0,
+            };
+            inertia.map(|i| conditioned_inertia(i, rb.mass, reach, extent))
+        } else if radius.is_some() {
+            None
+        } else {
+            inertia
         };
         bodies.push(Body {
             id,
@@ -390,6 +420,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             x0: Vector::ZERO,
             pred_rotation: Quat::IDENTITY,
             slept: false,
+            jointed,
         });
     }
     for body in &mut bodies {
@@ -416,10 +447,18 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             if !bodies[i].rb.sleep.asleep {
                 continue;
             }
-            let touched = world
-                .contact_manifolds(bodies[i].id, CONTACT_REACH)
-                .iter()
-                .any(|(other, _)| bodies.iter().any(|b| b.id == *other && !b.rb.sleep.asleep));
+            let me = bodies[i].id;
+            let awake = |id: ActorId| bodies.iter().any(|b| b.id == id && !b.rb.sleep.asleep);
+            // Jointed bodies wake together.
+            let held = joints.iter().any(|(_, c)| {
+                (c.actor1 == Some(me) && c.actor2.is_some_and(awake))
+                    || (c.actor2 == Some(me) && c.actor1.is_some_and(awake))
+            });
+            let touched = held
+                || world
+                    .contact_manifolds(me, CONTACT_REACH)
+                    .iter()
+                    .any(|(other, _)| awake(*other));
             if touched {
                 bodies[i].rb.sleep.wake();
                 fly(world, &mut bodies[i], dt);
@@ -444,7 +483,9 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             if taken == RigidBodyComponent::MAX_CONTACTS {
                 break;
             }
-            if done.contains(&(me.min(other), me.max(other))) {
+            if done.contains(&(me.min(other), me.max(other)))
+                || constraints::collision_disabled(&joints, me, other)
+            {
                 continue;
             }
             done.push((me.min(other), me.max(other)));
@@ -457,13 +498,43 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     for body in &mut bodies {
         body.slept = body.rb.sleep.asleep;
     }
+    let mut solves = constraints::prepare(world, &joints, &bodies);
+    solves.retain(|j| {
+        let (a, b) = j.bodies();
+        !bodies[a].slept || b.is_some_and(|b| !bodies[b].slept)
+    });
+    // Joints are solved in the same position iterations as contacts, after
+    // them, and a breakable joint is checked after each.
     for _ in 0..POSITION_ITERATIONS {
         for contact in &mut manifolds {
             position_pass(&mut bodies, contact, dt);
         }
+        for joint in &mut solves {
+            constraints::drive(&mut bodies, joint, dt);
+            constraints::solve_position(&mut bodies, joint);
+            constraints::check_break(joint, dt);
+        }
     }
     // The pushes become velocity.
     for body in &mut bodies {
+        if body.jointed && !body.slept {
+            // How far it moved and turned (UE 5.8.4, `joint_pendulum.ues`:
+            // a pendulum keeps its swing as a turn taken as 2 sin(θ/2)).
+            body.rb.velocity = (body.x - body.x0) * (1.0 / dt);
+            let q = body.rotation * body.start_rotation.inverse();
+            let q = if q.w < 0.0 {
+                Quat {
+                    x: -q.x,
+                    y: -q.y,
+                    z: -q.z,
+                    w: -q.w,
+                }
+            } else {
+                q
+            };
+            body.rb.angular_velocity = Vector::new(q.x, q.y, q.z) * (2.0 / (dt * TO_RAD));
+            continue;
+        }
         if body.push_dx != Vector::ZERO || body.push_dth != Vector::ZERO {
             body.rb.velocity = body.rb.velocity + body.push_dx * (1.0 / dt);
             body.rb.angular_velocity =
@@ -477,11 +548,28 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             solve_velocities(&mut bodies, contact, pass);
             velocity_friction(&mut bodies, contact, dt);
         }
+        if pass < constraints::VELOCITY_PASSES {
+            for joint in &mut solves {
+                constraints::solve_velocity(&mut bodies, joint);
+            }
+        }
+    }
+    for joint in &mut solves {
+        constraints::project(&mut bodies, joint);
     }
     for contact in &mut manifolds {
         bounce_friction(&mut bodies, contact);
     }
-    fall_asleep(&mut bodies, &manifolds, dt);
+    let held: Vec<(usize, usize)> = solves
+        .iter()
+        .filter(|j| !j.broke)
+        .filter_map(|j| match j.bodies() {
+            (a, Some(b)) => Some((a, b)),
+            _ => None,
+        })
+        .collect();
+    fall_asleep(&mut bodies, &manifolds, &held, dt);
+    constraints::finish(world, &solves);
     for body in bodies {
         if body.slept {
             if let Some(rb) = world.component_mut::<RigidBodyComponent>(body.id) {
@@ -514,6 +602,28 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
 }
 
+/// Inertia conditioning, as UE 5.8.4 applies it to a small jointed body:
+/// each principal moment is raised to at least 0.4 m max(d, e) max(d, 20)
+/// (kg cm²), for its farthest joint d cm from its centre and its own largest
+/// half extent e; a body whose moments already reach 0.4 m 20² is left as it
+/// is.
+///
+/// Fitted to `joint_inertia.ues` (the first frame's fall of a body hung
+/// level from one joint shows its moment about the hinge line): 10 cm
+/// spheres and 20 cm boxes of several proportions held 12-100 cm from the
+/// joint turn as if their moment were 0.4 m d² from 20 cm out (a ball as wide
+/// as the joint is far) and 0.4 m · 20 · max(d, 10) nearer in; a 100 × 100 ×
+/// 10 plate and a 30 cm ball keep their own moments however far the joint.
+fn conditioned_inertia(i: Vector, mass: f64, reach: f64, extent: f64) -> Vector {
+    const DISTANCE: f64 = 20.0;
+    const RATIO: f64 = 0.4;
+    if i.x.max(i.y).max(i.z) >= RATIO * mass * DISTANCE * DISTANCE {
+        return i;
+    }
+    let least = RATIO * mass * reach.max(extent) * reach.max(DISTANCE);
+    Vector::new(i.x.max(least), i.y.max(least), i.z.max(least))
+}
+
 /// Free flight: gravity, then damping on the new velocity, then the move at
 /// that velocity (UE 5.8.4, `rigid_drop.ues`: a body falls g dt² (1 - c dt)
 /// the first frame and its speed keeps a factor 1 - c dt a frame for
@@ -544,7 +654,12 @@ fn fly(world: &mut World, body: &mut Body, dt: f64) {
 
 /// Counts how still each body was this step, and puts to sleep every group
 /// of touching bodies that have all been still long enough.
-fn fall_asleep(bodies: &mut [Body], manifolds: &[ManifoldContact], dt: f64) {
+fn fall_asleep(
+    bodies: &mut [Body],
+    manifolds: &[ManifoldContact],
+    held: &[(usize, usize)],
+    dt: f64,
+) {
     for body in bodies.iter_mut() {
         if body.rb.sleep.asleep {
             continue;
@@ -569,6 +684,11 @@ fn fall_asleep(bodies: &mut [Body], manifolds: &[ManifoldContact], dt: f64) {
             let (ra, rb) = (root(&mut group, c.a), root(&mut group, b));
             group[ra] = rb;
         }
+    }
+    // Jointed bodies too.
+    for &(a, b) in held {
+        let (ra, rb) = (root(&mut group, a), root(&mut group, b));
+        group[ra] = rb;
     }
     let roots: Vec<usize> = (0..bodies.len()).map(|i| root(&mut group, i)).collect();
     for i in 0..bodies.len() {
@@ -1138,7 +1258,7 @@ fn bounce_friction(bodies: &mut [Body], c: &mut ManifoldContact) {
         let d = total - p.jt;
         p.jt = total;
         // A box turns through part of its height above the point.
-        let lever = if bodies[c.a].inertia.is_some() {
+        let lever = if bodies[c.a].inertia.is_some() && bodies[c.a].radius.is_none() {
             ra - c.n * (ra.dot(c.n) * (1.0 - BOUNCE_FRICTION_LEVER))
         } else {
             ra

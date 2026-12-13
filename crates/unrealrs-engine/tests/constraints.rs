@@ -1,0 +1,183 @@
+//! Physics constraints (joints), checked against numbers measured in UE 5.8.4
+//! (`conformance/unreal/probes/joint_*.ues`).
+
+use unrealrs_core::Vector;
+use unrealrs_engine::script::Session;
+use unrealrs_engine::*;
+
+fn scene(lines: &str) -> Session {
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(&format!("set kill_z=-100000\n{lines}"));
+    assert_eq!(err, None);
+    s
+}
+
+fn loc(s: &Session, name: &str) -> Vector {
+    s.world.location(s.world.find_actor(name).unwrap())
+}
+
+fn rot(s: &Session, name: &str) -> unrealrs_core::Rotator {
+    let id = s.world.find_actor(name).unwrap();
+    s.world.world_transform(id).rotation.rotator()
+}
+
+fn near(v: Vector, x: f64, y: f64, z: f64, tol: f64) -> bool {
+    (v.x - x).abs() < tol && (v.y - y).abs() < tol && (v.z - z).abs() < tol
+}
+
+const BALL: &str = "spawn Actor S loc=-6000,-6000,3000 radius=10 collision=block physics=true";
+
+#[test]
+fn a_ball_on_a_socket_swings_as_a_pendulum() {
+    // joint_pendulum.ues `S`: a 10 cm ball 100 cm from a world socket.
+    let mut s = scene(&format!(
+        "{BALL}\nspawn PhysicsConstraint J loc=-6100,-6000,3000 actor1=S \
+         swing1=free swing2=free twist=free"
+    ));
+    s.exec_line("run 1").unwrap();
+    assert!(
+        near(loc(&s, "S"), -6000.0002, -6000.0, 2999.8056, 0.001),
+        "{:?}",
+        loc(&s, "S")
+    );
+    s.exec_line("run 29").unwrap();
+    // UE 5.8.4 frame 30: (-6035.6234, -6000, 2923.4754), pitch -49.928.
+    let p = loc(&s, "S");
+    assert!(near(p, -6035.6234, -6000.0, 2923.4754, 0.1), "{p:?}");
+    let anchor = Vector::new(-6100.0, -6000.0, 3000.0);
+    assert!(((p - anchor).size() - 100.0).abs() < 0.01);
+}
+
+#[test]
+fn a_hinge_turns_only_about_its_free_motion() {
+    // Swing1 is about the frame's z, swing2 about its y, twist about its x:
+    // a ball held along x falls only with swing2 free.
+    let run = |motions: &str| {
+        let mut s = scene(&format!(
+            "{BALL}\nspawn PhysicsConstraint J loc=-6100,-6000,3000 actor1=S {motions}"
+        ));
+        s.exec_line("run 30").unwrap();
+        loc(&s, "S").z
+    };
+    assert!((run("swing1=free swing2=locked twist=locked") - 2999.9802).abs() < 0.01);
+    assert!((run("swing1=locked swing2=locked twist=free") - 2999.9802).abs() < 0.01);
+    assert!((run("swing1=locked swing2=free twist=locked") - 2923.4754).abs() < 0.1);
+}
+
+#[test]
+fn a_swing_limit_stops_the_ball_dead() {
+    // joint_pendulum.ues `L1`: limits of 30 degrees; UE stops at 30.04.
+    let mut s = scene(&format!(
+        "{BALL}\nspawn PhysicsConstraint J loc=-6100,-6000,3000 actor1=S \
+         swing1=limited swing1limit=30 swing2=limited swing2limit=30 twist=locked"
+    ));
+    s.exec_line("run 30").unwrap();
+    assert!(
+        (rot(&s, "S").pitch + 30.037).abs() < 0.05,
+        "{:?}",
+        rot(&s, "S")
+    );
+    s.exec_line("run 30").unwrap();
+    assert!(
+        (rot(&s, "S").pitch + 30.0).abs() < 0.1,
+        "{:?}",
+        rot(&s, "S")
+    );
+}
+
+#[test]
+fn a_fixed_pair_falls_and_lands_together() {
+    // joint_fixed.ues `Drop`: two 20 cm boxes 30 cm apart, every motion locked.
+    let mut s = scene(
+        "spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block\n\
+         spawn Actor A loc=-6000,-6000,60 box=10,10,10 collision=block physics=true\n\
+         spawn Actor B loc=-5970,-6000,60 box=10,10,10 collision=block physics=true\n\
+         spawn PhysicsConstraint J loc=-5985,-6000,60 actor1=A actor2=B \
+         swing1=locked swing2=locked twist=locked",
+    );
+    s.exec_line("run 15").unwrap();
+    assert!(near(loc(&s, "A"), -6000.0, -6000.0, 27.3642, 0.001));
+    assert!(near(loc(&s, "B"), -5970.0, -6000.0, 27.3642, 0.001));
+    s.exec_line("run 45").unwrap();
+    let (a, b) = (loc(&s, "A"), loc(&s, "B"));
+    assert!((a.z - 10.0).abs() < 0.01 && (b.z - 10.0).abs() < 0.01);
+    assert!(((b - a).size() - 30.0).abs() < 0.01);
+}
+
+#[test]
+fn a_joint_breaks_when_its_force_passes_the_threshold() {
+    // joint_break.ues: a ball of 2871 kg cm/s² weight hung on a 50 cm rod.
+    // A 1000 threshold breaks in frame 1, a 100000 one holds.
+    let hang = |threshold: &str| {
+        let mut s = scene(&format!(
+            "spawn Actor S loc=-6000,-6000,2950 radius=10 collision=block physics=true\n\
+             spawn PhysicsConstraint J loc=-6000,-6000,3000 actor1=S \
+             swing1=free swing2=free twist=free linearbreak={threshold}"
+        ));
+        s.exec_line("run 30").unwrap();
+        let broke: Vec<u64> = s
+            .world
+            .events
+            .iter()
+            .filter(|e| e.message == "ConstraintBroken J")
+            .map(|e| e.frame)
+            .collect();
+        (loc(&s, "S").z, broke)
+    };
+    let (z, broke) = hang("1000");
+    assert!((z - 2831.787).abs() < 0.001, "{z}");
+    assert_eq!(broke.len(), 1);
+    let (z, broke) = hang("100000");
+    assert!((z - 2950.0).abs() < 0.001, "{z}");
+    assert!(broke.is_empty());
+}
+
+#[test]
+fn a_velocity_drive_turns_a_hinge_toward_its_target_speed() {
+    // joint_drive.ues `Vel10`: 0.5 rev/s, damping 10; UE frame 1 turns 0.200
+    // degrees, frame 20 28.511.
+    let mut s = scene(
+        "spawn Actor V loc=-5970,-6000,3000 box=20,5,5 collision=block physics=true\n\
+         spawn PhysicsConstraint J loc=-6000,-6000,3000 rot=90,0,0 actor1=V \
+         swing1=locked swing2=locked twist=free angveltarget=0.5,0,0 angdrive=0,10,0",
+    );
+    s.exec_line("run 1").unwrap();
+    assert!(
+        (rot(&s, "V").yaw - 0.200).abs() < 0.002,
+        "{:?}",
+        rot(&s, "V")
+    );
+    s.exec_line("run 19").unwrap();
+    assert!(
+        (rot(&s, "V").yaw - 28.511).abs() < 0.05,
+        "{:?}",
+        rot(&s, "V")
+    );
+}
+
+#[test]
+fn constraint_settings_are_validated() {
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(&format!(
+        "{BALL}\nspawn PhysicsConstraint J actor1=S swing1=wobbly"
+    ));
+    assert!(err.is_some());
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(&format!(
+        "{BALL}\nspawn PhysicsConstraint J actor1=S bogus=1"
+    ));
+    assert!(err.is_some());
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script("spawn PhysicsConstraint J loc=0,0,0");
+    assert!(err.is_some(), "actor1 is required");
+    let mut s = Session::new(World::new);
+    let (_, err) = s.run_script(&format!(
+        "{BALL}\nspawn PhysicsConstraint J actor1=S disablecollision=true linearbreak=300"
+    ));
+    assert_eq!(err, None);
+    let id = s.world.find_actor("J").unwrap();
+    let c = s.world.component::<PhysicsConstraintComponent>(id).unwrap();
+    assert!(c.disable_collision);
+    assert_eq!(c.linear_break, Some(300.0));
+    assert_eq!(c.swing1, ConstraintMotion::Free);
+}

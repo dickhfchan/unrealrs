@@ -9,6 +9,7 @@
 
 pub mod ai;
 mod collision;
+mod constraints;
 mod gameplay;
 pub mod nav;
 mod physics;
@@ -17,6 +18,7 @@ mod world;
 
 pub use ai::{AIControllerComponent, MoveGoal, MoveRequest, MoveRequestResult, MoveResult};
 pub use collision::{CollisionResponse, Shape};
+pub use constraints::{ConstraintMotion, PhysicsConstraintComponent};
 pub use gameplay::{
     CharacterMovementComponent, GameModeBase, PhysicsVolume, PlayerController,
     ProjectileMovementComponent, RotatingMovementComponent, ShapeComponent,

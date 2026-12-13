@@ -70,6 +70,13 @@ macro. The release binary is about 0.5 MB.
   contact's friction a step is capped by friction × its normal impulse, shared between the push and
   the velocity solve; settled bodies fall asleep until something touches them. Measured in UE 5.8.4
   (`conformance/unreal/probes/rigid_*.ues`).
+- Physics constraints between bodies or a body and the world (`spawn PhysicsConstraint <Name>
+  actor1= [actor2=] ...`, `PhysicsConstraintComponent`): each linear axis and the twist and two
+  swings free, limited or locked (fixed joints, hinges, ball-and-sockets with swing and twist
+  limits, linear limits and rails); breakable joints that log `ConstraintBroken <Name>`; disabled
+  collision between the two bodies; angular velocity and orientation drives. Solved in the contact
+  iterations, with Unreal's inertia conditioning and projection, as measured in UE 5.8.4
+  (`conformance/unreal/probes/joint_*.ues`).
 - Begin/end overlap events between any shape pair, and hit events for blocked moves, reported in
   the frames UE 5.8.4 reports them (`conformance/unreal/probes/events.ues`).
 - `line_trace`, `sweep_sphere` and `sweep_shape` (any shape) against blocking shapes, returning time,

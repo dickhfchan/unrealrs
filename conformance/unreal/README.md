@@ -51,6 +51,18 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
   characters in them: a character spawned before the volume it stands in reads an immersion of 0 on
   its first frame. The recorder logs each character's movement mode and physics volume whenever
   its mode changes.
+- `spawn PhysicsConstraint <Name> actor1=<Name> [actor2=<Name>] [loc=] [rot=] [x|y|z=free|limited|locked]
+  [limit=] [swing1|swing2|twist=free|limited|locked] [swing1limit=] [swing2limit=] [twistlimit=]
+  [linearbreak=] [angularbreak=] [disablecollision=true] [projection=false] [angveltarget=x,y,z]
+  [orienttarget=pitch,yaw,roll] [angdrive=spring,damping,forcelimit] [drivemode=slerp|twistswing|twist|swing]`
+  spawns an actor whose root is a stock `UPhysicsConstraintComponent` at `loc`/`rot`, sets those
+  (`SetLinearXLimit`, `SetAngularSwing1Limit`, `SetLinearBreakable`, `SetAngularVelocityTarget`,
+  `SetAngularDriveParams`, ...; limits in cm and degrees, break thresholds in kg cm/s² and
+  kg cm²/s²) and then calls `SetConstrainedComponents` on the two actors' root shapes (no
+  `actor2`: the world). The defaults are the component's: linear locked, angular free, limits 45°.
+  The recorder logs the stock profile it starts from, every frame's `GetConstraintForce`
+  (`jointforce`), and adds `"ConstraintBroken <Name>"` to the frame's events when `IsBroken()`
+  first turns true. unrealrs reads the same keys.
 - `input <Name> walk=x,y[,z] jump=true crouch=true|false` maps to `AddMovementInput` (z matters
   only while swimming or flying), `Jump` and
   `Crouch`/`UnCrouch` (characters are spawned with `bCanCrouch`); `CrouchedHalfHeight=` calls
@@ -259,6 +271,20 @@ last segment at the speed that lands on the goal. The character turns its veloci
 by ground friction, then accelerates toward it by at most `MaxAcceleration`, capped at the requested
 speed.
 
+### Joints
+
+Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` far below).
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `joint_pendulum.ues` | balls and a box on a 100 cm ball-and-socket to the world; hinges with one angular motion free; swing limits of 30°; a 100 cm linear limit (rope); a free and a limited linear axis (rail, stop); a cone limit thrown sideways; everything locked | a hung ball starts to fall at 5/7 g whatever its mass or shape (inertia conditioning); twist is about the frame's x, swing1 about z, swing2 about y; a limit stops the swing dead at 30.04° and a linear limit at exactly 50 cm (no spring from the default soft limit); each swing is limited on its own, not by an elliptical cone (swing1 held at 29.94° while swing2 reached 30.6) |
+| `joint_chain.ues` | chains of 4 boxes lying flat, 3 balls and 5 hanging boxes (the last thrown at 400 cm/s), collision between links disabled | the first hanging link stays exactly 15 cm below the world joint (2985.0000): projection takes the error left out of the child |
+| `joint_door.ues` | a door hinged at its edge, with and without a 45° limit, hit by a ball; a see-saw plank; a trapdoor with a 60° limit | doors swing and stop at their limit; bodies as large as the door or trapdoor keep their own inertia |
+| `joint_fixed.ues` | pairs on fixed joints dropped flat and tilted onto a floor, flying spinning, and of very different mass | a fixed pair falls and lands as one; landing tilted it gives a little at the impact frame |
+| `joint_break.ues` | a ball hung 50 cm below the world (weight 2871 kg cm/s²) with linear break thresholds 1000–100000; a ball thrown at 500 cm/s round the joint with 10000–40000; a box on a locked joint with angular thresholds 1e4–1e8 | a joint breaks when the positional impulse it applied this step, over dt², passes the threshold; it is checked after each position iteration (`LV10k` after the first, `A4` after the second, `A5` the third) and the body keeps where that iteration left it; `ConstraintBroken` comes in frame 1 |
+| `joint_inertia.ues` | boxes of 20×10×10, 10×10×20, 20 cm cubes, 10 cm balls, a 100×100×10 plate and a 30 cm ball, hung level 6–120 cm from a joint | a body with every moment below 0.4 m 20² is given at least 0.4 m max(d, e) max(d, 20) about each axis (d the joint's distance, e its largest half extent); larger bodies keep their own |
+| `joint_drive.ues` | a box on a vertical hinge driven to 0.5 rev/s with damping 1, 10, 100; driven to 90° of twist with spring 100 and 1000, damping 10 | in acceleration mode the drive is a soft constraint in the position iterations, 1.5 times as strong as on a unit angular mass; with only an orientation target the damping has no effect |
+
 ## Results against UE 5.8.4
 
 Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.ues`:
@@ -342,6 +368,13 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/nav_ramp.ues` | 11.1 cm | 1 (`Side`: one corner differs, the path up to 10.5 cm from Unreal's, open difference 9); `Up` and `S` match |
 | `probes/nav_unreachable.ues` | 37.4 cm | 1 (`Climb`, `Part`, `Pen`: paths 18, 9 and 5 cm from Unreal's, open difference 9); `Climb` misses the hits Unreal's makes grazing the slope |
 | `probes/nav_lwall.ues` | 975 cm | 1 (`P` goes round the other end of the L, open difference 9); `Q` matches |
+| `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
+| `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
+| `probes/joint_door.ues` | 35.7 cm | `SawBall` 35.7, `DoorBall` 20.0, `Door` 9.9 (after the ball hits: open difference 10); `Trap` 0.13 |
+| `probes/joint_fixed.ues` | 6.72 cm | `Tilt` 6.7 (landing tilted), `Fly` 1.8, `Drop` 1.3 |
+| `probes/joint_break.ues` | 6.87 cm | `LV40k` 6.9 (looping the loop, drifting from frame 1); every other lane under 0.01 cm; every `ConstraintBroken` in its frame |
+| `probes/joint_inertia.ues` | 1.77 cm | the plate 120 cm out by frame 60; small bodies 0.23 or less |
+| `probes/joint_drive.ues` | 4.68 cm | `Ori100` 4.7, `Ori1000` 2.5; velocity drives 0.64 or less |
 
 `walk.ues` and `lob.ues` now match frame for frame. Where a blocked move stops (below) accounted for
 the Hero creeping up to the wall and sliding along it, and for the ball's bounces and slide. Jumping
@@ -555,3 +588,17 @@ Open differences:
    a few cm off Unreal's in z; walks are not affected. `nav_actor_goal` `S3`: in the frame after the
    order Unreal still faces where the drone started, a frame later than unrealrs, probably from the
    recorder restarting the drone's movement after the build; 1.96 cm at most.
+10. **Joints.** Pendulums, hinges, limits, chains, fixed pairs, breaking and drives follow Unreal
+   to a few centimetres (above). Left open:
+   - a ball or body hitting a jointed body: the see-saw plank turns faster after the ball lands
+     on it (1.75 against 1.53 °/frame) and the door after the ball's hit, so the ball goes
+     elsewhere (`joint_door.ues`);
+   - a fixed pair landing tilted gives a little at the impact frame in Unreal, not in unrealrs
+     (`joint_fixed.ues` `Tilt`);
+   - the rope (a limited linear distance) and the cone drift by a few centimetres after the
+     limit is first hit (`joint_pendulum.ues` `Rope`, `Cone`), and a ball thrown round its joint
+     at 500 cm/s drifts (`joint_break.ues` `LV40k`): Unreal's first frame also looks less
+     converged (0.1 cm off its anchor);
+   - the inertia conditioning threshold (where bodies stop being conditioned) is bracketed only
+     by 0.4 m 20²; the drive gain of 1.5 is fitted, not explained; linear drives, motors on
+     linear axes, soft limits with their stiffness, and `parentdominates` are not modelled.

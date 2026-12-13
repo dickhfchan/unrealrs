@@ -36,6 +36,16 @@ One command per line; # starts a comment.
     attach <Child> <Parent>
     spawn ... physics=true [vel=x,y,z] [angvel=x,y,z] [mass=kg] [friction=] [restitution=]
           [damping=] [angdamping=]   a simulated rigid body on its shape (collision=block)
+    spawn PhysicsConstraint <Name> actor1=<Name> [actor2=<Name>] [loc=] [rot=]
+          [x=|y=|z=locked|limited|free] [limit=<cm>]      linear, default locked
+          [swing1=|swing2=|twist=free|limited|locked]     angular, default free
+          [swing1limit=|swing2limit=|twistlimit=<deg>]    default 45
+          [linearbreak=<kg cm/s2>] [angularbreak=<kg cm2/s2>] [disablecollision=true]
+          [projection=false] [angveltarget=x,y,z <rev/s>] [orienttarget=p,y,r]
+          [angdrive=spring,damping,forcelimit] [drivemode=slerp|twistswing|twist|swing]
+                         a joint between two bodies, or one and the world; its frame
+                         (twist about x, swing1 about z, swing2 about y) is fixed to
+                         each body where they are now
     add <Actor> <Name> radius=|box=|capsule=|convex= [loc=] [rot=] [scale=] [collision=]
           [parent=<Name>]       another shape on the actor, relative to the actor or
                                 to its shape <Name>; recorded as <Actor>.<Name>
@@ -430,6 +440,9 @@ impl Session {
 
     /// Validates every argument before spawning, so a bad line leaves no half-built actor.
     fn spawn(&mut self, class: &str, name: Option<&str>, args: &Args) -> Result<(), String> {
+        if class.eq_ignore_ascii_case("PhysicsConstraint") {
+            return self.spawn_constraint(name, args);
+        }
         let mut transform = Transform::IDENTITY;
         let mut shape: Option<ShapeComponent> = None;
         let mut response = None;
@@ -632,6 +645,22 @@ impl Session {
             }
         }
         crate::ai::move_to(&mut self.world, id, request)?;
+        Ok(())
+    }
+
+    /// `spawn PhysicsConstraint`: an actor holding a joint, at `loc`/`rot`.
+    fn spawn_constraint(&mut self, name: Option<&str>, args: &Args) -> Result<(), String> {
+        let mut transform = Transform::IDENTITY;
+        for &(k, v) in &args.pairs {
+            transform_arg(&mut transform, k, v)?;
+        }
+        let mut joint = crate::constraints::PhysicsConstraintComponent::default();
+        let (a1, a2) = crate::constraints::parse_settings(&mut joint, &args.pairs)?;
+        let a1 = self.find(a1.ok_or("PhysicsConstraint: needs actor1=")?)?;
+        let a2 = a2.map(|n| self.find(n)).transpose()?;
+        joint.set_constrained(&self.world, transform, a1, a2);
+        let id = self.world.spawn("Actor", transform, name)?;
+        self.world.add_component(id, joint);
         Ok(())
     }
 
