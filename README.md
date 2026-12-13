@@ -532,8 +532,8 @@ not "a drop-in replacement for Unreal".
   lost can differ from UE 5.8.4's by a frame or a few (`probes/ai_sight_many.ues`,
   `ai_sight_slicing.ues` in the conformance results); Unreal's time budget per tick
   (`MaxTimeSlicePerTick`) and asynchronous traces are not modelled. A target that turns friendly or
-  neutral to a listener that may not detect it stays sensed, without a `Lost`, as in UE 5.8.4. There are no `BTTask_SetKeyValue`-style key-to-key operations, EQS, or
-  prediction and team senses.
+  neutral to a listener that may not detect it stays sensed, without a `Lost`, as in UE 5.8.4.
+  There are no `BTTask_SetKeyValue`-style key-to-key operations, EQS, or prediction and team senses.
 - Gameplay Ability System: magnitudes are plain numbers (no scalable floats, curve tables, levels,
   set-by-caller, attribute-based or custom calculations, no executions); attributes are `f64` where
   Unreal keeps `float` (values are compared to three decimals); no prediction or replication,
