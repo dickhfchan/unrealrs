@@ -54,11 +54,13 @@ probe/moving_base2	0.0064	0
 probe/moving_spin	0.0001	0
 probe/nav_actor_goal	1.9554	0
 probe/nav_actor	0.0001	0
+probe/nav_areas	0.0002	0
 probe/nav_blocked	0.0000	0
 probe/nav_bounds	0.0001	0
 probe/nav_box	0.0038	1
 probe/nav_concave	0.0730	5
 probe/nav_corridor	0.0001	0
+probe/nav_filters	0.0001	0
 probe/nav_holes	0.0003	0
 probe/nav_lwall	0.0002	0
 probe/nav_obstacles	0.0001	0

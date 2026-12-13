@@ -154,6 +154,20 @@ impl AreaCosts {
     pub fn entering(&self, a: usize) -> f64 {
         self.entering.get(a).copied().unwrap_or(0.0)
     }
+    /// The lowest travel cost of any area a path may cross (which scales the
+    /// search's estimate of the cost still to come; fitted to UE 5.8.4,
+    /// `nav_areas.ues`: a path takes a lane costing half as much that a
+    /// search estimating at full cost would miss).
+    pub fn lowest_travel(&self) -> f64 {
+        self.travel
+            .iter()
+            .zip(&self.passable)
+            .filter(|&(_, &p)| p)
+            .map(|(&t, _)| t)
+            .fold(f64::INFINITY, f64::min)
+            .min(1.0)
+    }
+
     /// Whether a path may cross area `a`.
     pub fn passable(&self, a: usize) -> bool {
         self.passable.get(a).copied().unwrap_or(true)
@@ -236,6 +250,15 @@ impl NavModifier {
             footprint: plan_hull(&points),
             ..self.clone()
         }
+    }
+
+    /// Whether every side of the footprint runs along X or Y.
+    pub fn axis_aligned(&self) -> bool {
+        let n = self.footprint.len();
+        (0..n).all(|k| {
+            let (a, b) = (self.footprint[k], self.footprint[(k + 1) % n]);
+            (a.x - b.x).abs() < 1e-6 || (a.y - b.y).abs() < 1e-6
+        })
     }
 
     /// Whether `(x, y)` is strictly inside the footprint.
@@ -657,4 +680,68 @@ pub(crate) fn obstacle_props(
     };
     world.add_component(id, NavObstacleComponent { area });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(half: f64) -> NavModifier {
+        let p = |x, y| Vector::new(x, y, 0.0);
+        NavModifier::from_points(
+            DEFAULT_AREA,
+            &[
+                p(-half, -half),
+                p(half, -half),
+                p(half, half),
+                p(-half, half),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_grown_square_keeps_its_corners_square() {
+        let m = square(150.0).grown(34.0);
+        assert!(m.axis_aligned());
+        for p in &m.footprint {
+            assert!((p.x.abs() - 184.0).abs() < 1e-9 && (p.y.abs() - 184.0).abs() < 1e-9);
+        }
+        assert!(m.strictly_covers(183.0, -183.0));
+        assert!(!m.strictly_covers(184.0, 0.0));
+    }
+
+    #[test]
+    fn a_turned_footprint_is_not_axis_aligned() {
+        let p = |x, y| Vector::new(x, y, 0.0);
+        let m = NavModifier::from_points(
+            DEFAULT_AREA,
+            &[p(0.0, -10.0), p(10.0, 0.0), p(0.0, 10.0), p(-10.0, 0.0)],
+        );
+        assert!(!m.axis_aligned());
+        let sq = m.squared(1.0);
+        assert_eq!(sq.footprint.len(), 8);
+        assert!(sq.strictly_covers(10.5, 0.5));
+    }
+
+    #[test]
+    fn the_search_estimate_scales_with_the_cheapest_passable_area() {
+        let mut defs = NavDefinitions::default();
+        defs.areas.push(NavArea {
+            name: "Cheap".into(),
+            default_cost: 0.25,
+            entering_cost: 0.0,
+            flags: 1,
+            null: false,
+        });
+        let cheap = defs.areas.len() - 1;
+        assert_eq!(AreaCosts::new(&defs.areas, None).lowest_travel(), 0.25);
+        let filter = NavQueryFilter {
+            excluded: vec![cheap],
+            ..NavQueryFilter::default()
+        };
+        assert_eq!(
+            AreaCosts::new(&defs.areas, Some(&filter)).lowest_travel(),
+            1.0
+        );
+    }
 }

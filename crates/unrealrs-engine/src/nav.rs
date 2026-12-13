@@ -773,16 +773,18 @@ fn mark_areas(
     }
     let (cs, ch) = (settings.cell_size, settings.cell_height);
     for m in modifiers {
-        // A dynamic obstacle marks as far round it as the agent's radius
-        // (UE 5.8.4: a 150 cm box marks to 184 cm, `nav_obstacles.ues`).
-        let m = if m.obstacle {
-            m.grown(settings.agent_radius)
+        // A modifier marks as far round it as the agent's radius (UE 5.8.4:
+        // a 150 cm obstacle box marks to 184 cm, `nav_obstacles.ues`, and a
+        // 300 cm modifier volume to 334 cm, `nav_areas.ues`).
+        let m = m.grown(settings.agent_radius);
+        // An axis-aligned footprint marks every cell it overlaps, which is
+        // where the cell's centre is inside it grown by half a cell; a turned
+        // one only the cells whose centres are inside (fitted to `nav_areas.ues`).
+        let cells = if m.axis_aligned() {
+            m.squared(cs * 0.5)
         } else {
             m.clone()
         };
-        // A cell overlaps the footprint where its centre is strictly inside
-        // the footprint grown by half a cell, square.
-        let cells = m.squared(cs * 0.5);
         for s in &mut field.spans {
             let (x, y) = ((s.cx as f64 + 0.5) * cs, (s.cy as f64 + 0.5) * cs);
             let z = hf.bz + (s.floor + 1) as f64 * ch;
@@ -1839,7 +1841,7 @@ impl NavMesh {
         end: Vector,
         costs: &AreaCosts,
     ) -> (Vec<usize>, bool) {
-        const H_SCALE: f64 = 0.999;
+        let h_scale = 0.999 * costs.lowest_travel();
         struct Node {
             pos: Vector,
             cost: f64,
@@ -1870,7 +1872,7 @@ impl NavMesh {
         let mut nodes: HashMap<usize, Node> = HashMap::new();
         let mut open = BinaryHeap::new();
         let mut seq = 0u64;
-        let h0 = Vector::dist(start, end) * H_SCALE;
+        let h0 = Vector::dist(start, end) * h_scale;
         nodes.insert(
             sp,
             Node {
@@ -1916,7 +1918,7 @@ impl NavMesh {
                         0.0,
                     )
                 } else {
-                    (cost + step, Vector::dist(npos, end) * H_SCALE)
+                    (cost + step, Vector::dist(npos, end) * h_scale)
                 };
                 let ntotal = ncost + heuristic;
                 if let Some(n) = nodes.get(&nb) {
@@ -2015,6 +2017,39 @@ impl NavMesh {
                 points.remove(k);
             } else {
                 k += 1;
+            }
+        }
+        self.mark_area_crossings(corridor, points)
+    }
+
+    /// Adds a point where the path crosses from one area into another (UE
+    /// 5.8.4, `nav_filters.ues`: a path straight over a patch of another
+    /// area has points where it goes on and off it).
+    fn mark_area_crossings(&self, corridor: &[usize], mut points: Vec<Vector>) -> Vec<Vector> {
+        let mut seg = 0;
+        for w in corridor.windows(2) {
+            if self.polys[w[0]].area == self.polys[w[1]].area {
+                continue;
+            }
+            let Some(link) = self.polys[w[0]].links.iter().find(|l| l.to == w[1]) else {
+                continue;
+            };
+            let (pa, pb) = (link.a, link.b);
+            while seg + 1 < points.len() {
+                let (a, b) = (points[seg], points[seg + 1]);
+                let (da, db) = (cross2(pa, pb, a), cross2(pa, pb, b));
+                let (dp, dq) = (cross2(a, b, pa), cross2(a, b, pb));
+                if (da <= 0.0) != (db <= 0.0) && (dp <= 0.0) != (dq <= 0.0) {
+                    let t = da / (da - db);
+                    let x = a + (b - a) * t;
+                    let near = |p: Vector| (p.x - x.x).abs() < 1e-3 && (p.y - x.y).abs() < 1e-3;
+                    if !near(a) && !near(b) {
+                        points.insert(seg + 1, x);
+                        seg += 1;
+                    }
+                    break;
+                }
+                seg += 1;
             }
         }
         points
@@ -2344,6 +2379,15 @@ fn assign_regions(
         for (k, &g) in idx.iter().enumerate() {
             local[g] = k;
         }
+        // The tile's links whatever the area (to tell area borders from walls).
+        let open: Vec<[Option<usize>; 4]> = idx
+            .iter()
+            .map(|&g| {
+                field.spans[g]
+                    .links
+                    .map(|l| l.and_then(|j| (local[j] != usize::MAX).then_some(local[j])))
+            })
+            .collect();
         // Regions keep to one area: a span of another is as a wall.
         let links: Vec<[Option<usize>; 4]> = idx
             .iter()
@@ -2367,7 +2411,7 @@ fn assign_regions(
                     .any(|l| l.is_some_and(|j| local[j] == usize::MAX))
             })
             .collect();
-        let regions = watershed(&links, &candidate, &at_edge, params);
+        let regions = watershed(&links, &open, &candidate, &at_edge, params);
         // Local region ids to global ones, in order of first appearance.
         let mut map: HashMap<usize, usize> = HashMap::new();
         for (k, &g) in idx.iter().enumerate() {
@@ -2473,6 +2517,7 @@ const GROW_DIRS: [usize; 4] = [2, 3, 0, 1];
 /// `nav_regions.ues`).
 fn watershed(
     links: &[[Option<usize>; 4]],
+    open: &[[Option<usize>; 4]],
     candidate: &[bool],
     at_edge: &[bool],
     params: RegionParams,
@@ -2514,11 +2559,20 @@ fn watershed(
     // `nav_rampfoot.ues`: strips two cells wide on the platforms' tops at a
     // tile's edge have no polygons, while `nav_holes.ues` keeps as small an
     // island under and on top of a box).
+    // One that borders another area stays (`nav_areas.ues`: the strip a cell
+    // wide between a marked lane and the mesh's edge has its polygons).
     let mut dropped = vec![false; next];
+    let mut by_area = vec![false; next];
     for i in 0..n {
-        if at_edge[i] && (first_left..next).contains(&region[i]) {
-            dropped[region[i]] = true;
+        let r = region[i];
+        if !(first_left..next).contains(&r) {
+            continue;
         }
+        dropped[r] |= at_edge[i];
+        by_area[r] |= (0..4).any(|d| links[i][d].is_none() && open[i][d].is_some());
+    }
+    for r in 0..next {
+        dropped[r] &= !by_area[r];
     }
     for r in region.iter_mut() {
         if (first_left..next).contains(r) && dropped[*r] {
@@ -3000,8 +3054,10 @@ mod tests {
             ..NavQueryFilter::default()
         };
         let costs = AreaCosts::new(&defs.areas, Some(&filter));
+        // Straight over the patch, with a point where it goes on and off it.
         let straight = mesh.find_path_with(a, b, false, &costs).expect("path");
-        assert_eq!(straight.points.len(), 2, "{:?}", straight.points);
+        assert_eq!(straight.points.len(), 4, "{:?}", straight.points);
+        assert!(straight.points.iter().all(|p| p.y.abs() < 1e-6));
         let filter = NavQueryFilter {
             excluded: vec![mud],
             ..NavQueryFilter::default()

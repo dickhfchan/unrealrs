@@ -1,0 +1,36 @@
+# Probe: navigation query filters on MoveToLocation. Each lane has a patch of
+# an area: without a filter the pawn on the top lane goes round its mud patch,
+# with a travel cost override (MudOk) the next goes through; a cheap patch is
+# excluded (NoCheap); an entering cost overridden (TollFree); areas excluded
+# by their flags (NoFlag2) and a filter needing a flag the floor lacks.
+set kill_z=-1000
+navarea Mud DefaultCost=5
+navarea Cheap DefaultCost=0.3
+navarea Toll FixedAreaEnteringCost=1500
+navarea Flagged AreaFlags=3
+navfilter MudOk cost=Mud:1
+navfilter NoCheap exclude=Cheap
+navfilter TollFree entering=Toll:0
+navfilter NoFlag2 ExcludeFlags=2
+navfilter NeedFlag2 IncludeFlags=2
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+spawn NavModifierVolume Mud1 loc=0,-1500,50 box=200,200,100 AreaClass=Mud
+spawn NavModifierVolume Mud2 loc=0,-900,50 box=200,200,100 AreaClass=Mud
+spawn NavModifierVolume Cheap1 loc=0,-300,50 box=600,150,100 AreaClass=Cheap
+spawn NavModifierVolume Toll1 loc=0,300,50 box=50,200,100 AreaClass=Toll
+spawn NavModifierVolume Flag1 loc=0,900,50 box=200,200,100 AreaClass=Flagged
+spawn NavModifierVolume Flag2 loc=0,1500,50 box=200,200,100 AreaClass=Flagged
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Pawn A loc=-1000,-1500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=-1000,-900,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-1000,-300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn D loc=-1000,300,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn E loc=-1000,900,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn F loc=-1000,1500,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 1000,-1500,0
+moveto B 1000,-900,0 filter=MudOk
+moveto C 1000,-300,0 filter=NoCheap
+moveto D 1000,300,0 filter=TollFree
+moveto E 1000,900,0 filter=NoFlag2
+moveto F 1000,1500,0 filter=NeedFlag2
+run 240

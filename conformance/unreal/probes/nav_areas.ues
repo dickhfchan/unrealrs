@@ -1,0 +1,25 @@
+# Probe: navigation areas from modifier volumes (ANavModifierVolume). A walks
+# round a patch of a costly area, B round a hole of the null area, C round a
+# strip with a high entering cost, D detours along a cheap lane. A raised
+# null volume and one turned 45 degrees only show in the dumped polygons.
+set kill_z=-1000
+navarea Mud DefaultCost=5
+navarea Toll FixedAreaEnteringCost=1500
+navarea Cheap DefaultCost=0.5
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+spawn NavModifierVolume MudPatch loc=0,-1200,50 box=300,300,100 AreaClass=Mud
+spawn NavModifierVolume Hole loc=0,0,50 box=200,200,100 AreaClass=NavArea_Null
+spawn NavModifierVolume Gate loc=0,1100,50 box=50,350,100 AreaClass=Toll
+spawn NavModifierVolume Lane loc=0,1800,50 box=1500,100,100 AreaClass=Cheap
+spawn NavModifierVolume HighNull loc=-1500,-500,300 box=150,150,50 AreaClass=NavArea_Null
+spawn NavModifierVolume Turned loc=1500,-500,50 rot=0,45,0 box=150,150,100 AreaClass=Mud
+navmesh min=-2000,-2000,-100 max=2000,2000,600 AgentRadius=34 AgentHeight=176
+spawn Pawn A loc=-1000,-1200,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn B loc=-1000,0,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn C loc=-1000,1100,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+spawn Pawn D loc=-1200,1550,90.15 capsule=34,88 collision=block walk=0,0 ai=true
+moveto A 1000,-1200,0
+moveto B 1000,0,0
+moveto C 1000,1100,0
+moveto D 1200,1550,0
+run 240
