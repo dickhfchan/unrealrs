@@ -778,9 +778,9 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             }
             taken.push(key);
             let b = index_of(&bodies, other);
-            let mut contact = new_manifold_contact(&bodies, a, b, &m, dt);
+            let fresh = !bodies[a].rb.touching.contains(&other);
+            let mut contact = new_manifold_contact(&bodies, a, b, &m, fresh, dt);
             contact.other = other;
-            contact.fresh = !bodies[a].rb.touching.contains(&other);
             manifolds.push(contact);
         }
         for (other, _, _) in taken {
@@ -1041,10 +1041,6 @@ const CONTACT_REACH: f64 = 3.0;
 const BLOCK_SWEEPS: usize = 16;
 /// Passes over a bouncing contact's points, one point after another.
 const BOUNCE_SWEEPS: usize = 2;
-/// Inner sweeps over a manifold's points within each position pass: enough
-/// to share a tall box's push evenly between its corners, so it rests still
-/// (VR-Basic's 50 × 50 × 200 cubes stay within 0.0003 cm in UE 5.8.4).
-const POINT_SWEEPS: usize = 16;
 /// The last position iterations, in which friction holds the points.
 const FRICTION_ITERATIONS: usize = 4;
 /// The part of a point's slip friction takes back each time it is solved.
@@ -1083,8 +1079,6 @@ struct ManifoldContact {
     rubbed: bool,
     /// The actor on the other side.
     other: ActorId,
-    /// Not touching last step.
-    fresh: bool,
 }
 
 fn new_manifold_contact(
@@ -1092,13 +1086,20 @@ fn new_manifold_contact(
     a: usize,
     b: Option<usize>,
     m: &crate::collision::Manifold,
+    fresh: bool,
     dt: f64,
 ) -> ManifoldContact {
     let n = m.normal;
     let budget = RigidBodyComponent::MAX_DEPENETRATION_SPEED * dt;
     let body_a = &bodies[a];
-    let points = m
-        .points
+    // A contact that goes on from the step before solves a face's points by
+    // their place on it, a new one deepest first (`settled_order`).
+    let ordered = if fresh || m.settled.is_empty() {
+        &m.points
+    } else {
+        &m.settled
+    };
+    let points = ordered
         .iter()
         .map(|&(p, depth)| {
             let q = p + n * depth;
@@ -1139,7 +1140,6 @@ fn new_manifold_contact(
         points,
         rubbed: false,
         other: bodies[a].id,
-        fresh: true,
     }
 }
 
@@ -1240,11 +1240,11 @@ fn turn_round_normal(bodies: &[Body], c: &mut ManifoldContact) {
 /// these to 0.001 cm and degree; more sweeps, or friction in every
 /// iteration, hold far more of the slip.
 ///
-/// A contact that pushed last step is settled more fully, `POINT_SWEEPS` a
-/// pass, as if it started from last step's impulses: a box resting or
-/// sliding on its face in UE 5.8.4 neither rocks nor turns, where one sweep
-/// a pass leaves its corners pushed unevenly (`rigid_box_slide.ues` `R500F1`,
-/// VR-Basic's tall cubes).
+/// A contact that pushed last step is swept the same way, its points taken
+/// in a fixed order (`collision::settled_order`): the box resting or sliding
+/// on its face is left tilted by a few thousandths of a degree, as in UE
+/// 5.8.4 (`rigid_box_slide.ues`), where settling its points more fully each
+/// pass held it level.
 fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, iteration: usize, dt: f64) {
     turn_round_normal(bodies, c);
     let n = c.n;
@@ -1290,19 +1290,16 @@ fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, iteration: usize,
     let moved = |ma: &Motion, mb: &Motion, pt: &Point| {
         ma.at(pt.ra) - c.b.map_or(Vector::ZERO, |_| mb.at(pt.rb))
     };
-    let sweeps = if c.fresh { 1 } else { POINT_SWEEPS };
-    for _ in 0..sweeps {
-        for (i, pt) in points.iter().enumerate() {
-            let sep = pt.sep + moved(&ma, &mb, pt).dot(n);
-            let p = &mut c.points[i];
-            let dl = ((-p.allowed - sep) / pt.wn).max(-p.lambda);
-            p.lambda += dl;
-            ma.push_dx = ma.push_dx + n * (dl * bodies[c.a].inv_mass());
-            ma.push_dth = ma.push_dth + bodies[c.a].inv_inertia(pt.ra.cross(n * dl));
-            if let Some(b) = c.b {
-                mb.push_dx = mb.push_dx - n * (dl * bodies[b].inv_mass());
-                mb.push_dth = mb.push_dth + bodies[b].inv_inertia(pt.rb.cross(n * -dl));
-            }
+    for (i, pt) in points.iter().enumerate() {
+        let sep = pt.sep + moved(&ma, &mb, pt).dot(n);
+        let p = &mut c.points[i];
+        let dl = ((-p.allowed - sep) / pt.wn).max(-p.lambda);
+        p.lambda += dl;
+        ma.push_dx = ma.push_dx + n * (dl * bodies[c.a].inv_mass());
+        ma.push_dth = ma.push_dth + bodies[c.a].inv_inertia(pt.ra.cross(n * dl));
+        if let Some(b) = c.b {
+            mb.push_dx = mb.push_dx - n * (dl * bodies[b].inv_mass());
+            mb.push_dth = mb.push_dth + bodies[b].inv_inertia(pt.rb.cross(n * -dl));
         }
     }
     if iteration + FRICTION_ITERATIONS >= POSITION_ITERATIONS {

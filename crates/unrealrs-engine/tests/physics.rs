@@ -264,6 +264,32 @@ fn a_box_sliding_on_its_face_does_not_tip_even_with_friction_one() {
 }
 
 #[test]
+fn a_box_sliding_on_its_face_settles_tilted_back_and_sunk() {
+    // rigid_box_slide.ues `R500F0` (friction 0 on the floor's 0.7) and
+    // `Slab`: from frame 3 UE 5.8.4 holds pitch +0.0107, roll +0.0029,
+    // z 19.9978, and +0.0027, +0.0004, 9.9976, every frame, the same sign.
+    let mut s = scene(
+        "spawn Actor R loc=-6000,-4000,20.01 box=20,20,20 collision=block physics=true vel=500,0,0 friction=0\n\
+         spawn Actor S loc=-6000,-1400,10.01 box=40,40,10 collision=block physics=true vel=500,0,0 friction=1",
+    );
+    s.exec_line("run 2").unwrap();
+    for _ in 0..20 {
+        s.exec_line("run 1").unwrap();
+        for (name, p, r, z) in [
+            ("R", 0.0107, 0.0029, 19.9978),
+            ("S", 0.0027, 0.0004, 9.9976),
+        ] {
+            let id = s.world.find_actor(name).unwrap();
+            let rot = s.world.world_transform(id).rotation.rotator();
+            let at = loc(&s, name).z;
+            assert!((rot.pitch - p).abs() < 0.0005, "{name} pitch {}", rot.pitch);
+            assert!((rot.roll - r).abs() < 0.0005, "{name} roll {}", rot.roll);
+            assert!((at - z).abs() < 0.0002, "{name} z {at}");
+        }
+    }
+}
+
+#[test]
 fn landing_while_sliding_with_friction_tips_a_box_forward() {
     // rigid_box_slide.ues `L500F1`: landing from 0.5 cm at 500 cm/s,
     // friction 1, the bounce's friction pitches the box: UE 5.8.4 frame 3

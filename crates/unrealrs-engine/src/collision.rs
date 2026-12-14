@@ -1114,6 +1114,10 @@ impl Solid {
 pub(crate) struct Manifold {
     pub normal: Vector,
     pub points: Vec<(Vector, f64)>,
+    /// For a face on a face, the same points in the order a contact that
+    /// goes on from the step before solves them (`settled_order`); empty
+    /// when that is `points`' order.
+    pub settled: Vec<(Vector, f64)>,
 }
 
 /// How much shallower than the deepest a face's corner may be and still be
@@ -1160,6 +1164,7 @@ impl Solid {
             Some(Manifold {
                 normal: n,
                 points: vec![(point, depth)],
+                settled: Vec::new(),
             })
         };
         if let Solid::Round { a, b, radius } = *self {
@@ -1193,6 +1198,7 @@ impl Solid {
             return Some(Manifold {
                 normal: n,
                 points: capsule_on_face(*a, *b, *radius, n, depth, face_n, &face),
+                settled: Vec::new(),
             });
         }
         let (Some(mine), Some(theirs)) = (self.face_toward(-n), other.face_toward(n)) else {
@@ -1246,6 +1252,7 @@ impl Solid {
                     .into_iter()
                     .map(|q| (q, depth - (q - p).dot(n)))
                     .collect(),
+                settled: Vec::new(),
             });
         }
         // A hull's face nearest square to the normal can be one small facet
@@ -1268,6 +1275,7 @@ impl Solid {
         }
         Some(Manifold {
             normal: n,
+            settled: settled_order(&points),
             points: solve_order(points),
         })
     }
@@ -1405,6 +1413,30 @@ fn solve_order(mut points: Vec<(Vector, f64)>) -> Vec<(Vector, f64)> {
     let mut ordered = vec![(a, da), (b, db), c];
     ordered.extend(points);
     ordered
+}
+
+/// A face-on-face manifold's points, as clipping gave them (the incident
+/// face's corners round it), in the order a contact that goes on from the
+/// step before solves them: `solve_order`'s, as if every point were as deep,
+/// so by place alone. A box's face on the floor is solved from its first
+/// corner, then the opposite one, then the other two, every step, however
+/// the solve leaves it tilted.
+///
+/// UE 5.8.4 (`rigid_box_slide.ues`): a box sliding on its face settles in a
+/// few steps, and stays, tilted back and rolled by a few thousandths of a
+/// degree and sunk a few thousandths of a centimetre, which one sweep over
+/// its corners a position pass in this order gives to 0.0002 degrees and
+/// 0.0001 cm (`R500F0`: pitch +0.0107, roll +0.0029, z 19.9978; `Slab`
+/// +0.0027, +0.0004, 9.9976). Ordered by depth, the deepest corner changes
+/// every step and the roll flips sign each step; ordered as last step, a box
+/// rocked by a push takes its corners back in another order and tilts the
+/// other way (`push_walk.ues` `BoxD_B`, whose tilt decides where the next
+/// push meets it).
+fn settled_order(points: &[(Vector, f64)]) -> Vec<(Vector, f64)> {
+    solve_order(points.iter().map(|&(p, _)| (p, 0.0)).collect())
+        .into_iter()
+        .filter_map(|(q, _)| points.iter().find(|p| p.0 == q).copied())
+        .collect()
 }
 
 /// Where a capsule (segment `a`-`b` grown by `radius`) touching a face
@@ -1741,6 +1773,7 @@ impl Solid {
         Some(Manifold {
             normal: n,
             points: solve_order(points),
+            settled: Vec::new(),
         })
     }
 }
