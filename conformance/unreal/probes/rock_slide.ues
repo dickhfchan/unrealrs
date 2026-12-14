@@ -1,0 +1,11 @@
+# 50 cm boxes (default mass) resting on the floor, sliding along +x at
+# 320 cm/s, started rocking: pitch spin 0, 10, 30 deg/s; roll 10; and a 40 cm
+# box at pitch 30.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor K0 loc=-6000,-6000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0
+spawn Actor K10 loc=-6000,-5000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0 angvel=0,10,0
+spawn Actor K30 loc=-6000,-4000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0 angvel=0,30,0
+spawn Actor R10 loc=-6000,-3000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0 angvel=10,0,0
+spawn Actor S30 loc=-6000,-2000,20.01 box=20,20,20 collision=block physics=true vel=320,0,0 angvel=0,30,0
+run 40

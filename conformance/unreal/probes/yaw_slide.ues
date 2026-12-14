@@ -1,0 +1,10 @@
+# 50 cm boxes (default mass) resting on the floor, sliding along +x at
+# 320 cm/s, given a small yaw spin: 0, 2, 10 deg/s; and a 40 cm box at 2 deg/s.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Y0 loc=-6000,-6000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0
+spawn Actor Y2 loc=-6000,-5000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0 angvel=0,0,2
+spawn Actor Y10 loc=-6000,-4000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0 angvel=0,0,10
+spawn Actor S2 loc=-6000,-3000,20.01 box=20,20,20 collision=block physics=true vel=320,0,0 angvel=0,0,2
+spawn Actor Yn2 loc=-6000,-2000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0 angvel=0,0,-2
+run 40

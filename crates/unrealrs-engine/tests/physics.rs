@@ -290,6 +290,26 @@ fn a_box_sliding_on_its_face_settles_tilted_back_and_sunk() {
 }
 
 #[test]
+fn a_box_rocking_as_it_slides_settles_without_turning() {
+    // rock_slide.ues `K10`: a 50 cm box sliding at 320 cm/s, rocking at
+    // 10 deg/s, settles within two frames in UE 5.8.4 and stops at x 71.73
+    // turned -0.005 degrees by frame 30; its corner meets the floor at about
+    // 21 cm/s, below the bounce threshold.
+    let mut s = scene(
+        "spawn Actor K loc=-6000,-5000,25.01 box=25,25,25 collision=block physics=true vel=320,0,0 angvel=0,10,0",
+    );
+    s.exec_line("run 30").unwrap();
+    let id = s.world.find_actor("K").unwrap();
+    let yaw = s.world.world_transform(id).rotation.rotator().yaw;
+    assert!(yaw.abs() < 0.05, "{yaw}");
+    assert!(
+        (loc(&s, "K").x + 6000.0 - 71.73).abs() < 0.1,
+        "{:?}",
+        loc(&s, "K")
+    );
+}
+
+#[test]
 fn landing_while_sliding_with_friction_tips_a_box_forward() {
     // rigid_box_slide.ues `L500F1`: landing from 0.5 cm at 500 cm/s,
     // friction 1, the bounce's friction pitches the box: UE 5.8.4 frame 3

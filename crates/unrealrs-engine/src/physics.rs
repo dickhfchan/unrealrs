@@ -125,8 +125,13 @@ impl RigidBodyComponent {
     /// cm/s: a contact approached slower than this does not bounce, so a body
     /// resting on a floor stays on it. UE 5.8.4 (`rigid_bounce_threshold.ues`,
     /// `rigid_spheres.ues`): a resting sphere, meeting the floor at g × dt =
-    /// 16.3 cm/s each frame, does not bounce; 26.3 cm/s does.
-    pub const BOUNCE_THRESHOLD: f64 = 20.0;
+    /// 16.3 cm/s each frame, does not bounce, nor does one thrown down at 6
+    /// cm/s (22.3); 26.3 cm/s does. Between those, `rock_slide.ues` places it:
+    /// a 50 cm box sliding while it rocks at 10 deg/s meets the floor with a
+    /// corner at about 21 cm/s each frame and settles in two frames in Unreal;
+    /// bounced at 20, it rocks on every frame and the rocking turns it 6
+    /// degrees in yaw.
+    pub const BOUNCE_THRESHOLD: f64 = 24.0;
     /// cm/s: the fastest a contact pushes a body out of what it overlaps. UE
     /// 5.8.4 (`rigid_drop.ues` `Thrown`): a sphere ending a frame 21.58 cm into
     /// the floor is pushed out 16.67 cm, 1000 × dt, and left 4.9 cm inside.
