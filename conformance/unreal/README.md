@@ -553,6 +553,7 @@ Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` 
 | `joint_pendulum.ues` | balls and a box on a 100 cm ball-and-socket to the world; hinges with one angular motion free; swing limits of 30°; a 100 cm linear limit (rope); a free and a limited linear axis (rail, stop); a cone limit thrown sideways; everything locked | a hung ball starts to fall at 5/7 g whatever its mass or shape (inertia conditioning); twist is about the frame's x, swing1 about z, swing2 about y; a limit stops the swing dead at 30.04° and a linear limit at exactly 50 cm (no spring from the default soft limit); each swing is limited on its own, not by an elliptical cone (swing1 held at 29.94° while swing2 reached 30.6) |
 | `joint_chain.ues` | chains of 4 boxes lying flat, 3 balls and 5 hanging boxes (the last thrown at 400 cm/s), collision between links disabled | the first hanging link stays exactly 15 cm below the world joint (2985.0000): projection takes the error left out of the child |
 | `joint_door.ues` | a door hinged at its edge, with and without a 45° limit, hit by a ball; a see-saw plank; a trapdoor with a 60° limit | doors swing and stop at their limit; bodies as large as the door or trapdoor keep their own inertia |
+| `joint_door_hit.ues` | without gravity, a 15 cm ball at 600 cm/s hits a door hinged at its edge: 100 × 10 × 200 hit 30–90 cm from the hinge, doors 50 and 200 wide, of 10 and 213 kg, 40 thick, and the same door with no joint | the hinge holds, and the frame of the hit matches unrealrs to the digit; after it the door turns 4–6% slower than one that kept its angular momentum about the hinge (14% for the thick door, 2% for the narrow one) while the ball leaves as fast relative to it; the free door matches |
 | `joint_fixed.ues` | pairs on fixed joints dropped flat and tilted onto a floor, flying spinning, and of very different mass | a fixed pair falls and lands as one; landing tilted it gives a little at the impact frame |
 | `joint_break.ues` | a ball hung 50 cm below the world (weight 2871 kg cm/s²) with linear break thresholds 1000–100000; a ball thrown at 500 cm/s round the joint with 10000–40000; a box on a locked joint with angular thresholds 1e4–1e8 | a joint breaks when the positional impulse it applied this step, over dt², passes the threshold; it is checked after each position iteration (`LV10k` after the first, `A4` after the second, `A5` the third) and the body keeps where that iteration left it; `ConstraintBroken` comes in frame 1 |
 | `joint_inertia.ues` | boxes of 20×10×10, 10×10×20, 20 cm cubes, 10 cm balls, a 100×100×10 plate and a 30 cm ball, hung level 6–120 cm from a joint | a body with every moment below 0.4 m 20² is given at least 0.4 m max(d, e) max(d, 20) about each axis (d the joint's distance, e its largest half extent); larger bodies keep their own |
@@ -751,6 +752,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
 | `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
 | `probes/joint_door.ues` | 14.8 cm (was 35.7) | `DoorBall` 14.8, `SawBall` 6.9 (was 35.7, conditioned now it is free as well as jointed), `Door` 9.9, `DoorLim` 4.9 (after the ball hits: open difference 10); `Trap` 0.13 |
+| `probes/joint_door_hit.ues` | 3.7 cm | none; the doors 0.4–2.9 cm and the balls 0.7–3.7 by frame 40, turning faster after the hit (open difference 10); `Free` 0.23 |
 | `probes/joint_fixed.ues` | 6.72 cm | `Tilt` 6.7 (landing tilted), `Fly` 1.8, `Drop` 1.3 |
 | `probes/joint_break.ues` | 6.87 cm | `LV40k` 6.9 (looping the loop, drifting from frame 1); every other lane under 0.01 cm; every `ConstraintBroken` in its frame |
 | `probes/joint_inertia.ues` | 1.77 cm | the plate 120 cm out by frame 60; small bodies 0.23 or less |
@@ -1061,7 +1063,13 @@ Open differences:
    to a few centimetres (above). Left open:
    - a ball or body hitting a jointed body: the see-saw plank turns faster after the ball lands
      on it (1.75 against 1.53 °/frame) and the door after the ball's hit, so the ball goes
-     elsewhere (`joint_door.ues`);
+     elsewhere (`joint_door.ues`). `joint_door_hit.ues` narrows it to the velocity solve after
+     the hit: the hit frame matches to the digit and the hinge holds in both, but afterwards
+     Unreal's door turns 5.5% slower (1.755 against 1.854 rad/s 70 cm out) while the ball leaves
+     it as fast (179 cm/s apart), so Unreal keeps 7% less angular momentum about the hinge than
+     the hit gave; unrealrs keeps all of it. The loss is 2% for a 50 cm wide door and 14% for a
+     40 cm thick one; neither a hinge fixed after the bounce nor one fixed as if at the door's
+     centre gives it;
    - a fixed pair landing tilted gives a little at the impact frame in Unreal, not in unrealrs
      (`joint_fixed.ues` `Tilt`);
    - the rope (a limited linear distance) and the cone drift by a few centimetres after the

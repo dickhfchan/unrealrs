@@ -54,6 +54,7 @@ probe/input_controller	0.0001	0
 probe/input_look	0.0001	0
 probe/joint_break	6.8686	0
 probe/joint_chain	2.4119	0
+probe/joint_door_hit	3.6521	0
 probe/joint_door	14.7693	0
 probe/joint_drive	4.6814	0
 probe/joint_fixed	3.5071	0

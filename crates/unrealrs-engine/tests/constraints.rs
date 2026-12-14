@@ -181,3 +181,30 @@ fn constraint_settings_are_validated() {
     assert_eq!(c.linear_break, Some(300.0));
     assert_eq!(c.swing1, ConstraintMotion::Free);
 }
+
+#[test]
+fn a_hinged_door_hit_by_a_ball_turns_as_in_unreal_the_frame_it_is_hit() {
+    // joint_door_hit.ues `L70`, without gravity: UE 5.8.4 turns the door
+    // 1.3012 degrees the frame the ball hits, 70 cm from the hinge; the next
+    // frame Unreal's has turned 2.9791 and unrealrs's 3.07, keeping all the
+    // angular momentum about the hinge the hit gave (open difference 10).
+    let mut s = scene(
+        "set gravity_z=0\n\
+         spawn Actor D loc=-6000,-4400,110 box=50,5,100 collision=block physics=true\n\
+         spawn PhysicsConstraint J loc=-6050,-4400,110 rot=90,0,0 actor1=D swing1=locked \
+         swing2=locked twist=free\n\
+         spawn Actor B loc=-5980,-4650,110 radius=15 collision=block physics=true vel=0,600,0",
+    );
+    s.exec_line("run 24").unwrap();
+    assert!(
+        (rot(&s, "D").yaw - 1.3012).abs() < 0.001,
+        "{}",
+        rot(&s, "D").yaw
+    );
+    s.exec_line("run 1").unwrap();
+    assert!(
+        (rot(&s, "D").yaw - 2.9791).abs() < 0.15,
+        "{}",
+        rot(&s, "D").yaw
+    );
+}

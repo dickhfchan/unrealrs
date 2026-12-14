@@ -1,0 +1,36 @@
+# Probe: a ball (15 cm, 600 cm/s) hitting a door hinged at its edge, without
+# gravity. L<d>: a 100 x 10 x 200 door hit d cm from its hinge; Free: the same
+# door with no joint; W25, W100: doors 50 and 200 wide, hit at 0.7 of their
+# width; M10, M213: the 100 wide door of 10 and 212.73 kg; T40: 40 cm thick.
+set kill_z=-1000
+set gravity_z=0
+spawn Actor L30 loc=-6000,-6000,110 box=50,5,100 collision=block physics=true
+spawn PhysicsConstraint JL30 loc=-6050,-6000,110 rot=90,0,0 actor1=L30 swing1=locked swing2=locked twist=free
+spawn Actor BL30 loc=-6020,-6250,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor L50 loc=-6000,-5200,110 box=50,5,100 collision=block physics=true
+spawn PhysicsConstraint JL50 loc=-6050,-5200,110 rot=90,0,0 actor1=L50 swing1=locked swing2=locked twist=free
+spawn Actor BL50 loc=-6000,-5450,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor L70 loc=-6000,-4400,110 box=50,5,100 collision=block physics=true
+spawn PhysicsConstraint JL70 loc=-6050,-4400,110 rot=90,0,0 actor1=L70 swing1=locked swing2=locked twist=free
+spawn Actor BL70 loc=-5980,-4650,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor L90 loc=-6000,-3600,110 box=50,5,100 collision=block physics=true
+spawn PhysicsConstraint JL90 loc=-6050,-3600,110 rot=90,0,0 actor1=L90 swing1=locked swing2=locked twist=free
+spawn Actor BL90 loc=-5960,-3850,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor W25 loc=-6000,-2800,110 box=25,5,100 collision=block physics=true
+spawn PhysicsConstraint JW25 loc=-6025,-2800,110 rot=90,0,0 actor1=W25 swing1=locked swing2=locked twist=free
+spawn Actor BW25 loc=-5990,-3050,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor W100 loc=-6000,-2000,110 box=100,5,100 collision=block physics=true
+spawn PhysicsConstraint JW100 loc=-6100,-2000,110 rot=90,0,0 actor1=W100 swing1=locked swing2=locked twist=free
+spawn Actor BW100 loc=-5960,-2250,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor M10 loc=-6000,-1200,110 box=50,5,100 collision=block physics=true mass=10
+spawn PhysicsConstraint JM10 loc=-6050,-1200,110 rot=90,0,0 actor1=M10 swing1=locked swing2=locked twist=free
+spawn Actor BM10 loc=-5980,-1450,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor M213 loc=-6000,-400,110 box=50,5,100 collision=block physics=true mass=212.73
+spawn PhysicsConstraint JM213 loc=-6050,-400,110 rot=90,0,0 actor1=M213 swing1=locked swing2=locked twist=free
+spawn Actor BM213 loc=-5980,-650,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor T40 loc=-6000,400,110 box=50,20,100 collision=block physics=true
+spawn PhysicsConstraint JT40 loc=-6050,400,110 rot=90,0,0 actor1=T40 swing1=locked swing2=locked twist=free
+spawn Actor BT40 loc=-5980,150,110 radius=15 collision=block physics=true vel=0,600,0
+spawn Actor Free loc=-6000,1200,110 box=50,5,100 collision=block physics=true
+spawn Actor BFree loc=-5980,950,110 radius=15 collision=block physics=true vel=0,600,0
+run 40
