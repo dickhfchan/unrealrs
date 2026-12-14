@@ -1032,7 +1032,12 @@ Open differences:
    only after sliding (`swim_jump.ues` `Aup20`). What is left: two lanes of `swim_wallstep.ues`
    (input up 0.1 at `Buoyancy` 0.9 and 1.05) step although swimming up and rising, while the same
    input at 1.0 and 1.2 slides, and `swim_jump.ues` `Aup03` (input up 0.3 at the surface) steps on
-   while rising at 6 cm/s (19 cm once it bobs out of step); no rule found yet tells these apart. At
+   while rising at 6 cm/s (19 cm once it bobs out of step); no rule found yet tells these apart.
+   Unreal decides in the frame the wall is reached: `I1B105` ends it at x 279.618, where every
+   lane that slides stops 0.5 cm short of the wall (279.50); and neither the rise (`swim_wallrise`
+   `K10` slides rising at 29.85 cm/s, `I1B105` steps at 37.56, `swim_jump` `Dn` at 31.09 without
+   input) nor how far into the frame the wall is met (steps at 0, 0.24 and 0.05 of it, slides at
+   0, 0.11, 0.45, 0.63, 0.73 and 0.80) separates them. At
    the surface, rising along the wall Unreal's rise is up to 0.3 cm/s slower a frame (`L20up` 0.01
    to 0.33 cm/s over four frames), and as the swimmer peaks above the water it is lifted 0.033 cm
    once, so it falls back a frame out of step (19 cm). From deep water a swimmer that breaches the
