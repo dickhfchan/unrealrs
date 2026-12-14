@@ -586,3 +586,35 @@ fn an_impulse_at_a_point_turns_a_box_as_it_pushes_it() {
         .exec_line("impulse A 1,0,0 at=0,0,0 velchange=true")
         .is_err());
 }
+
+#[test]
+fn a_small_free_ball_rolls_as_if_its_inertia_were_conditioned() {
+    // inertia_roll.ues: balls thrown along a floor at 200 cm/s roll on in
+    // UE 5.8.4 at 129.56 cm/s (15 cm), 110.46 (10 cm, as at 249 kg) and
+    // 141.82 (30 cm, and a 10 cm ball of 250 kg: 10000 kg cm²).
+    let mut s = scene(
+        "spawn Actor Floor loc=0,0,-10 box=20000,20000,10 collision=block\n\
+         spawn Actor R15 loc=0,-3000,15.01 radius=15 collision=block physics=true vel=200,0,0\n\
+         spawn Actor R10 loc=0,-2000,10.01 radius=10 collision=block physics=true vel=200,0,0 mass=249\n\
+         spawn Actor R30 loc=0,-1000,30.01 radius=30 collision=block physics=true vel=200,0,0\n\
+         spawn Actor H10 loc=0,0,10.01 radius=10 collision=block physics=true vel=200,0,0 mass=250",
+    );
+    s.exec_line("run 39").unwrap();
+    let before: Vec<f64> = ["R15", "R10", "R30", "H10"]
+        .iter()
+        .map(|n| loc(&s, n).x)
+        .collect();
+    s.exec_line("run 1").unwrap();
+    for ((n, want), x0) in [
+        ("R15", 129.56),
+        ("R10", 110.46),
+        ("R30", 141.82),
+        ("H10", 141.82),
+    ]
+    .iter()
+    .zip(before)
+    {
+        let v = (loc(&s, n).x - x0) * 60.0;
+        assert!((v - want).abs() < 0.1, "{n}: {v}");
+    }
+}

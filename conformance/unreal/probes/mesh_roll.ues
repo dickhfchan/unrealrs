@@ -1,0 +1,32 @@
+# Probe: balls rolling down triangle-mesh slopes and down box slopes at the same
+# angles (10, 20, 30, 45 degrees; meshes/slope<deg>.obj and boxes pitched down),
+# each placed 0.01 cm off the surface 300 cm up from the slope's centre: M<deg> and
+# B<deg> a 15 cm ball; M30R5, M30R30 a 5 and a 30 cm ball, M30Heavy 100 kg, on the 30
+# degree mesh. FlatM and FlatB: a 15 cm ball thrown along a flat mesh panel and a
+# flat box at 200 cm/s, sliding into a roll.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-2000 box=20000,20000,10 collision=block
+spawn Actor SlopeM10 loc=-6000,-4000,1000 mesh=meshes/slope10.obj collision=block
+spawn Actor M10 loc=-6292.8359,-4000.0000,1066.8764 radius=15 collision=block physics=true
+spawn Actor SlopeB10 loc=-6001.7365,0,990.1519 rot=-10,0,0 box=500,400,10 collision=block
+spawn Actor B10 loc=-6292.8359,0.0000,1066.8764 radius=15 collision=block physics=true
+spawn Actor SlopeM20 loc=-4500,-4000,1000 mesh=meshes/slope20.obj collision=block
+spawn Actor M20 loc=-4776.7741,-4000.0000,1116.7108 radius=15 collision=block physics=true
+spawn Actor SlopeB20 loc=-4503.4202,0,990.6031 rot=-20,0,0 box=500,400,10 collision=block
+spawn Actor B20 loc=-4776.7741,0.0000,1116.7108 radius=15 collision=block physics=true
+spawn Actor SlopeM30 loc=-3000,-4000,1000 mesh=meshes/slope30.obj collision=block
+spawn Actor M30 loc=-3252.3026,-4000.0000,1162.9990 radius=15 collision=block physics=true
+spawn Actor M30R5 loc=-3257.3026,-4250.0000,1154.3388 radius=5 collision=block physics=true
+spawn Actor M30R30 loc=-3244.8026,-3750.0000,1175.9894 radius=30 collision=block physics=true
+spawn Actor M30Heavy loc=-3252.3026,-3875.0000,1162.9990 radius=15 collision=block physics=true mass=100
+spawn Actor SlopeB30 loc=-3005.0000,0,991.3397 rot=-30,0,0 box=500,400,10 collision=block
+spawn Actor B30 loc=-3252.3026,0.0000,1162.9990 radius=15 collision=block physics=true
+spawn Actor SlopeM45 loc=-1500,-4000,1000 mesh=meshes/slope45.obj collision=block
+spawn Actor M45 loc=-1701.5184,-4000.0000,1222.7457 radius=15 collision=block physics=true
+spawn Actor SlopeB45 loc=-1507.0711,0,992.9289 rot=-45,0,0 box=500,400,10 collision=block
+spawn Actor B45 loc=-1701.5184,0.0000,1222.7457 radius=15 collision=block physics=true
+spawn Actor PanelM loc=0,4000,300 mesh=meshes/panel.obj collision=block
+spawn Actor FlatM loc=-150,4000,315.01 radius=15 collision=block physics=true vel=200,0,0
+spawn Actor PanelB loc=0,6000,290 box=200,200,10 collision=block
+spawn Actor FlatB loc=-150,6000,315.01 radius=15 collision=block physics=true vel=200,0,0
+run 90

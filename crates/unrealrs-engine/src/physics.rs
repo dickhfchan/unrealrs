@@ -596,14 +596,12 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
             if rb.mass_from_shapes {
                 rb.mass = props.mass;
             }
-            let mut inertia = props.unit_inertia * rb.mass;
             let jointed = joints
                 .iter()
                 .any(|(_, c)| c.actor1 == Some(id) || c.actor2 == Some(id));
-            if jointed {
-                let reach = constraints::joint_reach(&joints, id);
-                inertia = conditioned_inertia(inertia, rb.mass, reach, props.extent);
-            }
+            let reach = constraints::joint_reach(&joints, id);
+            let inertia =
+                conditioned_inertia(props.unit_inertia * rb.mass, rb.mass, reach, props.extent);
             bodies.push(Body {
                 id,
                 rb,
@@ -661,23 +659,21 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         let jointed = joints
             .iter()
             .any(|(_, c)| c.actor1 == Some(id) || c.actor2 == Some(id));
-        let inertia = if jointed {
-            let extent = match shape {
-                Some(Shape::Sphere { radius }) => radius * world.world_transform(id).scale.x.abs(),
-                Some(Shape::Box { half_extent }) => {
-                    let s = world.world_transform(id).scale;
-                    (half_extent.x * s.x.abs())
-                        .max(half_extent.y * s.y.abs())
-                        .max(half_extent.z * s.z.abs())
-                }
-                _ => 0.0,
-            };
-            inertia.map(|i| conditioned_inertia(i, rb.mass, reach, extent))
-        } else if radius.is_some() {
-            None
-        } else {
-            inertia
+        let extent = match shape {
+            Some(Shape::Sphere { radius }) => radius * world.world_transform(id).scale.x.abs(),
+            Some(Shape::Box { half_extent }) => {
+                let s = world.world_transform(id).scale;
+                (half_extent.x * s.x.abs())
+                    .max(half_extent.y * s.y.abs())
+                    .max(half_extent.z * s.z.abs())
+            }
+            _ => 0.0,
         };
+        // A free sphere left as it is keeps no moments: `inv_inertia` gives
+        // it 2/5 m r².
+        let inertia = inertia
+            .map(|i| (i, conditioned_inertia(i, rb.mass, reach, extent)))
+            .and_then(|(i, c)| (jointed || radius.is_none() || c != i).then_some(c));
         bodies.push(Body {
             id,
             rb,
@@ -926,11 +922,18 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
 }
 
-/// Inertia conditioning, as UE 5.8.4 applies it to a small jointed body:
-/// each principal moment is raised to at least 0.4 m max(d, e) max(d, 20)
-/// (kg cm²), for its farthest joint d cm from its centre and its own largest
-/// half extent e; a body whose moments already reach 0.4 m 20² is left as it
-/// is.
+/// Inertia conditioning, as UE 5.8.4 applies it to a small body, jointed or
+/// not: each principal moment is raised to at least 0.4 m max(d, e) max(d, 20)
+/// (kg cm²), for its farthest joint d cm from its centre (0 with none) and its
+/// own largest half extent e; a body whose largest moment already reaches
+/// 0.4 m 20², or 10000 kg cm², is left as it is.
+///
+/// Free bodies (`inertia_roll.ues`, `mesh_roll.ues`): a ball of radius r
+/// under 20 cm rolls as if its moment were 0.4 m r · 20, not 0.4 m r² (down a
+/// slope a 15 cm ball gains 0.649 g sin θ, a 5 cm one 0.383, a 30 cm one 5/7
+/// as a solid sphere; thrown along a floor at 200 cm/s a 15 cm ball rolls on
+/// at 129.6 cm/s, not 141.8), whatever its mass, but a 10 cm ball of 250 kg
+/// (10000 kg cm²) rolls as a solid sphere where one of 249 kg does not.
 ///
 /// Fitted to `joint_inertia.ues` (the first frame's fall of a body hung
 /// level from one joint shows its moment about the hinge line): 10 cm
@@ -941,7 +944,9 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
 fn conditioned_inertia(i: Vector, mass: f64, reach: f64, extent: f64) -> Vector {
     const DISTANCE: f64 = 20.0;
     const RATIO: f64 = 0.4;
-    if i.x.max(i.y).max(i.z) >= RATIO * mass * DISTANCE * DISTANCE {
+    const HEAVY: f64 = 10_000.0;
+    let most = i.x.max(i.y).max(i.z);
+    if most >= RATIO * mass * DISTANCE * DISTANCE || most >= HEAVY {
         return i;
     }
     let least = RATIO * mass * reach.max(extent) * reach.max(DISTANCE);

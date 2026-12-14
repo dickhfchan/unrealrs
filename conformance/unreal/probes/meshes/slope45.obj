@@ -1,0 +1,7 @@
+# a 45 degree slope falling toward +x, 1000 cm long, 800 wide, centred on the origin
+# cm, Unreal axes (x forward, y right, z up); faces wound so (c-a)x(b-a), Unreal's face normal, points up or out
+v -353.5534 400 353.5534
+v 353.5534 400 -353.5534
+v 353.5534 -400 -353.5534
+v -353.5534 -400 353.5534
+f 1 2 3 4

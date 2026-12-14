@@ -1,0 +1,28 @@
+# Probe: inertia conditioning of free bodies. Balls of radius 2-60 cm (default
+# mass from their size) thrown along a floor at 200 cm/s slide into a roll: the
+# speed they roll on at shows the moment they act with. M*: 10 cm balls of
+# 1-249 kg and 250 kg; H*: 5, 15 and 18 cm balls of 80-1000 kg either side of
+# 10000 kg cm².
+spawn Actor Floor loc=0,0,-10 box=20000,20000,10 collision=block
+spawn Actor R2 loc=-6000,-9000,2.01 radius=2 collision=block physics=true vel=200,0,0
+spawn Actor R3 loc=-6000,-8200,3.01 radius=3 collision=block physics=true vel=200,0,0
+spawn Actor R5 loc=-6000,-7400,5.01 radius=5 collision=block physics=true vel=200,0,0
+spawn Actor R8 loc=-6000,-6600,8.01 radius=8 collision=block physics=true vel=200,0,0
+spawn Actor R10 loc=-6000,-5800,10.01 radius=10 collision=block physics=true vel=200,0,0
+spawn Actor R12 loc=-6000,-5000,12.01 radius=12 collision=block physics=true vel=200,0,0
+spawn Actor R15 loc=-6000,-4200,15.01 radius=15 collision=block physics=true vel=200,0,0
+spawn Actor R18 loc=-6000,-3400,18.01 radius=18 collision=block physics=true vel=200,0,0
+spawn Actor R19_5 loc=-6000,-2600,19.51 radius=19.5 collision=block physics=true vel=200,0,0
+spawn Actor R20_5 loc=-6000,-1800,20.51 radius=20.5 collision=block physics=true vel=200,0,0
+spawn Actor R25 loc=-6000,-1000,25.01 radius=25 collision=block physics=true vel=200,0,0
+spawn Actor R30 loc=-6000,-200,30.01 radius=30 collision=block physics=true vel=200,0,0
+spawn Actor R60 loc=-6000,600,60.01 radius=60 collision=block physics=true vel=200,0,0
+spawn Actor M1 loc=-6000,1400,10.01 radius=10 collision=block physics=true vel=200,0,0 mass=1
+spawn Actor M128 loc=-6000,2200,10.01 radius=10 collision=block physics=true vel=200,0,0 mass=128
+spawn Actor M249 loc=-6000,3000,10.01 radius=10 collision=block physics=true vel=200,0,0 mass=249
+spawn Actor M250 loc=-6000,3800,10.01 radius=10 collision=block physics=true vel=200,0,0 mass=250
+spawn Actor H5m300 loc=-6000,4600,5.01 radius=5 collision=block physics=true vel=200,0,0 mass=300
+spawn Actor H15m110 loc=-6000,5400,15.01 radius=15 collision=block physics=true vel=200,0,0 mass=110
+spawn Actor H15m120 loc=-6000,6200,15.01 radius=15 collision=block physics=true vel=200,0,0 mass=120
+spawn Actor H18m80 loc=-6000,7000,18.01 radius=18 collision=block physics=true vel=200,0,0 mass=80
+run 40

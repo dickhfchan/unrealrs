@@ -20,7 +20,7 @@
 //!   linear axes one at a time. Last, projection takes the linear error left
 //!   out of the first body alone. A body turned by a joint is turned the way
 //!   a quaternion is integrated (an angle of 2 atan(θ/2) for a step θ).
-//! - A small jointed body's inertia is conditioned upward (see
+//! - A small body's inertia, jointed or free, is conditioned upward (see
 //!   `physics::conditioned_inertia`): a ball hung 100 cm from the joint
 //!   starts to fall at 5/7 g whatever its own shape and mass
 //!   (`joint_pendulum.ues` `S`, `M`, `Box`; `joint_inertia.ues`).

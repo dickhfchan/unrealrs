@@ -49,11 +49,12 @@ probe/gas_abilities	0	0
 probe/gas_effects	0	0
 probe/gas_stacking	0	0
 probe/gas_tags	0	0
+probe/inertia_roll	0.1688	0
 probe/input_controller	0.0001	0
 probe/input_look	0.0001	0
 probe/joint_break	6.8686	0
 probe/joint_chain	2.4119	0
-probe/joint_door	35.8941	0
+probe/joint_door	14.7693	0
 probe/joint_drive	4.6814	0
 probe/joint_fixed	3.5445	0
 probe/joint_inertia	1.7679	0
@@ -64,7 +65,8 @@ probe/ledge_turned	0.0017	0
 probe/ledges	0.0001	0
 probe/mesh_back_bounce	76.5133	0
 probe/mesh_back_walk	1060.8305	224
-probe/mesh_bounce	358.2563	0
+probe/mesh_bounce	646.5144	6
+probe/mesh_roll	3.7371	0
 probe/mesh_walk	0.3312	3
 probe/moving_base	0.2525	2
 probe/moving_base2	0.0064	0
@@ -133,7 +135,7 @@ probe/rigid_spin_land	4.9457	0
 probe/rock_slide	0.0592	0
 probe/rootmotion_sources	0.0079	0
 probe/single_capsule	54.8412	0
-probe/single_convex	29.4855	0
+probe/single_convex	36.9467	0
 probe/step_fail	0.0004	1
 probe/step_limit	0.2500	0
 probe/step_touch	0.0001	0

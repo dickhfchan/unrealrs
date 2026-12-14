@@ -430,6 +430,8 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rigid_box_slide.ues` | boxes sliding along the floor at 100–500 cm/s with friction 0, 0.3, default and 1: resting on it, or landing on it from 0.5 cm; a slab and a tall 20 × 20 × 80 box | a box resting on its face slides flat even with friction 1 (within 0.14°); landing while sliding, the bounce's friction pitches it forward, about −0.92° by frame 3 with friction 1 whatever its speed, −0.52° with the default and none with 0.35, enough to tip it over at 300 and 500 cm/s |
 | `rock_slide.ues`, `yaw_slide.ues` | 50 cm boxes (and a 40 cm one) sliding on the floor at 320 cm/s, started rocking at 10 or 30 deg/s about pitch or roll, or turning at ±2 or 10 deg/s in yaw | a rocking box settles within two frames and slides on without turning (`R10`, rolled, keeps the −1.7° its first frames give it); every box stops at x 71.73; a yaw spin is braked by friction like a slide |
 | `rigid_push_point.ues` | 50 cm boxes resting on the floor given 12500 kg cm/s along +x at a point of their back face (z 5, 22.15, 25, 40, 49.99), 6000 at 22.15, and 250 then 12500 the next frame, as a character pushes `push_walk.ues`'s `BoxD_B` | a push at the capsule's height, the centre's or 40 cm is matched to 1 cm/s; one at the top edge tips the box over its front edge; after a 250 nudge the full push lifts the box faster (4.69 cm/s, unrealrs 1.91) and it brakes less while it rocks |
+| `inertia_roll.ues` | balls of 2-60 cm thrown along a floor at 200 cm/s, and 5-18 cm balls of 1-1000 kg | a free ball under 20 cm rolls on as if its moment were 0.4 m r · 20 (a 15 cm ball at 129.6 cm/s, not a solid sphere's 141.8), whatever its mass, until its moment reaches 10000 kg cm² (a 10 cm ball of 249 kg is conditioned, one of 250 kg not): Unreal's inertia conditioning, which `GetBodyInertiaTensor` does not show |
+| `mesh_roll.ues` | 15 cm balls rolling down triangle-mesh slopes (`meshes/slope10.obj`, `slope20`, `slope45`, and `slope30`) and box slopes of 10-45°; 5 and 30 cm balls and a 100 kg ball on the 30° mesh; a ball thrown along a flat mesh panel and a flat box | on a mesh and on a box a ball rolls alike: 0.649 g sin θ for 15 cm, 0.383 for 5 cm, 5/7 for 30 cm (inertia conditioning, as `inertia_roll.ues`) |
 | `rigid_box_stack.ues` | boxes stacked two and three high, one 10 cm aside, a 20 cm cube on a 40 cm one, two dropped onto each other | a stack rests, the top box sinking about 0.003 cm into the one below; a box 10 cm aside rests too; settled bodies freeze, a touching group together (`Offa`/`Offb` from frame 5, `S3*` from 13): asleep |
 | `rigid_ledge.ues` | 40 cm boxes on a 100 cm ledge overhanging its edge by 5–35 cm, and sliding off it at 50–200 cm/s | a box whose centre is over the ledge stays; one whose centre is past it tips off its edge and falls |
 | `rigid_ball_hit.ues` | a ball rolling at 100–400 cm/s into one resting 300 cm ahead, of default mass, 5 kg or 50 kg, frictionless, or hit 60 cm ahead while still sliding | the ball hit leaves at the speed of the hit alone but spinning at about two steps of floor friction (`F0`: 81.9 deg/s, one step 40.9), and the ball that hit loses as much more spin: each contact's friction a step is capped by friction × the normal impulse it keeps, and what the push's friction left unused stops the slip the bounce gave |
@@ -679,6 +681,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rock_slide.ues` | 0.059 cm | none; `R10` turns −1.81° (Unreal −1.72°), the rest within 0.06° (they turned up to 7° with the bounce threshold at 20) |
 | `probes/yaw_slide.ues` | 0.063 cm | none |
 | `probes/rigid_push_point.ues` | 49.8 cm | none; `Z22` 0.40, `Z25` 0.07, `Half` 0.16; `Z40` 7.9 and `Z50` 49.8 after tumbling; `Z5` 13.7, its push near the floor turning it 6.8° in its first frame (Unreal 3.5°); `Seq` 2.2, the nudged box of open difference 11 |
+| `probes/inertia_roll.ues` | 0.17 cm | none |
+| `probes/mesh_roll.ues` | 3.7 cm | none; the 15 cm balls 0.2 cm on the 10° slopes to 3.0 on the 45°, the 5 cm ball 3.7 (was 182 before free bodies were conditioned) |
 | `probes/rigid_box_stack.ues` | 0.26 cm (was 0.33) | 1 (`Fall2b` 0.24 cm); `S3c` 0.11 cm (was 0.28), `Offa`/`Offb` 0.02 cm, asleep from frame 5 as in Unreal |
 | `probes/rigid_ledge.ues` | 3.2 cm (was 13.6) | 2 (`O25` and `O35`, within 0.4 cm until they land on the floor and tumble, then 2–3 cm; they were 11–14 cm, drifting sideways the other way from Unreal's, until a settled contact took its corners in a fixed order, open difference 5); boxes sliding off 0.05 cm or less |
 | `probes/rigid_ball_hit.ues` | 9.81 cm (was 5.23) | 2 (`V100DA`); `NearA` 9.8 cm (was 1.0) and `NearB` 1.3 (was 5.2), open difference 5; `V400M5B` 1.4, every other lane 0.7 cm or less |
@@ -746,7 +750,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rootmotion_sources.ues` | 0.0079 cm | none |
 | `probes/joint_pendulum.ues` | 7.41 cm | `Rope` 7.4 (open difference 10), `Cone` 6.4; `S`, `M`, `Box`, `H2` 0.11; `V` 0.10; `L1`, `L2` 0.07; `Rail`, `H1`, `HT`, `Held` 0.001 or less; events in their frames |
 | `probes/joint_chain.ues` | 2.41 cm | `K5` 2.4, `B3` 1.2, `C4` 1.2; first links 0.13–0.25 |
-| `probes/joint_door.ues` | 35.7 cm | `SawBall` 35.7, `DoorBall` 20.0, `Door` 9.9 (after the ball hits: open difference 10); `Trap` 0.13 |
+| `probes/joint_door.ues` | 14.8 cm (was 35.7) | `DoorBall` 14.8, `SawBall` 6.9 (was 35.7, conditioned now it is free as well as jointed), `Door` 9.9, `DoorLim` 4.9 (after the ball hits: open difference 10); `Trap` 0.13 |
 | `probes/joint_fixed.ues` | 6.72 cm | `Tilt` 6.7 (landing tilted), `Fly` 1.8, `Drop` 1.3 |
 | `probes/joint_break.ues` | 6.87 cm | `LV40k` 6.9 (looping the loop, drifting from frame 1); every other lane under 0.01 cm; every `ConstraintBroken` in its frame |
 | `probes/joint_inertia.ues` | 1.77 cm | the plate 120 cm out by frame 60; small bodies 0.23 or less |
@@ -761,13 +765,13 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/compound_hammer.ues` | 91.8 cm (was 87.6; `Cap` 20.9, was 139) | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 139: it tips a little slower in its first frame here and falls asleep standing, where Unreal's tips over |
 | `probes/compound_stack.ues` | 14.1 cm (was 14.6) | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
 | `probes/single_capsule.ues` | 54.6 cm | `Roll` 0.21, `Drop` 0.97, `Push` 4.3, `Tip20` 5.5, `Tip5` 8.6, `Hit` 8.6 (`HitBall` 22 after); `Side` 54.6 (132 before the sliding friction hold): shot near one end it rolls about its axis faster and yaws less here (was: `Tip5` 66, `Roll` 286, `Side` 192, `Push` 47, `Hit` 66, none of them turning) |
-| `probes/single_convex.ues` | 25.8 cm | `Lean` 1.5, `Pyramid` 8.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 15.2 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 25.8 once it tumbles on landing (open difference 5) |
+| `probes/single_convex.ues` | 36.9 cm | `Lean` 1.5, `Pyramid` 8.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 15.2 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 36.9 once it tumbles on landing (open difference 5; it lands nearer Unreal's with its inertia conditioned, 2.7 cm off 10 frames on where it was 4.5, but tumbles apart later) |
 | `probes/push_drop.ues` | 51.2 cm (was 50.7) | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
 | `probes/mesh_walk.ues` | 0.33 cm | the terrain lanes `T1`–`T3`, 0.12 cm from their first floor check on the slope (started 8 cm above it) and up to 0.33 by the end; every other lane within 0.07 cm (`S2`, slow on the stairs), most within 0.001; events differ in 3 frames (when two hikers brush) |
-| `probes/mesh_bounce.ues` | 358 cm (was 1207) | none (was 57); `B1`, `B3`, projectiles whose bounces die out on the 30° slope, slide down it and off its end as in Unreal (0.005 cm; were 1207 cm, stopping on the slope); `K1` 358 cm, a ball rolling down the slope 8% slower in Unreal than on a box slope (`rigid_spheres.ues` `SlopeBall` matches), so `B3` sliding down meets it at another time; `K4` 42, a box landing on terrain; `K6` 2.4, a box landing flat across the seam; every other lane within 0.1 cm |
+| `probes/mesh_bounce.ues` | 647 cm (was 358) | none (was 57); `B1`, `B3`, projectiles whose bounces die out on the 30° slope, slide down it and off its end as in Unreal (0.005 cm; were 1207 cm, stopping on the slope); `K1`, the ball rolling down the slope, within 2.6 cm for 106 frames (was 95 cm by then) now its inertia is conditioned as in Unreal, until `B3` sliding down meets it (frame 114) and the two part (`K1` 647, `B3` 137); `K4` 37, a box landing on terrain; `K5` 9.0, `K6` 2.4, a box landing flat across the seam; every other lane within 3 cm |
 | `probes/mesh_back_walk.ues` | 1061 cm | the terrain lanes, whose walkers stall and slide on faces turned over; `R1`/`R3` 4.7 and 9.9 cm pressed against the ramp; every other lane within 0.05 cm |
 | `probes/mesh_back_bounce.ues` | 76.5 cm (was 1207) | none (was 57); the projectiles as in `mesh_bounce.ues` (`B4`, crossing terrain triangles, too); the bodies fall through as in Unreal (`K3` 45 cm, `K7` 77 cm on the way, turned by the contacts they still meet) |
 | `probes/framework_auto.ues`, `probes/framework_match.ues` | 0 | none; every event in its frame (the game mode, game state, controller and player state are not recorded) |
@@ -1064,8 +1068,8 @@ Open differences:
      limit is first hit (`joint_pendulum.ues` `Rope`, `Cone`), and a ball thrown round its joint
      at 500 cm/s drifts (`joint_break.ues` `LV40k`): Unreal's first frame also looks less
      converged (0.1 cm off its anchor);
-   - the inertia conditioning threshold (where bodies stop being conditioned) is bracketed only
-     by 0.4 m 20²; the drive gain of 1.5 is fitted, not explained; linear drives, motors on
+   - inertia conditioning stops at a moment of 0.4 m 20² or 10000 kg cm² (free balls,
+     `inertia_roll.ues`); for bodies other than balls those limits are not measured; the drive gain of 1.5 is fitted, not explained; linear drives, motors on
      linear axes, soft limits with their stiffness, and `parentdominates` are not modelled.
 11. **Characters and simulated bodies.** Pushing, standing and being hit follow the rules above
    (`push_*.ues`); the balls, the glancing and angled lanes, riding and the see-saw's first frames
@@ -1101,8 +1105,9 @@ Open differences:
    - hit events for simulated bodies' own contacts are not recorded.
 12. **Triangle meshes.** Characters on meshes facing up match to 0.33 cm (`mesh_walk.ues`).
    Left open:
-   - a ball rolling down a mesh slope rolls 8% slower in Unreal than down a box slope, and boxes
-     landing on terrain or across a seam turn differently (`mesh_bounce.ues` `K1`, `K4`, `K6`);
+   - boxes landing on terrain or across a seam turn differently (`mesh_bounce.ues` `K4`, `K6`).
+     A ball rolls down a mesh slope as down a box slope (`mesh_roll.ues`): `K1` rolled 8% slower
+     in Unreal because a 15 cm ball's inertia is conditioned (see `inertia_roll.ues`);
      a body's contacts with a mesh are the deepest triangle's merged with those of triangles
      touched along nearly the same normal, which is not measured;
    - which triangle's face is reported at an edge two triangles share is fitted from one stair
