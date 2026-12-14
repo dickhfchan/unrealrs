@@ -1255,6 +1255,14 @@ fn turn_round_normal(bodies: &[Body], c: &mut ManifoldContact) {
 /// on its face is left tilted by a few thousandths of a degree, as in UE
 /// 5.8.4 (`rigid_box_slide.ues`), where settling its points more fully each
 /// pass held it level.
+///
+/// On an edge (a manifold of two points) each point rubs, in the friction
+/// iterations, straight after it is pushed out, before the next point is
+/// looked at: a 50 cm box at rest given 12500 kg cm/s 20 cm below its centre
+/// (`rigid_push_point.ues` `Z5`) digs its back edge in and turns 3.5 degrees
+/// that frame in UE 5.8.4, where pushing both ends out before either rubs
+/// left friction and the push undoing each other's turn pass after pass, and
+/// the box at 6.8 degrees.
 fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, iteration: usize, dt: f64) {
     turn_round_normal(bodies, c);
     let n = c.n;
@@ -1300,20 +1308,35 @@ fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, iteration: usize,
     let moved = |ma: &Motion, mb: &Motion, pt: &Point| {
         ma.at(pt.ra) - c.b.map_or(Vector::ZERO, |_| mb.at(pt.rb))
     };
-    for (i, pt) in points.iter().enumerate() {
-        let sep = pt.sep + moved(&ma, &mb, pt).dot(n);
-        let p = &mut c.points[i];
-        let dl = ((-p.allowed - sep) / pt.wn).max(-p.lambda);
-        p.lambda += dl;
-        ma.push_dx = ma.push_dx + n * (dl * bodies[c.a].inv_mass());
-        ma.push_dth = ma.push_dth + bodies[c.a].inv_inertia(pt.ra.cross(n * dl));
-        if let Some(b) = c.b {
-            mb.push_dx = mb.push_dx - n * (dl * bodies[b].inv_mass());
-            mb.push_dth = mb.push_dth + bodies[b].inv_inertia(pt.rb.cross(n * -dl));
-        }
-    }
-    if iteration + FRICTION_ITERATIONS >= POSITION_ITERATIONS {
-        for (i, pt) in points.iter().enumerate() {
+    let rubbing = iteration + FRICTION_ITERATIONS >= POSITION_ITERATIONS;
+    // On an edge (two points) each point's friction follows its own push
+    // out; otherwise every point is pushed out before any rubs (see above).
+    let interleave = points.len() <= 2;
+    let count = points.len();
+    let order: Vec<(usize, bool)> = if interleave {
+        (0..count)
+            .flat_map(|i| std::iter::once((i, false)).chain(rubbing.then_some((i, true))))
+            .collect()
+    } else {
+        (0..count)
+            .map(|i| (i, false))
+            .chain((0..count).filter(|_| rubbing).map(|i| (i, true)))
+            .collect()
+    };
+    for (i, rub) in order {
+        let pt = &points[i];
+        if !rub {
+            let sep = pt.sep + moved(&ma, &mb, pt).dot(n);
+            let p = &mut c.points[i];
+            let dl = ((-p.allowed - sep) / pt.wn).max(-p.lambda);
+            p.lambda += dl;
+            ma.push_dx = ma.push_dx + n * (dl * bodies[c.a].inv_mass());
+            ma.push_dth = ma.push_dth + bodies[c.a].inv_inertia(pt.ra.cross(n * dl));
+            if let Some(b) = c.b {
+                mb.push_dx = mb.push_dx - n * (dl * bodies[b].inv_mass());
+                mb.push_dth = mb.push_dth + bodies[b].inv_inertia(pt.rb.cross(n * -dl));
+            }
+        } else {
             let d = pt.slip + moved(&ma, &mb, pt);
             let p = &mut c.points[i];
             let mut want = p.held;
@@ -1337,6 +1360,8 @@ fn position_pass(bodies: &mut [Body], c: &mut ManifoldContact, iteration: usize,
                 mb.rub_dth = mb.rub_dth + bodies[b].inv_inertia(pt.rb.cross(-dj));
             }
         }
+    }
+    if rubbing {
         c.rubbed = moving_in;
     }
     // Pushed on through a contact it does not move into, a body is moved by
