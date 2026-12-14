@@ -442,7 +442,8 @@ bool ASceneRecorder::Impulse(const TArray<FString>& Tokens)
 		return false;
 	}
 	double Radius = 0.0, Strength = 0.0;
-	bool bVelChange = false, bLinear = true, bOrigin = false;
+	bool bVelChange = false, bLinear = true, bOrigin = false, bAt = false;
+	FVector At = FVector::ZeroVector;
 	for (int32 i = First; i < Tokens.Num(); ++i)
 	{
 		FString Key, Value;
@@ -456,6 +457,7 @@ bool ASceneRecorder::Impulse(const TArray<FString>& Tokens)
 		else if (Key == TEXT("radius") && bRadial) { bOk = ParseDamageNumber(Value, Radius); }
 		else if (Key == TEXT("strength") && bRadial) { bOk = ParseDamageNumber(Value, Strength); }
 		else if (Key == TEXT("falloff") && bRadial) { bLinear = Value == TEXT("linear"); bOk = bLinear || Value == TEXT("constant"); }
+		else if (Key == TEXT("at") && !bRadial) { bOk = bAt = ParseDamageVector(Value, At); }
 		else { bOk = false; }
 		if (!bOk)
 		{
@@ -463,13 +465,17 @@ bool ASceneRecorder::Impulse(const TArray<FString>& Tokens)
 			return false;
 		}
 	}
-	if (bRadial && !bOrigin)
+	if ((bRadial && !bOrigin) || (bAt && bVelChange))
 	{
 		return false;
 	}
 	const ERadialImpulseFalloff Falloff = bLinear ? RIF_Linear : RIF_Constant;
 	if (ACharacter* Character = Cast<ACharacter>(Target))
 	{
+		if (bAt)
+		{
+			return false;
+		}
 		UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
 		if (bRadial) { Movement->AddRadialImpulse(Origin, Radius, Strength, Falloff, bVelChange); }
 		else { Movement->AddImpulse(Impulse, bVelChange); }
@@ -482,6 +488,7 @@ bool ASceneRecorder::Impulse(const TArray<FString>& Tokens)
 		return false;
 	}
 	if (bRadial) { Body->AddRadialImpulse(Origin, Radius, Strength, Falloff, bVelChange); }
+	else if (bAt) { Body->AddImpulseAtLocation(Impulse, At); }
 	else { Body->AddImpulse(Impulse, NAME_None, bVelChange); }
 	return true;
 }

@@ -800,6 +800,7 @@ pub(crate) fn impulse_command(
     };
     let (mut origin, mut radius, mut strength) = (None, 0.0, 0.0);
     let (mut linear, mut vel_change) = (true, false);
+    let mut point = None;
     for &(k, v) in pairs {
         match (k, v, radial) {
             ("velchange", "true", _) => vel_change = true,
@@ -807,13 +808,20 @@ pub(crate) fn impulse_command(
             ("origin", _, true) => origin = Some(vec3(k, v)?),
             ("radius", _, true) => radius = number(k, v)?,
             ("strength", _, true) => strength = number(k, v)?,
+            ("at", _, false) => point = Some(vec3(k, v)?),
             ("falloff", "linear", true) => linear = true,
             ("falloff", "constant", true) => linear = false,
             _ => return Err(format!("{command}: bad argument '{k}={v}'")),
         }
     }
     let at = world.location(target);
+    if point.is_some() && vel_change {
+        return Err("impulse: at= takes an impulse, not a velocity change".into());
+    }
     if let Some(movement) = world.component_mut::<CharacterMovementComponent>(target) {
+        if point.is_some() {
+            return Err("impulse: at= is for simulated bodies".into());
+        }
         match origin {
             Some(origin) if radial => {
                 movement.add_radial_impulse(at, origin, radius, strength, linear, vel_change)
@@ -838,7 +846,7 @@ pub(crate) fn impulse_command(
                 Some(rb) if vel_change => rb.mass,
                 _ => 1.0,
             };
-            crate::physics::add_impulse_at(world, target, impulse * scale, at);
+            crate::physics::add_impulse_at(world, target, impulse * scale, point.unwrap_or(at));
         }
     }
     Ok(())

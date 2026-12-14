@@ -560,3 +560,29 @@ fn a_cone_of_hulls_with_a_faceted_base_does_not_sink_into_the_floor() {
         assert!(lowest > -3.0, "{lowest}");
     }
 }
+
+#[test]
+fn an_impulse_at_a_point_turns_a_box_as_it_pushes_it() {
+    // rigid_push_point.ues `Z22` and `Z50`: 12500 kg cm/s along +x on a
+    // resting 50 cm box's back face. UE 5.8.4, the next frame: at the
+    // capsule's height (z 22.15) 320.6 cm/s, pitched +0.287 degrees; at the
+    // top edge (z 49.99) tipped -9.72 degrees over its front edge.
+    let mut s = scene(
+        "spawn Actor A loc=0,-6000,25.01 box=25,25,25 collision=block physics=true\n\
+         spawn Actor B loc=0,-3000,25.01 box=25,25,25 collision=block physics=true",
+    );
+    s.exec_line("run 10").unwrap();
+    s.exec_line("impulse A 12500,0,0 at=-25,-6000,22.15")
+        .unwrap();
+    s.exec_line("impulse B 12500,0,0 at=-25,-3000,49.99")
+        .unwrap();
+    let before = loc(&s, "A").x;
+    s.exec_line("run 1").unwrap();
+    let v = (loc(&s, "A").x - before) * 60.0;
+    assert!((v - 320.6).abs() < 2.0, "{v}");
+    assert!((pitch(&s, "A") - 0.287).abs() < 0.1, "{}", pitch(&s, "A"));
+    assert!((pitch(&s, "B") + 9.72).abs() < 0.5, "{}", pitch(&s, "B"));
+    assert!(s
+        .exec_line("impulse A 1,0,0 at=0,0,0 velchange=true")
+        .is_err());
+}

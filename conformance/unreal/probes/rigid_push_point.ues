@@ -1,0 +1,27 @@
+# 50 cm boxes (default mass, 37.4 kg) resting on the floor (0.01 cm above it)
+# given an impulse along +x at a point on their back face (x -25 from their
+# centre), as a character's push gives one (push_walk.ues): 12500 kg cm/s at
+# z 22.15 (the capsule's lower hemisphere, Z22), 25 (the centre's height,
+# Z25), 40, 49.99 (the top edge, Z50) and 5; 6000 at z 22.15 (Half); and
+# Seq: 250 at z 22.15 one frame, then 12500 there the next, as BoxD_B in
+# push_walk.ues is pushed at frames 29 and 30.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Z22 loc=0,-6000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Z25 loc=0,-5000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Z40 loc=0,-4000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Z50 loc=0,-3000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Z5 loc=0,-2000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Half loc=0,-1000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Seq loc=0,0,25.01 box=25,25,25 collision=block physics=true
+run 10
+impulse Z22 12500,0,0 at=-25,-6000,22.15
+impulse Z25 12500,0,0 at=-25,-5000,25
+impulse Z40 12500,0,0 at=-25,-4000,40
+impulse Z50 12500,0,0 at=-25,-3000,49.99
+impulse Z5 12500,0,0 at=-25,-2000,5
+impulse Half 6000,0,0 at=-25,-1000,22.15
+impulse Seq 250,0,0 at=-25,0,22.15
+run 1
+impulse Seq 12500,0,0 at=-24.98,0,22.15
+run 60

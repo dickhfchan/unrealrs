@@ -127,6 +127,7 @@ probe/rigid_land_air4	0.0007	0
 probe/rigid_land_flat	1.7945	0
 probe/rigid_ledge	3.2161	0
 probe/rigid_pairs	1.3483	0
+probe/rigid_push_point	49.7869	0
 probe/rigid_spheres	0.6631	0
 probe/rigid_spin_land	4.9457	0
 probe/rock_slide	0.0592	0
