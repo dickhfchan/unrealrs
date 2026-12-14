@@ -2224,11 +2224,12 @@ impl CharacterMovementComponent {
     /// 200 kg box, nudged 1.25 cm/s a hit, after four).
     const NUDGE_KEPT: f64 = 0.5;
 
-    /// Where a move of the character's capsule met `body`: the point of the
-    /// capsule's axis nearest the body (on a flat face, as low as the face
-    /// reaches, which is the centre of the capsule's lower hemisphere above
-    /// the floor; UE 5.8.4 mostly reports that height), out to the surface
-    /// along the hit normal.
+    /// Where a move of the character's capsule met `body`: on a tilted box
+    /// face, where the capsule first touches it (`tilted_face_contact`);
+    /// otherwise the point of the capsule's axis nearest the body (on a level
+    /// face, as low as the face reaches, which is the centre of the capsule's
+    /// lower hemisphere above the floor; UE 5.8.4 mostly reports that height),
+    /// out to the surface along the hit normal.
     fn impact_point(owner: ActorId, world: &World, hit: &Hit, body: ActorId) -> Vector {
         let at = world.location(owner);
         let (radius, half) = match world.component::<ShapeComponent>(owner).map(|s| &s.shape) {
@@ -2246,6 +2247,17 @@ impl CharacterMovementComponent {
         let t = world.world_transform(body);
         let z = match world.component::<ShapeComponent>(body).map(|s| &s.shape) {
             Some(Shape::Sphere { .. }) => t.translation.z,
+            Some(Shape::Box { half_extent }) => {
+                let ends = (
+                    Vector::new(at.x, at.y, lower),
+                    Vector::new(at.x, at.y, upper),
+                );
+                if let Some(point) = tilted_face_contact(&t, *half_extent, hit.normal, ends) {
+                    return point;
+                }
+                let (bottom, top) = body_extent_z(world, body);
+                lower.max(bottom).min(top)
+            }
             _ => {
                 let (bottom, top) = body_extent_z(world, body);
                 lower.max(bottom).min(top)
@@ -2351,6 +2363,56 @@ impl CharacterMovementComponent {
 }
 
 /// The lowest and highest z of an actor's root shape.
+/// Below this, a box face's normal is taken as level: the capsule's side
+/// lies flat along it and touches the whole height they share, where Unreal
+/// reports no one point (UE 5.8.4, `push_walk.ues`: z 22.15 mostly, 37.34
+/// on some flat boxes). A face pitched 0.0013° (2.3e-5) is tilted.
+const LEVEL_FACE_NORMAL_Z: f64 = 1e-6;
+
+/// Where a capsule whose axis runs between `ends` (lower, upper) first
+/// touches the face of the box `t`, `half_extent` that faces `normal` (the
+/// hit normal, out of the box), when that face is tilted: the end of the
+/// axis nearer the face's plane, projected onto it and kept within the face,
+/// so the capsule's lower hemisphere meets a face leaning away from it below
+/// its centre, and its side the top edge of one leaning towards it. UE 5.8.4
+/// pushes there (`push_walk.ues`: pitched back 0.0013–0.055° the point is
+/// the top edge, z 49.97–50.0; pitched forward 2.41° and 6.0°, 21.31 and
+/// 20.06, the hemisphere's centre 22.15 less 20 × the sine). `None` for a
+/// level face.
+fn tilted_face_contact(
+    t: &Transform,
+    half_extent: Vector,
+    normal: Vector,
+    ends: (Vector, Vector),
+) -> Option<Vector> {
+    let axes = [
+        t.rotation.rotate_vector(Vector::new(1.0, 0.0, 0.0)),
+        t.rotation.rotate_vector(Vector::new(0.0, 1.0, 0.0)),
+        t.rotation.rotate_vector(Vector::new(0.0, 0.0, 1.0)),
+    ];
+    let h = [
+        half_extent.x * t.scale.x.abs(),
+        half_extent.y * t.scale.y.abs(),
+        half_extent.z * t.scale.z.abs(),
+    ];
+    let (face, sign) = (0..3).flat_map(|i| [(i, 1.0), (i, -1.0)]).max_by(|a, b| {
+        let da = axes[a.0].dot(normal) * a.1;
+        let db = axes[b.0].dot(normal) * b.1;
+        da.total_cmp(&db)
+    })?;
+    let n = axes[face] * sign;
+    if n.z.abs() < LEVEL_FACE_NORMAL_Z {
+        return None;
+    }
+    let centre = t.translation + n * h[face];
+    let end = if n.z < 0.0 { ends.1 } else { ends.0 };
+    let on_plane = end - n * (end - centre).dot(n);
+    let offset = on_plane - centre;
+    Some((0..3).filter(|&j| j != face).fold(centre, |p, j| {
+        p + axes[j] * offset.dot(axes[j]).clamp(-h[j], h[j])
+    }))
+}
+
 fn body_extent_z(world: &World, id: ActorId) -> (f64, f64) {
     let t = world.world_transform(id);
     let c = t.translation.z;
@@ -2954,5 +3016,47 @@ impl Component for CharacterMovementComponent {
         "OutofWaterZ" => out_of_water_z,
         "MaxOutOfWaterStepHeight" => max_out_of_water_step_height,
         "bUseControllerRotationYaw" => use_controller_rotation_yaw,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The 50 cm box of `push_walk.ues` and a capsule (radius 20, half
+    /// height 50) standing at z 52.15 behind its -x face.
+    fn push(pitch: f64) -> Option<Vector> {
+        let t = Transform {
+            rotation: Rotator::new(pitch, 0.0, 0.0).quaternion(),
+            translation: Vector::new(0.0, 0.0, 25.0),
+            scale: Vector::new(1.0, 1.0, 1.0),
+        };
+        let ends = (
+            Vector::new(-45.0, 0.0, 22.15),
+            Vector::new(-45.0, 0.0, 82.15),
+        );
+        tilted_face_contact(
+            &t,
+            Vector::new(25.0, 25.0, 25.0),
+            Vector::new(-1.0, 0.0, 0.0),
+            ends,
+        )
+    }
+
+    #[test]
+    fn level_face_has_no_tilted_contact() {
+        assert!(push(0.0).is_none());
+    }
+
+    #[test]
+    fn face_pitched_back_is_pushed_at_its_top_edge() {
+        let p = push(0.017).expect("tilted");
+        assert!((p.z - 50.0).abs() < 0.01, "{p:?}");
+    }
+
+    #[test]
+    fn face_pitched_away_is_pushed_below_the_hemisphere_centre() {
+        let p = push(-2.4067).expect("tilted");
+        assert!((p.z - 21.31).abs() < 0.01, "{p:?}");
     }
 }

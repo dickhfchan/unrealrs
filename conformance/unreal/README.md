@@ -745,8 +745,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_break.ues` | 6.87 cm | `LV40k` 6.9 (looping the loop, drifting from frame 1); every other lane under 0.01 cm; every `ConstraintBroken` in its frame |
 | `probes/joint_inertia.ues` | 1.77 cm | the plate 120 cm out by frame 60; small bodies 0.23 or less |
 | `probes/joint_drive.ues` | 4.68 cm | `Ori100` 4.7, `Ori1000` 2.5; velocity drives 0.64 or less |
-| `probes/push_walk.ues` | 1179 cm (was 1276) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 6.1); boxes, once pushed hard, tip and tumble differently (open difference 11): `BoxM5` 0.31 (`_B` 1053), `BoxM50` 12.1 (`_B` 74.7), `BoxD` 74.9 (`_B` 334), `BoxM200` 102 (`_B` 398), `BoxM1000` 122, `Slow` 17.7 (`_B` 119), `Tall` 22.8 (`_B` 365), `Fast` 85.2 (`_B` 1224) |
-| `probes/push_props.ues` | 1466 cm (was 1536; 43 event frames, was 57) | `NoPhys`, `Init0` match; `Push0` 0.24; `ZOffTop` 0.85, `ZOff` 7.7; the others are `BoxD` with another push and tumble alike (open difference 11): characters 20–75, boxes 83–1360 (`PerKg`) |
+| `probes/push_walk.ues` | 1970 cm (was 1179) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 6.1); boxes, once pushed hard, tip and tumble differently (open difference 11), and which edge of a box a push meets turns on a tilt of hundredths of a degree, so these lanes swing from run to run of the model: `BoxM5` 0.31 (`_B` 1964), `BoxM50` 25.8 (`_B` 236), `BoxD` 89.7 (`_B` 521), `BoxM200` 52.1 (`_B` 76.8), `BoxM1000` 123, `Slow` 18.9 (`_B` 109), `Tall` 34.3 (`_B` 195), `Fast` 114 (`_B` 1221) |
+| `probes/push_props.ues` | 5494 cm (was 1466; 38 event frames, was 43) | `NoPhys`, `Init0` match; `Push0` 0.24; `ZOffTop` 1.1, `ZOff` 30.1; the others are `BoxD` with another push and tumble alike (open difference 11): characters 22–90, boxes 95–5071 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
 | `probes/compound_mass.ues` | 0 | none |
 | `probes/compound_l.ues` | 408 cm (was 317) | `Free` 0.0001 cm in free flight, 408 cm after it lands spinning at 120 deg/s (chaotic once it lands); `Tilt` 4.3 (was 26); `Flat` 0.13, `Post` 1.7; `Tilt` 26, `Spin` 35 (landing on an edge or corner while turning: open difference 5) |
@@ -1056,8 +1056,18 @@ Open differences:
      in unrealrs a box at rest needs nudging into motion before full pushes count (static
      friction stops the 250 kg cm/s first push), which is fitted, not measured: half of each
      initial push's speed is remembered for the next frame's test;
-   - where Unreal reports the impact point varies (z 22.15, 37.34, 23.70 or 49.99 on the same
-     box); unrealrs uses the capsule's lower hemisphere centre, clamped to the body's height;
+   - a box is pushed where the capsule first meets its face, so the face's tilt decides it: in
+     every logged hit of `push_walk.ues` and `push_props.ues`, a box pitched back towards the
+     character by 0.0013–0.055° is pushed at its top edge (z 49.97–50.0, 25 cm above its centre,
+     which tips it over its front edge and throws it), one pitched away at the capsule's lower
+     hemisphere (22.15 less 20 × the sine of the pitch: 21.31 at 2.41°, 20.06 at 6.0°); unrealrs
+     does the same. On a level face Unreal's point has no rule (22.15 mostly, 37.34 on some
+     boxes), and unrealrs keeps the lower hemisphere's centre. What it cannot match is the tilt
+     itself: a box sliding on its face in Unreal rides on its trailing edge, pitched +0.011 to
+     +0.021° and sunk 0.002–0.003 cm (`rigid_box_slide.ues` `R500`, `R500F03`, even frictionless
+     `R500F0`; `push_walk.ues` `BoxD_B` +0.0170° before the hit at frame 44), or with friction 1
+     on its leading edge, −0.12°, where unrealrs holds it level; so a second push meets the top
+     in Unreal and the bottom in unrealrs;
    - a 100 kg character standing on a 5 kg plank on the floor (`push_stand.ues` `WalkOn`): the
      weight at the plank's end tips it through the floor in unrealrs, while in Unreal the plank
      stays put until the character walks off;
