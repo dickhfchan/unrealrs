@@ -1746,7 +1746,20 @@ impl Solid {
             .max_by(|a, b| deepest(a).total_cmp(&deepest(b)))?
             .clone();
         if found.len() == 1 {
-            return Some(first);
+            let settled = first
+                .settled
+                .iter()
+                .map(|&(p, _)| (p, 0.0))
+                .collect::<Vec<_>>();
+            let settled = around_order(settled, first.normal)
+                .into_iter()
+                .filter_map(|(q, _)| first.settled.iter().find(|p| p.0 == q).copied())
+                .collect();
+            return Some(Manifold {
+                normal: first.normal,
+                points: around_order(first.points, first.normal),
+                settled,
+            });
         }
         let n = first.normal;
         let mut points: Vec<(Vector, f64)> = Vec::new();
@@ -1772,10 +1785,45 @@ impl Solid {
         }
         Some(Manifold {
             normal: n,
-            points: solve_order(points),
+            points: around_order(points, n),
             settled: Vec::new(),
         })
     }
+}
+
+/// A mesh contact's points in the order UE 5.8.4 solves them: the deepest
+/// first, as `solve_order` picks it, then the rest round the outline,
+/// clockwise seen from the side the normal points to. On a box the corner
+/// opposite the first comes second (`solve_order`); on a triangle a cube
+/// landing flat tilts as this order gives, to 0.001 degrees the frame after
+/// (`mesh_rest_push.ues` `L1`, turned 30 degrees: pitch 0.12, roll -0.181;
+/// `L6`: 0.031, -0.091; on a box `box_land_yaw.ues` `B30` 0.17, -0.575).
+fn around_order(points: Vec<(Vector, f64)>, n: Vector) -> Vec<(Vector, f64)> {
+    if points.len() < 3 {
+        return solve_order(points);
+    }
+    let first = solve_order(points.clone())[0].0;
+    let mid = points.iter().fold(Vector::ZERO, |a, p| a + p.0) / points.len() as f64;
+    let u = normalized_or(first - mid, Vector::FORWARD);
+    let u = normalized_or(u - n * u.dot(n), Vector::FORWARD);
+    let v = n.cross(u);
+    // Clockwise from the first: the angle about the normal falls.
+    let turn = |p: Vector| {
+        let d = p - mid;
+        let a = -d.dot(v).atan2(d.dot(u));
+        if a < 0.0 {
+            a + std::f64::consts::TAU
+        } else {
+            a
+        }
+    };
+    let mut ordered = points;
+    ordered.sort_by(|a, b| {
+        let first_a = a.0 == first;
+        let first_b = b.0 == first;
+        first_b.cmp(&first_a).then(turn(a.0).total_cmp(&turn(b.0)))
+    });
+    ordered
 }
 
 /// How a cast met a mesh triangle: on its face or on an edge or corner, and

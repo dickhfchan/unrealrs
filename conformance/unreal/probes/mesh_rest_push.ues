@@ -1,0 +1,25 @@
+# Probe: 50 cm cubes resting on a floor of two triangles (seam along x = y),
+# each inside the triangle x > y, pushed as rigid_push_point.ues pushes them on a
+# box floor: 12500 kg cm/s along +x at z 22.15 (Z22), 5 (Z5) and 40 (Z40) on
+# the back face; Up: 8000 up at the top near the +x edge, so it tips and falls
+# back; R rests untouched. L*: 40 cm cubes turned 30 degrees dropped flat from
+# 40 cm at spots across the same triangle (M30O of box_land_yaw.ues is L1's).
+set kill_z=-1000
+spawn Actor Floor loc=0,0,0 tris=4000,4000,0;4000,-4000,0;-4000,-4000,0;-4000,4000,0;4000,4000,0;-4000,-4000,0 collision=block
+spawn Actor R loc=1500,-1500,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Z22 loc=1500,-2500,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Z5 loc=1500,-3500,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Z40 loc=2500,-1500,25.01 box=25,25,25 collision=block physics=true
+spawn Actor Up loc=2500,-2500,25.01 box=25,25,25 collision=block physics=true
+spawn Actor L1 loc=400,-400,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor L2 loc=600,-200,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor L3 loc=200,-600,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor L4 loc=-300,-800,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor L5 loc=3000,-3500,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor L6 loc=-1500,-3000,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+run 10
+impulse Z22 12500,0,0 at=1475,-2500,22.15
+impulse Z5 12500,0,0 at=1475,-3500,5
+impulse Z40 12500,0,0 at=2475,-1500,40
+impulse Up 0,0,8000 at=2520,-2500,50
+run 60

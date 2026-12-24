@@ -19,7 +19,7 @@ probe/blocked_pullback	0.0001	0
 probe/blocked_redo	0.0000	0
 probe/blocked_repeat	0.8070	2
 probe/blocked_walk	0.8070	25
-probe/box_land_yaw	5.2565	0
+probe/box_land_yaw	2.6102	0
 probe/braking_friction	0.0021	0
 probe/braking_stop	0.0001	0
 probe/camera_arm	0.0000	0
@@ -65,9 +65,10 @@ probe/ledge_angle	0.0016	0
 probe/ledge_settings	2.1485	4
 probe/ledge_turned	0.0017	0
 probe/ledges	0.0001	0
-probe/mesh_back_bounce	76.5133	0
+probe/mesh_back_bounce	76.4304	0
 probe/mesh_back_walk	1060.8305	224
 probe/mesh_bounce	646.5144	6
+probe/mesh_rest_push	7.6758	0
 probe/mesh_roll	3.7371	0
 probe/mesh_walk	0.3312	3
 probe/moving_base	0.2525	2

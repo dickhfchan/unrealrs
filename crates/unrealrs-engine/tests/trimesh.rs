@@ -436,3 +436,26 @@ fn back_faces_block_casts_but_not_bodies_or_walking() {
     let p = s.world.location(s.world.find_actor("P").unwrap());
     assert!(close(p.z, 52.15, 1e-3) && p.x > 500.0, "{p:?}");
 }
+
+#[test]
+fn a_cube_landing_flat_on_a_triangle_tilts_less_than_on_a_box() {
+    // mesh_rest_push.ues `L1` and box_land_yaw.ues `B30`: a 40 cm cube turned
+    // 30 degrees dropped flat from 40 cm. UE 5.8.4 the frame after it lands:
+    // on a triangle pitched 0.12 and rolled -0.181 degrees, 21.249 cm up; on a
+    // box 0.17, -0.575 and 21.219. A triangle's corners are solved round its
+    // outline, a box's first corner and then the opposite one.
+    let cube = "spawn Actor C loc=400,-400,60 rot=0,30,0 box=20,20,20 collision=block physics=true\nrun 18";
+    for (mesh, pitch, roll, z) in [(true, 0.12, -0.181, 21.249), (false, 0.17, -0.575, 21.219)] {
+        let w = floor_scene(mesh, cube);
+        let id = w.find_actor("C").unwrap();
+        let t = w.world_transform(id);
+        let r = t.rotation.rotator();
+        assert!(close(r.pitch, pitch, 0.005), "mesh {mesh}: {r:?}");
+        assert!(close(r.roll, roll, 0.005), "mesh {mesh}: {r:?}");
+        assert!(
+            close(t.translation.z, z, 0.005),
+            "mesh {mesh}: {:?}",
+            t.translation
+        );
+    }
+}
