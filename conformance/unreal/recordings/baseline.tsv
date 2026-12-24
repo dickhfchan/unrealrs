@@ -70,6 +70,7 @@ probe/mesh_back_walk	1060.8305	224
 probe/mesh_bounce	646.5144	6
 probe/mesh_rest_push	7.6758	0
 probe/mesh_roll	3.7371	0
+probe/mesh_seam_land	3.1982	0
 probe/mesh_walk	0.3312	3
 probe/moving_base	0.2525	2
 probe/moving_base2	0.0064	0

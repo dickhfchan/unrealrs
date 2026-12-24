@@ -1,0 +1,21 @@
+# Probe: 40 cm cubes dropped flat from 40 cm onto a floor of two triangles, across
+# its seam (the line x = y). Names give the turn about the vertical and how far
+# the centre is off the seam (cm, positive toward the triangle x > y): S30_5 is
+# turned 30 degrees, 5 cm off. box_land_yaw.ues's M0, M30 and M45 are S0_0,
+# S30_0 and S45_0.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,0 tris=4000,4000,0;4000,-4000,0;-4000,-4000,0;-4000,4000,0;4000,4000,0;-4000,-4000,0 collision=block
+spawn Actor S0_0 loc=-1800.0000,-1800.0000,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor S0_5 loc=-1496.4645,-1503.5355,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor S0_10 loc=-1192.9289,-1207.0711,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor S0_20 loc=-885.8579,-914.1421,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor S0_m10 loc=-607.0711,-592.9289,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor S45_0 loc=-300.0000,-300.0000,60 rot=0,45,0 box=20,20,20 collision=block physics=true
+spawn Actor S45_10 loc=7.0711,-7.0711,60 rot=0,45,0 box=20,20,20 collision=block physics=true
+spawn Actor S30_0 loc=300.0000,300.0000,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor S30_5 loc=603.5355,596.4645,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor S30_10 loc=907.0711,892.9289,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor S30_m5 loc=1196.4645,1203.5355,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor S15_0 loc=1500.0000,1500.0000,60 rot=0,15,0 box=20,20,20 collision=block physics=true
+spawn Actor S60_0 loc=1800.0000,1800.0000,60 rot=0,60,0 box=20,20,20 collision=block physics=true
+run 60
