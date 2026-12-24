@@ -432,6 +432,7 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rigid_push_point.ues` | 50 cm boxes resting on the floor given 12500 kg cm/s along +x at a point of their back face (z 5, 22.15, 25, 40, 49.99), 6000 at 22.15, and 250 then 12500 the next frame, as a character pushes `push_walk.ues`'s `BoxD_B` | a push at the capsule's height, the centre's or 40 cm is matched to 1 cm/s; one at the top edge tips the box over its front edge; one 20 cm below the centre digs the back edge in and the box turns 3.5° that frame; after a 250 nudge the full push lifts the box faster (4.69 cm/s, unrealrs 3.87) and it brakes less while it rocks |
 | `inertia_roll.ues` | balls of 2-60 cm thrown along a floor at 200 cm/s, and 5-18 cm balls of 1-1000 kg | a free ball under 20 cm rolls on as if its moment were 0.4 m r · 20 (a 15 cm ball at 129.6 cm/s, not a solid sphere's 141.8), whatever its mass, until its moment reaches 10000 kg cm² (a 10 cm ball of 249 kg is conditioned, one of 250 kg not): Unreal's inertia conditioning, which `GetBodyInertiaTensor` does not show |
 | `mesh_roll.ues` | 15 cm balls rolling down triangle-mesh slopes (`meshes/slope10.obj`, `slope20`, `slope45`, and `slope30`) and box slopes of 10-45°; 5 and 30 cm balls and a 100 kg ball on the 30° mesh; a ball thrown along a flat mesh panel and a flat box | on a mesh and on a box a ball rolls alike: 0.649 g sin θ for 15 cm, 0.383 for 5 cm, 5/7 for 30 cm (inertia conditioning, as `inertia_roll.ues`) |
+| `box_land_yaw.ues` | 40 cm cubes dropped flat from 40 cm, turned 0-45° about the vertical, onto a box floor (`B*`) and onto a floor of two triangles, on its seam (`M0`, `M30`, `M45`) and off it (`M30O`) | on a box a cube lands tilting a little (`B30` 0.17° pitch, −0.58° roll the frame after) as unrealrs's ordered push-out gives; on a triangle it tilts less (`M30O` −0.18° roll) and bounces higher (21.25 cm against 21.22), and across the seam at 30° not at all |
 | `rigid_box_stack.ues` | boxes stacked two and three high, one 10 cm aside, a 20 cm cube on a 40 cm one, two dropped onto each other | a stack rests, the top box sinking about 0.003 cm into the one below; a box 10 cm aside rests too; settled bodies freeze, a touching group together (`Offa`/`Offb` from frame 5, `S3*` from 13): asleep |
 | `rigid_ledge.ues` | 40 cm boxes on a 100 cm ledge overhanging its edge by 5–35 cm, and sliding off it at 50–200 cm/s | a box whose centre is over the ledge stays; one whose centre is past it tips off its edge and falls |
 | `rigid_ball_hit.ues` | a ball rolling at 100–400 cm/s into one resting 300 cm ahead, of default mass, 5 kg or 50 kg, frictionless, or hit 60 cm ahead while still sliding | the ball hit leaves at the speed of the hit alone but spinning at about two steps of floor friction (`F0`: 81.9 deg/s, one step 40.9), and the ball that hit loses as much more spin: each contact's friction a step is capped by friction × the normal impulse it keeps, and what the push's friction left unused stops the slip the bounce gave |
@@ -684,6 +685,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rigid_push_point.ues` | 49.8 cm | none; `Z22` 0.10 (was 0.40), `Z25` 0.07, `Half` 0.19; `Z5` 2.8 (was 13.7: the push near the floor digs its back edge in, and it turns 4.5° its first frame where Unreal's turns 3.5°, 6.8° before each end of the edge rubbed as it was pushed out); `Z40` 7.7 and `Z50` 49.8 after tumbling; `Seq` 1.76 (was 2.2), the nudged box of open difference 11 |
 | `probes/inertia_roll.ues` | 0.17 cm | none |
 | `probes/mesh_roll.ues` | 3.7 cm | none; the 15 cm balls 0.2 cm on the 10° slopes to 3.0 on the 45°, the 5 cm ball 3.7 (was 182 before free bodies were conditioned) |
+| `probes/box_land_yaw.ues` | 5.3 cm | none; the box floor's lanes 0.47 cm or less (identical through the bounce); on the mesh `M30O` 2.3, `M30` 2.4, `M45` 2.4, `M0` 5.3 (open difference 12) |
 | `probes/rigid_box_stack.ues` | 0.26 cm (was 0.33) | 1 (`Fall2b` 0.24 cm); `S3c` 0.11 cm (was 0.28), `Offa`/`Offb` 0.02 cm, asleep from frame 5 as in Unreal |
 | `probes/rigid_ledge.ues` | 3.2 cm (was 13.6) | 2 (`O25` and `O35`, within 0.4 cm until they land on the floor and tumble, then 2–3 cm; they were 11–14 cm, drifting sideways the other way from Unreal's, until a settled contact took its corners in a fixed order, open difference 5); boxes sliding off 0.05 cm or less |
 | `probes/rigid_ball_hit.ues` | 9.81 cm (was 5.23) | 2 (`V100DA`); `NearA` 9.8 cm (was 1.0) and `NearB` 1.3 (was 5.2), open difference 5; `V400M5B` 1.4, every other lane 0.7 cm or less |
@@ -1123,7 +1125,12 @@ Open differences:
      A ball rolls down a mesh slope as down a box slope (`mesh_roll.ues`): `K1` rolled 8% slower
      in Unreal because a 15 cm ball's inertia is conditioned (see `inertia_roll.ues`);
      a body's contacts with a mesh are the deepest triangle's merged with those of triangles
-     touched along nearly the same normal, which is not measured;
+     touched along nearly the same normal, which is not measured. A cube landing flat on a
+     triangle tilts less in Unreal than on a box (`box_land_yaw.ues`), even on one triangle,
+     where unrealrs finds the same four corners for both. None of three models fits every lane:
+     solving the four corners in any order or only some of them (each lane 0.4 cm or worse), or
+     pulling them toward their middle (to 0.6 of their spread, `M30` 0.05 cm but `M30O` 1.0 and
+     `M0` 2.7);
    - which triangle's face is reported at an edge two triangles share is fitted from one stair
      edge; walking on terrain facing down, which way characters stall and slide differs.
 13. **Tick order of actors spawned mid-frame.** Where an actor spawned while the frame ticked joins

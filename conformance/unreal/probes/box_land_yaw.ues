@@ -1,0 +1,16 @@
+# Probe: a cube dropped flat, turned about the vertical, lands on a box floor
+# (B*) and on a floor of two triangles (M*, the seam along the diagonal through
+# the drop point). Does a symmetric landing tilt the cube?
+set kill_z=-1000
+spawn Actor FloorB loc=0,0,-10 box=1000,500,10 collision=block
+spawn Actor B0 loc=-600,0,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor B15 loc=-200,0,60 rot=0,15,0 box=20,20,20 collision=block physics=true
+spawn Actor B30 loc=200,0,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor B45 loc=600,0,60 rot=0,45,0 box=20,20,20 collision=block physics=true
+spawn Actor B30H loc=0,300,200 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor FloorM loc=0,3000,0 tris=1000,1000,0;1000,-1000,0;-1000,-1000,0;-1000,1000,0;1000,1000,0;-1000,-1000,0 collision=block
+spawn Actor M0 loc=0,3000,60 rot=0,0,0 box=20,20,20 collision=block physics=true
+spawn Actor M30 loc=400,3400,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+spawn Actor M45 loc=-400,2600,60 rot=0,45,0 box=20,20,20 collision=block physics=true
+spawn Actor M30O loc=400,2600,60 rot=0,30,0 box=20,20,20 collision=block physics=true
+run 60

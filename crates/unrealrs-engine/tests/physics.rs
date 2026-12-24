@@ -640,3 +640,23 @@ fn a_box_pushed_low_digs_its_back_edge_in_and_turns_less() {
     assert!((v.z - 115.3).abs() < 15.0, "{v:?}");
     assert!((pitch(&s, "A") - 3.50).abs() < 1.1, "{}", pitch(&s, "A"));
 }
+
+#[test]
+fn a_turned_cube_landing_flat_on_a_box_tilts_as_its_corners_are_pushed_out_in_turn() {
+    // box_land_yaw.ues `B30`: a 40 cm cube turned 30 degrees dropped flat from
+    // 40 cm. UE 5.8.4 the frame after it lands: 21.219 cm up, pitched 0.17
+    // and rolled -0.575 degrees (on a triangle it tilts less, open
+    // difference 12).
+    let mut s =
+        scene("spawn Actor B30 loc=200,0,60 rot=0,30,0 box=20,20,20 collision=block physics=true");
+    s.exec_line("run 18").unwrap();
+    let id = s.world.find_actor("B30").unwrap();
+    let r = s.world.world_transform(id).rotation.rotator();
+    assert!(
+        (loc(&s, "B30").z - 21.219).abs() < 0.01,
+        "{:?}",
+        loc(&s, "B30")
+    );
+    assert!((r.pitch - 0.17).abs() < 0.01, "{r:?}");
+    assert!((r.roll + 0.575).abs() < 0.01, "{r:?}");
+}
