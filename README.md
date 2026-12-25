@@ -68,6 +68,7 @@ The server has no other dependencies and speaks plain HTTP, so it can be driven 
 | `GET /frame` | the latest frame, for polling |
 | `POST /input` | lines of `press <Key> [x [y [z]]]`, `release <Key>`, `releaseall`, `mouse <dx> <dy>` (keys are Unreal's `EKeys` names) |
 | `POST /exec` | scene-script commands, answered with their output (no file access) |
+| `GET /sounds` | the sounds a frame may play, as tones for the page to synthesise |
 | `GET /screenshot.png?w=640&h=360` | the player's view as a PNG, as the MCP `screenshot` tool draws it |
 
 ```sh
@@ -465,6 +466,30 @@ spawn BP_Pickup Coin1 loc=300,0,60 Points=2
 
 `examples/collector_bp.ues` is the `collector` sample game written this way, with no Rust. A test
 plays it beside the Rust version and checks that every frame's positions, events and HUD are the same.
+
+### Sound and on-screen UI
+
+A game can play sounds and show widgets as well as the HUD text. The engine only records them, so they
+never change the world; the play page plays the sounds with Web Audio and lays out the widgets in HTML.
+
+- Sounds are synthesised, so a game needs no audio files. Built in: `Coin`, `Jump`, `Shoot`, `Hit`,
+  `Explosion`, `Click`, `Pickup`, `PowerUp`, `Win`, `Lose`. The `sound` command defines more, one tone
+  or several in turn:
+  `sound Zap wave=saw freq=800 to=200 dur=0.1 then wave=sine freq=300`. Blueprint's
+  `PlaySound2D(sound[, volume, pitch])` and `PlaySoundAtLocation(sound, location[, volume, pitch])` play
+  them, as does the `playsound` command. A sound at a location is quieter with distance and panned by
+  where it is.
+- Widgets are text blocks and progress bars at one of nine anchors (`top-left`, `top`, `top-right`,
+  `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`), stacked in the order they were
+  made. A widget is created the first time it is named: `SetWidgetText(name, text[, anchor])` or
+  `SetWidgetPercent(name, 0..1[, anchor])`. After that, `SetWidgetColor(name, "rrggbb")`,
+  `SetWidgetVisibility(name, visible)` and `RemoveWidget(name)` change it. The `widget` command does the
+  same from a scene. `inspect` and `screenshot` list the widgets.
+- The page draws the world with WebGL at the window's full size when it can, and with its software
+  renderer otherwise (or with `?renderer=software`).
+
+`examples/collector_bp.ues` plays sounds when you collect a coin, a turret fires, a bolt hits you or the
+game ends. It also shows a time bar and an end message.
 
 ### Game logic in Rust
 

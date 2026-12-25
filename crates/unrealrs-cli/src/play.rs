@@ -6,12 +6,15 @@
 //!   of the player's view, keyboard and mouse input, and the HUD text.
 //! - `GET /stream` server-sent events, one `data:` line of JSON per new frame
 //!   (frame number, time, view, HUD, the shapes in world space, the latest
-//!   log lines).
+//!   log lines, the widgets, the last second's sounds and the version of the
+//!   sound definitions).
 //! - `GET /frame` the latest frame's JSON, for polling.
 //! - `POST /input` lines of `press <Key> [x [y [z]]]`, `release <Key>`,
 //!   `releaseall` and `mouse <dx> <dy>` for the first player controller.
 //! - `POST /exec` scene-script commands (no file access), answered with
 //!   their output, as the MCP server's `exec`.
+//! - `GET /sounds` the sounds a frame's `"sfx"` may name, as tones for the
+//!   page to synthesise (see `unrealrs_engine::presentation`).
 //! - `GET /screenshot.png?w=<px>&h=<px>` the player's view as a PNG, drawn as
 //!   the page draws it (`unrealrs_engine::render`), as the MCP server's
 //!   `screenshot`.
@@ -118,13 +121,21 @@ impl Game {
         );
         let log: Vec<String> = self.log.iter().map(|l| json_str(l)).collect();
         self.frame_json = format!(
-            "{{\"frame\":{},\"time\":{},\"view\":{},\"hud\":{},\"shapes\":{},\"log\":[{}]}}",
+            "{{\"frame\":{},\"time\":{},\"view\":{},\"hud\":{},\"shapes\":{},\"log\":[{}],\
+             \"ui\":{},\"sfx\":{},\"sv\":{}}}",
             world.frame(),
             unrealrs_core::num(world.time_seconds()),
             view,
             json_str(&world.hud),
             draw_list_json(world),
-            log.join(",")
+            log.join(","),
+            world.presentation.widgets_json(),
+            // The last second's sounds: a page skipping frames still hears
+            // each once, by its "q".
+            world
+                .presentation
+                .played_json(world.frame().saturating_sub(60)),
+            world.presentation.sounds_version
         );
     }
 
@@ -207,6 +218,8 @@ enum Command {
     Exec(String, Sender<(bool, Vec<String>)>),
     /// A picture of the world, width by height; the reply is a PNG file.
     Screenshot(usize, usize, Sender<Vec<u8>>),
+    /// The sound definitions' JSON.
+    Sounds(Sender<String>),
 }
 
 impl Game {
@@ -218,6 +231,9 @@ impl Game {
                     .filter_map(|line| self.input(line.trim()).err())
                     .collect();
                 let _ = reply.send(errors);
+            }
+            Command::Sounds(reply) => {
+                let _ = reply.send(self.session.world.presentation.sounds_json());
             }
             Command::Screenshot(width, height, reply) => {
                 use unrealrs_engine::render;
@@ -478,6 +494,12 @@ fn handle(
             let status = if ok { "200 OK" } else { "400 Bad Request" };
             respond(&mut stream, status, text, body.as_bytes())
         }
+        ("GET", "/sounds") => {
+            let (reply, answer) = mpsc::channel();
+            commands.send(Command::Sounds(reply)).map_err(|_| gone())?;
+            let json = answer.recv().map_err(|_| gone())?;
+            respond(&mut stream, "200 OK", "application/json", json.as_bytes())
+        }
         ("GET", "/screenshot.png") => {
             let query = request.path.split_once('?').map_or("", |(_, q)| q);
             let size = |key: &str, default: usize, max: usize| {
@@ -665,6 +687,7 @@ hud hello
         let mut game = Game::new(SCENE, World::new, None).unwrap();
         assert!(game.frame_json.contains("\"hud\":\"hello\""));
         assert!(game.frame_json.contains("\"k\":\"capsule\""));
+        assert!(game.frame_json.contains("\"ui\":[],\"sfx\":[],\"sv\":0}"));
         game.input("press W").unwrap();
         for _ in 0..30 {
             game.step(1.0 / 60.0);

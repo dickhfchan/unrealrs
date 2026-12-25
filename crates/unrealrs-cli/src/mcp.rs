@@ -107,7 +107,8 @@ fn tools() -> Json {
              collision shapes; a color:rrggbb tag sets an actor's colour, overlap shapes are \
              translucent, a grid marks the floor every 100 cm). Seen through the player's \
              camera, else from above the whole scene, unless a view is given. Also returns \
-             the frame number, the view and the HUD text.",
+             the frame number, the view, the HUD text and the widgets (which the picture \
+             leaves out).",
             vec![
                 (
                     "width",
@@ -248,6 +249,10 @@ fn screenshot(session: &Session, arguments: Option<&Json>) -> Result<Json, Strin
     let mut text = format!("frame {} view {}", world.frame(), view.to_json());
     if !world.hud.is_empty() {
         text.push_str(&format!("\nhud: {}", world.hud));
+    }
+    if !world.presentation.widgets.is_empty() {
+        // The picture leaves the widgets out; list them.
+        text.push_str(&format!("\nwidgets: {}", world.presentation.widgets_json()));
     }
     let png = render::encode_png(&image);
     let content = vec![

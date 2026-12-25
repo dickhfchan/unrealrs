@@ -7,27 +7,49 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #10141a; color: #e6e6e6;
   font: 13px ui-monospace, Menlo, Consolas, monospace; }
 canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
-.panel { position: fixed; background: rgba(8, 10, 14, 0.55); padding: 6px 9px; border-radius: 4px;
-  white-space: pre; pointer-events: none; }
-#hud { left: 12px; top: 12px; font-size: 17px; line-height: 1.35; }
-#info { right: 12px; top: 12px; color: #9aa4b2; }
-#log { left: 12px; bottom: 40px; color: #9aa4b2; max-width: 70vw; overflow: hidden; }
-#help { left: 12px; bottom: 10px; color: #9aa4b2; }
+.panel { background: rgba(8, 10, 14, 0.55); padding: 6px 9px; border-radius: 4px; white-space: pre; }
+/* Nine anchors, each a stack of panels: the HUD, the game's widgets, info, log and help. */
+.stack { position: fixed; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.stack .w { display: flex; flex-direction: column; gap: 6px; align-items: inherit; max-width: 46vw; }
+.wt { white-space: pre-wrap; }
+.stack .w:empty { display: none; }
+[data-a$="left"] { left: 12px; align-items: flex-start; }
+[data-a$="right"] { right: 12px; align-items: flex-end; }
+[data-a="top"], [data-a="center"], [data-a="bottom"] { left: 50%; transform: translateX(-50%); align-items: center; }
+[data-a^="top"] { top: 12px; }
+[data-a^="bottom"] { bottom: 10px; }
+[data-a="left"], [data-a="right"] { top: 50%; transform: translateY(-50%); }
+[data-a="center"] { top: 50%; transform: translate(-50%, -50%); }
+#hud, .wt { font-size: 17px; line-height: 1.35; }
+[data-a="center"] .wt { font-size: 30px; padding: 10px 18px; }
+.wb { position: relative; width: 220px; height: 18px; padding: 0; overflow: hidden; background: rgba(8, 10, 14, 0.7); }
+.wb .fill { position: absolute; left: 0; top: 0; bottom: 0; background: #4ade80; }
+.wb span { position: relative; padding: 0 7px; line-height: 18px; font-size: 12px; text-shadow: 0 1px 2px #000; }
+#info, #log, #help { color: #9aa4b2; }
+#log { max-width: 70vw; overflow: hidden; }
+#help { white-space: normal; max-width: calc(100vw - 48px); }
 #hud:empty, #log:empty { display: none; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="hud" class="panel"></div>
-<div id="info" class="panel">connecting...</div>
-<div id="log" class="panel"></div>
-<div id="help" class="panel">WASD move · mouse / arrow keys look · Space jump · C crouch · F or left button fire (arena) · click to capture the mouse, Esc to let go</div>
+<div class="stack" data-a="top-left"><div id="hud" class="panel"></div><div class="w"></div></div>
+<div class="stack" data-a="top"><div class="w"></div></div>
+<div class="stack" data-a="top-right"><div id="info" class="panel">connecting...</div><div class="w"></div></div>
+<div class="stack" data-a="left"><div class="w"></div></div>
+<div class="stack" data-a="center"><div class="w"></div></div>
+<div class="stack" data-a="right"><div class="w"></div></div>
+<div class="stack" data-a="bottom-left"><div class="w"></div><div id="log" class="panel"></div><div id="help" class="panel">WASD move · mouse / arrow keys look · Space jump · C crouch · F or left button fire (arena) · click to capture the mouse (and start sound), Esc to let go</div></div>
+<div class="stack" data-a="bottom"><div class="w"></div></div>
+<div class="stack" data-a="bottom-right"><div class="w"></div></div>
 <script>
 "use strict";
 // Unreal's conventions: X forward, Y right, Z up, cm, degrees; the view's
 // field of view is horizontal.
 const canvas = document.getElementById("view");
-const g = canvas.getContext("2d");
+// The 2D context of the software renderer, or the WebGL one: chosen at the
+// first frame (?renderer=software asks for the software one).
+let g = null, gpu = null, chosen = false;
 const hud = document.getElementById("hud");
 const info = document.getElementById("info");
 const logBox = document.getElementById("log");
@@ -45,7 +67,7 @@ resize();
 let source = null;
 function connect() {
   source = new EventSource("/stream");
-  source.onmessage = (e) => { frame = JSON.parse(e.data); frames++; dirty = true; };
+  source.onmessage = (e) => { frame = JSON.parse(e.data); frames++; dirty = true; playSounds(frame); };
   source.onerror = () => {
     info.textContent = "disconnected; retrying...";
     source.close();
@@ -54,7 +76,7 @@ function connect() {
 }
 if (window.EventSource) connect(); else setInterval(poll, 33);
 async function poll() {
-  try { const r = await fetch("/frame"); frame = await r.json(); frames++; dirty = true; } catch (e) {}
+  try { const r = await fetch("/frame"); frame = await r.json(); frames++; dirty = true; playSounds(frame); } catch (e) {}
 }
 
 // ---- input -------------------------------------------------------------
@@ -108,6 +130,131 @@ async function flush() {
   sending = false;
 }
 setInterval(flush, 16);
+
+// ---- sound -------------------------------------------------------------
+// Frames list the last second's sounds ("sfx"), each with a number ("q") so
+// it plays once; /sounds gives their tones, fetched again when "sv" changes.
+// Browsers start audio only after a click or key press.
+let audio = null, soundDefs = {}, soundsVersion = -1, lastSfx = -1, noise = null;
+function startAudio() {
+  if (audio) { if (audio.state === "suspended") audio.resume(); return; }
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (Context) audio = new Context();
+}
+addEventListener("keydown", startAudio);
+addEventListener("mousedown", startAudio);
+async function loadSounds(version) {
+  soundsVersion = version;
+  try { soundDefs = await (await fetch("/sounds")).json(); } catch (e) {}
+}
+function playSounds(f) {
+  if (f.sv !== undefined && f.sv !== soundsVersion) loadSounds(f.sv);
+  const list = f.sfx || [];
+  // Sounds from before the page connected are not played.
+  if (lastSfx < 0) { lastSfx = list.reduce((m, s) => Math.max(m, s.q), 0); return; }
+  for (const s of list) {
+    if (s.q <= lastSfx) continue;
+    lastSfx = s.q;
+    if (audio && audio.state === "running") playSound(s, f.view);
+  }
+}
+function playSound(s, view) {
+  const key = Object.keys(soundDefs).find((k) => k.toLowerCase() === s.s.toLowerCase());
+  if (!key) return;
+  const out = audio.createGain();
+  let gain = s.v;
+  if (s.l && view) {
+    // At a location: quieter with distance, panned by where it is.
+    const d = sub(s.l, view.loc), dist = Math.hypot(d[0], d[1], d[2]);
+    gain *= 1 / (1 + dist / 1000);
+    if (audio.createStereoPanner && dist > 1) {
+      const pan = audio.createStereoPanner();
+      pan.pan.value = Math.max(-1, Math.min(1, dot(norm(d), axes(view.rot)[1])));
+      out.connect(pan);
+      pan.connect(audio.destination);
+    } else out.connect(audio.destination);
+  } else out.connect(audio.destination);
+  out.gain.value = gain;
+  let t = audio.currentTime + 0.01;
+  for (const tone of soundDefs[key]) t += playTone(tone, t, out, s.p);
+}
+// One tone from time t; returns its length in seconds.
+function playTone(tone, t, out, pitch) {
+  const dur = tone.d / pitch, f0 = tone.f * pitch, f1 = tone.e * pitch;
+  const env = audio.createGain();
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.linearRampToValueAtTime(tone.v, t + Math.min(tone.a, dur * 0.5));
+  env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  env.connect(out);
+  let src;
+  if (tone.w === "noise") {
+    if (!noise) {
+      noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    src = audio.createBufferSource();
+    src.buffer = noise;
+    src.loop = true;
+    // Noise is shaped by a low-pass filter that sweeps with the pitch.
+    const filter = audio.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(f0 * 4, t);
+    filter.frequency.exponentialRampToValueAtTime(f1 * 4, t + dur);
+    src.connect(filter);
+    filter.connect(env);
+  } else {
+    src = audio.createOscillator();
+    src.type = tone.w;
+    src.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) src.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    src.connect(env);
+  }
+  src.start(t);
+  src.stop(t + dur + 0.05);
+  return dur;
+}
+
+// ---- widgets -----------------------------------------------------------
+// The game's text blocks and progress bars ("ui"), stacked at their anchors
+// in the order they were made.
+let uiKey = "";
+const widgetEls = new Map();
+function updateWidgets(list) {
+  list = list || [];
+  const key = JSON.stringify(list);
+  if (key === uiKey) return;
+  uiKey = key;
+  const seen = new Set();
+  for (const w of list) {
+    seen.add(w.n);
+    let el = widgetEls.get(w.n);
+    if (!el || el.dataset.k !== w.k) {
+      if (el) el.remove();
+      el = document.createElement("div");
+      el.dataset.k = w.k;
+      if (w.k === "bar") {
+        el.className = "panel wb";
+        el.appendChild(document.createElement("div")).className = "fill";
+        el.appendChild(document.createElement("span"));
+      } else el.className = "panel wt";
+      widgetEls.set(w.n, el);
+    }
+    const box = document.querySelector('.stack[data-a="' + w.a + '"] .w');
+    if (box) box.appendChild(el);
+    el.style.display = w.v ? "" : "none";
+    const colour = w.c ? "#" + w.c : "";
+    if (w.k === "bar") {
+      el.firstChild.style.width = (Math.max(0, Math.min(1, w.p)) * 100).toFixed(1) + "%";
+      el.firstChild.style.background = colour;
+      el.lastChild.textContent = w.t;
+    } else {
+      el.textContent = w.t;
+      el.style.color = colour;
+    }
+  }
+  for (const [name, el] of widgetEls) if (!seen.has(name)) { el.remove(); widgetEls.delete(name); }
+}
 
 // ---- scene begin: what a frame looks like (unrealrs_engine::render draws the same) ----
 // ---- maths -------------------------------------------------------------
@@ -374,6 +521,140 @@ function renderFrame(raster, frame) {
 }
 // ---- scene end ---------------------------------------------------------
 
+// ---- webgl: the same scene on the GPU, at the canvas's full size ---------
+// The faces, shading, outlines, grid and translucency of renderFrame; the
+// sky is the canvas's CSS background, showing through where nothing is drawn.
+const GL_VS = `#version 300 es
+in vec3 p; in vec4 c;
+uniform vec3 eye, right, up, fwd; uniform vec4 proj;
+out vec4 vc;
+void main() {
+  vec3 d = p - eye;
+  vec3 k = vec3(dot(d, right), dot(d, up), dot(d, fwd));
+  gl_Position = vec4(k.x * proj.x, k.y * proj.y, k.z * proj.z + proj.w, k.z);
+  vc = c;
+}`;
+const GL_FS = `#version 300 es
+precision mediump float;
+in vec4 vc; out vec4 o;
+void main() { o = vc; }`;
+function makeGL(canvas) {
+  let gl = null;
+  try { gl = canvas.getContext("webgl2", { antialias: true }); } catch (e) { gl = null; }
+  if (!gl) return null;
+  const compile = (type, src) => {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null;
+  };
+  const vs = compile(gl.VERTEX_SHADER, GL_VS), fs = compile(gl.FRAGMENT_SHADER, GL_FS);
+  if (!vs || !fs) return null;
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.bindAttribLocation(prog, 0, "p");
+  gl.bindAttribLocation(prog, 1, "c");
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+  const U = {};
+  for (const n of ["eye", "right", "up", "fwd", "proj"]) U[n] = gl.getUniformLocation(prog, n);
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const pbuf = gl.createBuffer(), cbuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, pbuf);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, cbuf);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0);
+  const batch = () => ({ p: [], c: [] });
+  const push = (b, pt, rgb, a) => { b.p.push(pt[0], pt[1], pt[2]); b.c.push(rgb[0], rgb[1], rgb[2], Math.round(a * 255)); };
+  function submit(b, mode) {
+    if (!b.p.length) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, pbuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(b.p), gl.STREAM_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, cbuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(b.c), gl.STREAM_DRAW);
+    gl.drawArrays(mode, 0, b.p.length / 3);
+  }
+  function draw(frame, W, H) {
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(prog);
+    gl.bindVertexArray(vao);
+    const view = frame.view, eye = view.loc;
+    const [fwd, right, up] = axes(view.rot);
+    const t = 1 / Math.tan((Math.min(Math.max(view.fov, 5), 170) * Math.PI) / 360);
+    const n = NEAR, f = 400000;
+    gl.uniform3fv(U.eye, eye);
+    gl.uniform3fv(U.right, right);
+    gl.uniform3fv(U.up, up);
+    gl.uniform3fv(U.fwd, fwd);
+    gl.uniform4f(U.proj, t, (t * W) / H, (f + n) / (f - n), (-2 * f * n) / (f - n));
+    const solid = batch(), edges = batch(), glass = [];
+    for (const s of frame.shapes) {
+      const col = baseColour(s.t), centre = s.c;
+      for (const face of meshOf(s)) {
+        const w = face.map((p) => add(rotate(s.q, [p[0] * s.s[0], p[1] * s.s[1], p[2] * s.s[2]]), centre));
+        let nrm = [0, 0, 0];
+        for (let i = 0; i < w.length; i++) {
+          const a = w[i], b = w[(i + 1) % w.length];
+          nrm = add(nrm, [(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]), (a[0] - b[0]) * (a[1] + b[1])]);
+        }
+        if (!nrm[0] && !nrm[1] && !nrm[2]) continue;
+        nrm = norm(nrm);
+        const mid = mul(w.reduce((a, b) => add(a, b), [0, 0, 0]), 1 / w.length);
+        if (dot(nrm, sub(mid, centre)) < 0) nrm = mul(nrm, -1);
+        if (dot(nrm, sub(mid, eye)) >= 0) continue;
+        const shade = 0.38 + 0.62 * Math.max(0, dot(nrm, light));
+        const rgb = col.map((c) => Math.round(c * shade)), dark = rgb.map((c) => Math.round(c * 0.7));
+        if (s.o) {
+          glass.push({ depth: Math.max(...w.map((p) => dot(sub(p, eye), fwd))), w, rgb, dark });
+          continue;
+        }
+        for (let i = 1; i + 1 < w.length; i++) { push(solid, w[0], rgb, 1); push(solid, w[i], rgb, 1); push(solid, w[i + 1], rgb, 1); }
+        for (let i = 0; i < w.length; i++) { push(edges, w[i], dark, 1); push(edges, w[(i + 1) % w.length], dark, 1); }
+      }
+    }
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    // Faces sit a little behind their outlines.
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1, 1);
+    submit(solid, gl.TRIANGLES);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    submit(edges, gl.LINES);
+    // Blended from here on, over what is drawn and the sky; nothing writes depth.
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    const grid = batch(), step = 100, reach = 3000;
+    const gx = Math.round(eye[0] / step) * step, gy = Math.round(eye[1] / step) * step, white = [255, 255, 255];
+    // A little stronger than the software grid's 0.13: GPU lines are thinner.
+    const ga = 0.2;
+    for (let i = -reach; i <= reach; i += step) {
+      push(grid, [gx + i, gy - reach, 0.5], white, ga); push(grid, [gx + i, gy + reach, 0.5], white, ga);
+      push(grid, [gx - reach, gy + i, 0.5], white, ga); push(grid, [gx + reach, gy + i, 0.5], white, ga);
+    }
+    submit(grid, gl.LINES);
+    glass.sort((a, b) => b.depth - a.depth);
+    const clear = batch(), rims = batch();
+    for (const { w, rgb, dark } of glass) {
+      for (let i = 1; i + 1 < w.length; i++) { push(clear, w[0], rgb, 0.55); push(clear, w[i], rgb, 0.55); push(clear, w[i + 1], rgb, 0.55); }
+      for (let i = 0; i < w.length; i++) { push(rims, w[i], dark, 0.55); push(rims, w[(i + 1) % w.length], dark, 0.55); }
+    }
+    submit(clear, gl.TRIANGLES);
+    submit(rims, gl.LINES);
+    gl.depthMask(true);
+  }
+  return { draw };
+}
+
 const buffer = document.createElement("canvas");
 const bufferG = buffer.getContext("2d");
 let raster = null, image = null;
@@ -383,22 +664,34 @@ function draw() {
   if (now - lastFpsTime > 1000) { fps = frames; frames = 0; lastFpsTime = now; dirty = true; }
   if (!dirty || !frame) return;
   dirty = false;
-  const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (canvas.width * canvas.height)));
-  const W = Math.max(1, Math.round(canvas.width * scale)), H = Math.max(1, Math.round(canvas.height * scale));
-  if (!raster || raster.w !== W || raster.h !== H) {
-    raster = makeRaster(W, H);
-    image = new ImageData(raster.data, W, H);
-    buffer.width = W; buffer.height = H;
+  if (!chosen) {
+    chosen = true;
+    if (!/[?&]renderer=software/.test(location.search || "")) gpu = makeGL(canvas);
+    if (gpu) canvas.style.background = "linear-gradient(#2a3f5c, #0e1218)";
+    else g = canvas.getContext("2d");
   }
-  renderFrame(raster, frame);
+  let W = canvas.width, H = canvas.height;
+  if (gpu) gpu.draw(frame, W, H);
+  else {
+    const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (canvas.width * canvas.height)));
+    W = Math.max(1, Math.round(canvas.width * scale));
+    H = Math.max(1, Math.round(canvas.height * scale));
+    if (!raster || raster.w !== W || raster.h !== H) {
+      raster = makeRaster(W, H);
+      image = new ImageData(raster.data, W, H);
+      buffer.width = W; buffer.height = H;
+    }
+    renderFrame(raster, frame);
+    bufferG.putImageData(image, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(buffer, 0, 0, canvas.width, canvas.height);
+  }
   const view = frame.view;
-  bufferG.putImageData(image, 0, 0);
-  g.imageSmoothingEnabled = true;
-  g.drawImage(buffer, 0, 0, canvas.width, canvas.height);
+  updateWidgets(frame.ui);
   hud.textContent = frame.hud || "";
   logBox.textContent = (frame.log || []).join("\n");
   const l = view.loc.map((v) => v.toFixed(0)).join(", "), r = view.rot.map((v) => v.toFixed(1)).join(", ");
-  info.textContent = `frame ${frame.frame}  t=${frame.time.toFixed(2)} s  ${fps} fps  ${W}x${H}\nview ${l}\nrot ${r}  fov ${view.fov}`;
+  info.textContent = `frame ${frame.frame}  t=${frame.time.toFixed(2)} s  ${fps} fps  ${W}x${H} ${gpu ? "webgl" : "software"}\nview ${l}\nrot ${r}  fov ${view.fov}`;
 }
 requestAnimationFrame(draw);
 </script>

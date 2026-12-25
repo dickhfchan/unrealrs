@@ -1,7 +1,8 @@
 # Collector, with its game logic written as Blueprint script in this file
 # instead of Rust: the same game as examples/collector.ues (whose logic is
 # crates/unrealrs-cli/src/collector.rs), frame for frame.
-# `unrealrs play examples/collector_bp.ues`.
+# `unrealrs play examples/collector_bp.ues`. It also plays sounds and shows a
+# time bar and an end message, which do not change the world.
 
 class BP_Pickup : Actor
   var Points = 1
@@ -23,6 +24,7 @@ class BP_Pickup : Actor
       game.Collected += 1
     end
     PrintString("Collected " + GetObjectName(self) + " (+" + Points + ")")
+    PlaySound2D("Coin")
     DestroyActor(self)
   end
 end
@@ -74,6 +76,7 @@ class BP_HazardLauncher : Actor
     # Out of the turret's own box before it can touch anything.
     let bolt = SpawnActor("BP_Hazard", from + direction * 80)
     SetVelocity(bolt, direction * Speed)
+    PlaySoundAtLocation("Shoot", from)
   end
 end
 
@@ -97,6 +100,7 @@ class BP_Hazard : Actor
       game.Score = Max(game.Score - 1, 0)
     end
     PrintString(GetObjectName(Other) + " hit by a bolt (-1)")
+    PlaySound2D("Hit")
     DestroyActor(self)
   end
 end
@@ -126,6 +130,7 @@ class BP_CollectorGame : Info
         SetVelocity(pawn, Vector(0, 0, 0))
         Score = Max(Score - 1, 0)
         PrintString(GetObjectName(pawn) + " fell and respawned (-1)")
+        PlaySound2D("Lose", 0.5, 2.0)
       end
     end
     if not bOver
@@ -133,6 +138,15 @@ class BP_CollectorGame : Info
       if left == 0 or Elapsed >= TimeLimit
         bOver = true
         PrintString("GameOver score=" + Score + " collected=" + Collected + " hits=" + Hits)
+        if left == 0
+          PlaySound2D("Win")
+          SetWidgetText("Message", "All collected - you win!", "center")
+          SetWidgetColor("Message", "ffd040")
+        else
+          PlaySound2D("Lose")
+          SetWidgetText("Message", "Time's up!  Score " + Score, "center")
+          SetWidgetColor("Message", "ff7060")
+        end
       end
     end
     let text = "Score " + Score + "    Pickups left " + left + "    Time " + FormatFloat(Max(TimeLimit - Elapsed, 0.0), 1)
@@ -144,6 +158,11 @@ class BP_CollectorGame : Info
       end
     end
     SetHUDText(text)
+    let remaining = Max(TimeLimit - Elapsed, 0.0) / TimeLimit
+    SetWidgetPercent("Time", remaining, "top")
+    if remaining < 0.2
+      SetWidgetColor("Time", "ff7060")
+    end
   end
 end
 

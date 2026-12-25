@@ -32,6 +32,7 @@ pub mod nav_areas;
 pub mod net;
 pub mod perception;
 mod physics;
+pub mod presentation;
 pub mod random;
 pub mod realtime;
 pub mod render;

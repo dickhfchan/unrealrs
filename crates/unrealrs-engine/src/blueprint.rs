@@ -1894,6 +1894,11 @@ fn actor_value(id: Option<ActorId>) -> BpValue {
 /// `GetActorOfClass`, `GetAllActorsOfClass`, `GetAllActorsWithTag`,
 /// `GetGameTimeInSeconds`, `RandomFloat`, `RandomFloatInRange`,
 /// `RandomIntegerInRange`, `PrintString` (to the log), `SetHUDText`,
+/// `PlaySound2D(sound[, volume, pitch])`, `PlaySoundAtLocation(sound,
+/// location[, volume, pitch])`, `SetWidgetText(widget, text[, anchor])`,
+/// `SetWidgetPercent(widget, percent[, anchor])` (a progress bar),
+/// `SetWidgetColor(widget, "rrggbb")`, `SetWidgetVisibility(widget, visible)`,
+/// `RemoveWidget(widget)` (see `crate::presentation`),
 /// `SetTimerByFunctionName(name, time, looping)` (on this actor),
 /// `ClearTimerByFunctionName(name)`.
 pub fn call_builtin(
@@ -2147,6 +2152,72 @@ pub fn call_builtin(
                     .map_err(|_| "RandomIntegerInRange: range too wide")?;
                 BpValue::Int(lo + i64::from(world.random.below(span)))
             }
+        }
+        "playsound2d" | "playsoundatlocation" => {
+            let at = n == "playsoundatlocation";
+            let sound = arg(&a, 0, name)?.string()?.to_string();
+            let location = if at {
+                Some(arg(&a, 1, name)?.vector()?)
+            } else {
+                None
+            };
+            let first = usize::from(at) + 1;
+            let volume = a.get(first).map_or(Ok(1.0), BpValue::number)?;
+            let pitch = a.get(first + 1).map_or(Ok(1.0), BpValue::number)?;
+            let frame = world.frame();
+            world
+                .presentation
+                .play(frame, &sound, location, volume, pitch)
+                .map_err(|e| format!("{name}: {e}"))?;
+            BpValue::None
+        }
+        "setwidgettext" | "setwidgetpercent" => {
+            use crate::presentation::{Anchor, WidgetKind};
+            let widget = arg(&a, 0, name)?.string()?.to_string();
+            let anchor = match a.get(2) {
+                Some(v) => Some(Anchor::parse(v.string()?).map_err(|e| format!("{name}: {e}"))?),
+                None => None,
+            };
+            if n == "setwidgettext" {
+                let text = arg(&a, 1, name)?.to_text(Some(world));
+                world
+                    .presentation
+                    .widget_mut(&widget, WidgetKind::Text, anchor)
+                    .text = text;
+            } else {
+                let percent = arg(&a, 1, name)?.number()?.clamp(0.0, 1.0);
+                world
+                    .presentation
+                    .widget_mut(&widget, WidgetKind::Bar, anchor)
+                    .percent = percent;
+            }
+            BpValue::None
+        }
+        "setwidgetcolor" | "setwidgetvisibility" | "removewidget" => {
+            let widget = arg(&a, 0, name)?.string()?.to_string();
+            if n == "removewidget" {
+                return Ok(BpValue::Bool(world.presentation.remove_widget(&widget)));
+            }
+            let value = arg(&a, 1, name)?;
+            let colour = if n == "setwidgetcolor" {
+                Some(
+                    crate::script::hex_colour(value.string()?)
+                        .map_err(|e| format!("{name}: {e}"))?,
+                )
+            } else {
+                None
+            };
+            let w = world
+                .presentation
+                .widgets
+                .iter_mut()
+                .find(|w| w.name == widget)
+                .ok_or_else(|| format!("{name}: no widget '{widget}'"))?;
+            match colour {
+                Some(c) => w.color = Some(c),
+                None => w.visible = value.truthy()?,
+            }
+            BpValue::None
         }
         "printstring" => {
             let text = arg(&a, 0, name)?.to_text(Some(world));

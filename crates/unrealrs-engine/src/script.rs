@@ -119,6 +119,15 @@ One command per line; # starts a comment.
     viewtarget <Pawn|Controller> <Actor> [blend=<s>]   SetViewTarget(WithBlend)
     view                         print the player's view: location, rotation, fov
     hud <text>                   text for the player's HUD (frames list it as \"hud\")
+    widget <Name> [kind=text|bar] [anchor=top-left|top|top-right|left|center|right|
+                         bottom-left|bottom|bottom-right] [percent=0..1] [color=rrggbb]
+                         [visible=true|false] [text=<the rest of the line>] | remove
+                         an on-screen text block or progress bar (UMG's), made on first use
+    sound <Name> [wave=sine|square|saw|triangle|noise] [freq=<Hz>] [to=<Hz>] [dur=<s>]
+                         [attack=<s>] [vol=0..1] [then ...]   a synthesised sound; each
+                         then starts another tone; built in: Coin, Jump, Shoot, Hit,
+                         Explosion, Click, Pickup, PowerUp, Win, Lose
+    playsound <Sound> [at=x,y,z] [vol=<v>] [pitch=<p>]   PlaySound2D / PlaySoundAtLocation
     damage <Target> <amount> [causer=<Actor>] [instigator=<Pawn>] [<DamageType property>=...]
                          generic damage (ApplyDamage); damage type properties by
                          their Unreal names: DamageImpulse=, bScaleMomentumByMass=,
@@ -347,6 +356,16 @@ fn number(key: &str, value: &str) -> Result<f64, String> {
     }
 }
 
+/// `rrggbb` (a leading `#` allowed), lower-cased.
+pub(crate) fn hex_colour(value: &str) -> Result<String, String> {
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(hex.to_ascii_lowercase())
+    } else {
+        Err(format!("color: expected rrggbb, got '{value}'"))
+    }
+}
+
 fn positive(key: &str, value: &str) -> Result<f64, String> {
     let n = number(key, value)?;
     if n > 0.0 {
@@ -518,6 +537,98 @@ impl Session {
         (out, None)
     }
 
+    /// `sound`, `widget` and `playsound` (see `HELP`).
+    fn presentation_command(&mut self, line: &str) -> Result<Vec<String>, String> {
+        use crate::presentation::{parse_sound, Anchor, WidgetKind};
+        let mut words = line.split_whitespace();
+        let command = words.next().unwrap_or("");
+        let name = words
+            .next()
+            .ok_or_else(|| format!("{command} needs a name"))?;
+        let rest: Vec<&str> = words.collect();
+        let world = &mut self.world;
+        match command {
+            "sound" => {
+                let def = parse_sound(name, &rest)?;
+                world.presentation.define_sound(def);
+                Ok(vec![format!("sound {name} defined")])
+            }
+            "playsound" => {
+                let (mut at, mut volume, mut pitch) = (None, 1.0, 1.0);
+                for word in &rest {
+                    match word.split_once('=') {
+                        Some(("at", v)) => at = Some(vec3("at", v)?),
+                        Some(("vol", v)) => volume = number("vol", v)?,
+                        Some(("pitch", v)) => pitch = positive("pitch", v)?,
+                        _ => {
+                            return Err(format!("playsound: unexpected '{word}' (at, vol, pitch)"))
+                        }
+                    }
+                }
+                let frame = world.frame();
+                world.presentation.play(frame, name, at, volume, pitch)?;
+                Ok(Vec::new())
+            }
+            _ => {
+                // widget <Name> [kind=text|bar] [anchor=..] [percent=..]
+                // [color=rrggbb] [visible=true|false] [remove] [text=<rest>]
+                let mut kind = WidgetKind::Text;
+                let mut anchor = None;
+                let (mut percent, mut color, mut visible, mut text) = (None, None, None, None);
+                for (i, word) in rest.iter().enumerate() {
+                    if *word == "remove" {
+                        return if world.presentation.remove_widget(name) {
+                            Ok(Vec::new())
+                        } else {
+                            Err(format!("no widget '{name}'"))
+                        };
+                    }
+                    let (k, v) = word
+                        .split_once('=')
+                        .ok_or_else(|| format!("widget: expected key=value, got '{word}'"))?;
+                    match k {
+                        "kind" => {
+                            kind = match v {
+                                "text" => WidgetKind::Text,
+                                "bar" => WidgetKind::Bar,
+                                _ => return Err(format!("widget: kind is text or bar, got '{v}'")),
+                            }
+                        }
+                        "anchor" => anchor = Some(Anchor::parse(v)?),
+                        "percent" => percent = Some(number(k, v)?.clamp(0.0, 1.0)),
+                        "color" => color = Some(hex_colour(v)?),
+                        "visible" => visible = Some(v == "true"),
+                        "text" => {
+                            // The rest of the line, as written.
+                            let tail = rest[i + 1..].join(" ");
+                            text = Some(if tail.is_empty() { v.to_string() } else { format!("{v} {tail}") });
+                            break;
+                        }
+                        _ => {
+                            return Err(format!(
+                                "widget: unknown option '{k}' (kind, anchor, percent, color, visible, text)"
+                            ))
+                        }
+                    }
+                }
+                let w = world.presentation.widget_mut(name, kind, anchor);
+                if let Some(p) = percent {
+                    w.percent = p;
+                }
+                if let Some(c) = color {
+                    w.color = Some(c);
+                }
+                if let Some(v) = visible {
+                    w.visible = v;
+                }
+                if let Some(t) = text {
+                    w.text = t;
+                }
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// Runs one command and returns the lines it printed.
     pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
         if self.class_block.is_some() {
@@ -543,6 +654,10 @@ impl Session {
         let line = line.split('#').next().unwrap_or("").trim();
         if let Some(rest) = line.strip_prefix("on ") {
             return self.on_world(rest.trim());
+        }
+        let first = line.split_whitespace().next();
+        if matches!(first, Some("sound" | "widget" | "playsound")) {
+            return self.presentation_command(line);
         }
         if let Some(text) = line.strip_prefix("hud") {
             if text.is_empty() || text.starts_with(char::is_whitespace) {

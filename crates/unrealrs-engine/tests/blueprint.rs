@@ -301,3 +301,82 @@ spawn Thing A",
     assert_eq!(var(&s, "B", "V"), BpValue::Int(2));
     let _ = Vector::ZERO;
 }
+
+#[test]
+fn scripts_play_sounds_and_show_widgets() {
+    use unrealrs_engine::presentation::{Anchor, WidgetKind};
+    let (s, out) = session_log(
+        "sound Zap wave=saw freq=800 to=200 dur=0.1 then wave=sine freq=300\n\
+         class Hud : Actor\n\
+           var Health = 0.75\n\
+           event BeginPlay\n\
+             PlaySound2D(\"Zap\")\n\
+             PlaySoundAtLocation(\"coin\", Vector(10, 20, 30), 0.5, 2.0)\n\
+             SetWidgetText(\"Score\", \"Score \" + 3)\n\
+             SetWidgetPercent(\"Health\", Health, \"bottom-left\")\n\
+             SetWidgetColor(\"Health\", \"#FF0000\")\n\
+             SetWidgetText(\"Gone\", \"x\")\n\
+             RemoveWidget(\"Gone\")\n\
+             SetWidgetText(\"Hidden\", \"y\", \"center\")\n\
+             SetWidgetVisibility(\"Hidden\", false)\n\
+             PlaySound2D(\"Nope\")\n\
+           end\n\
+         end\n\
+         widget Banner anchor=top text=Ready, set: go!\n\
+         spawn Hud H\n\
+         run 1",
+    );
+    assert!(out.iter().any(|l| l == "sound Zap defined"), "{out:?}");
+    // The unknown sound stops BeginPlay, after everything before it ran.
+    assert!(
+        out.iter()
+            .any(|l| l.contains("ScriptError Hud.BeginPlay: PlaySound2D: unknown sound 'Nope'")),
+        "{out:?}"
+    );
+    let p = &s.world.presentation;
+    let played: Vec<_> = p
+        .played
+        .iter()
+        .map(|s| (s.seq, s.sound.as_str(), s.location))
+        .collect();
+    assert_eq!(
+        played,
+        [
+            (1, "Zap", None),
+            (
+                2,
+                "coin",
+                Some(unrealrs_core::Vector::new(10.0, 20.0, 30.0))
+            )
+        ]
+    );
+    assert_eq!((p.played[1].volume, p.played[1].pitch), (0.5, 2.0));
+    assert_eq!(p.sounds[0].notes.len(), 2);
+    let names: Vec<_> = p.widgets.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, ["Banner", "Score", "Health", "Hidden"]);
+    assert_eq!(p.widget("Banner").unwrap().text, "Ready, set: go!");
+    assert_eq!(p.widget("Banner").unwrap().anchor, Anchor::Top);
+    let health = p.widget("Health").unwrap();
+    assert_eq!(
+        (
+            health.kind,
+            health.anchor,
+            health.percent,
+            health.color.as_deref()
+        ),
+        (WidgetKind::Bar, Anchor::BottomLeft, 0.75, Some("ff0000"))
+    );
+    assert!(!p.widget("Hidden").unwrap().visible);
+    assert!(s.world.to_json().contains("\"widgets\":[{\"n\":\"Banner\""));
+    // Script commands: playsound checks its sound; widget remove.
+    let mut s = s;
+    assert!(s.exec_line("playsound Nope").is_err());
+    s.exec_line("playsound Explosion at=1,2,3 vol=0.3").unwrap();
+    assert_eq!(
+        s.world.presentation.played.last().unwrap().sound,
+        "Explosion"
+    );
+    s.exec_line("widget Banner remove").unwrap();
+    assert!(s.exec_line("widget Banner remove").is_err());
+    assert!(s.exec_line("widget X anchor=middle").is_err());
+}

@@ -398,6 +398,8 @@ pub struct World {
     /// Text game code shows the player (the stand-in for an `AHUD`'s text):
     /// listed in the frame JSON as `"hud"` when not empty.
     pub hud: String,
+    /// Sounds played and on-screen widgets (see `crate::presentation`).
+    pub presentation: crate::presentation::Presentation,
     /// Navigation area classes and query filters (`navarea`, `navfilter`).
     pub(crate) nav_defs: crate::nav_areas::NavDefinitions,
     /// The valid gameplay tags (`UGameplayTagsManager`).
@@ -452,6 +454,7 @@ impl World {
             navigation: None,
             input_assets: crate::input::InputAssets::default(),
             hud: String::new(),
+            presentation: crate::presentation::Presentation::default(),
             nav_defs: crate::nav_areas::NavDefinitions::default(),
             gameplay_tag_registry: GameplayTagRegistry::default(),
             ai: crate::bt::AILibrary::default(),
@@ -2606,8 +2609,14 @@ impl World {
         if self.settings.seed != 0 {
             extra.push_str(&format!(",\"seed\":{}", self.settings.seed));
         }
+        // On-screen widgets, for an agent inspecting what the player sees.
+        let widgets = if include_transient && !self.presentation.widgets.is_empty() {
+            format!(",\n  \"widgets\":{}", self.presentation.widgets_json())
+        } else {
+            String::new()
+        };
         format!(
-            "{{\n  \"frame\":{},\n  \"time\":{},\n  \"settings\":{{\"gravity_z\":{},\"kill_z\":{},\"game_mode\":{},\"default_pawn_class\":{}{}}},\n  \"actors\":[\n{}\n  ]\n}}",
+            "{{\n  \"frame\":{},\n  \"time\":{},\n  \"settings\":{{\"gravity_z\":{},\"kill_z\":{},\"game_mode\":{},\"default_pawn_class\":{}{}}},\n  \"actors\":[\n{}\n  ]{}\n}}",
             self.frame,
             num(self.time),
             num(self.settings.gravity_z),
@@ -2615,7 +2624,8 @@ impl World {
             game_mode,
             json_str(&self.settings.default_pawn_class),
             extra,
-            actors.join(",\n")
+            actors.join(",\n"),
+            widgets
         )
     }
 
