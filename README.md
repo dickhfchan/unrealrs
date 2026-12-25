@@ -456,7 +456,8 @@ spawn BP_Pickup Coin1 loc=300,0,60 Points=2
   or from another script class, whose variables, defaults, events and functions it inherits.
 - Statements: `let`, `=`, `+=`, `if`/`elif`/`else`, `while`, `for x in`, `return`, `break`,
   `continue`. Values: Blueprint's int, float, bool, string, vector, rotator, actor reference and
-  array; `7 / 2` is 3 and `7.0 / 2` is 3.5, as in Blueprint.
+  array; `7 / 2` is 3 and `7.0 / 2` is 3.5, integers are 32-bit and wrap, and dividing by zero gives 0,
+  as UE 5.8.4 does.
 - Around 80 functions by their Blueprint node names: actor transforms, velocity and impulses,
   `SpawnActor`, `DestroyActor`, `GetPlayerPawn`, `GetActorOfClass`, `GetAllActorsOfClass`, tags,
   `ApplyDamage`, timers, random numbers, math, vectors, `PrintString` and `SetHUDText`. The full list
@@ -647,9 +648,12 @@ not "a drop-in replacement for Unreal".
   connection.
 - Blueprint script: no latent nodes (`Delay`, `MoveTo` and the like), structs, maps, enums,
   interfaces, event dispatchers, components declared by a class, or `Cast` beyond `IsA`; a class is
-  defined for the session's world (a `reset` drops it, and `save` does not write it); the
-  functions follow Blueprint's names and documented behaviour but have not been recorded against
-  Unreal yet, nor has float-to-string formatting.
+  defined for the session's world (a `reset` drops it, and `save` does not write it). The maths,
+  comparison and text functions and operators are recorded against UE 5.8.4
+  (`probes/bp_library.ues`: 32-bit wrapping integers, division by zero giving 0, `Round`'s halves,
+  float and vector text, vector and rotator `==` tolerances); the actor and world functions follow
+  Blueprint's names and documented behaviour but are not recorded call by call. `Atan2` is this
+  script's own: Unreal's math library has no function of that name.
 - Saved scenes round numbers to 1e-4, leave out timers and transient framework actors, and can only be
   loaded before play begins. A property must be settable to survive a round trip.
 

@@ -865,6 +865,12 @@ impl Session {
                 args.no_pairs()?;
                 out.extend(self.players());
             }
+            ("bpcall", [target, rest @ ..]) => {
+                args.no_pairs()?;
+                let event = crate::blueprint::library_call(target, rest)?;
+                self.world.log(event.clone());
+                out.push(event);
+            }
             ("tags", positional) => out.extend(crate::tags::command(
                 &mut self.world,
                 positional,

@@ -27,6 +27,9 @@ namespace UnrealRsFramework
 /** `tags ...` (SceneRecorderTags.cpp). */
 bool UnrealRsTagsCommand(const TArray<FString>& Tokens);
 
+/** `bpcall ...` and `bplist ...` (SceneRecorderBlueprint.cpp). */
+bool UnrealRsBlueprintCommand(const TArray<FString>& Tokens);
+
 /** A pawn with a scene component for its root (unrealrs's `Pawn`), reporting possession. */
 UCLASS()
 class AConformancePawn : public APawn

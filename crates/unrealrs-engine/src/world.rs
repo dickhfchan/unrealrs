@@ -2448,6 +2448,7 @@ impl World {
                             | "TakeAnyDamage"
                             | "TakePointDamage"
                             | "TakeRadialDamage"
+                            | "BPCall"
                             | "TagValid"
                             | "TagMatch"
                             | "TagCheck"

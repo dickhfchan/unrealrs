@@ -380,3 +380,37 @@ fn scripts_play_sounds_and_show_widgets() {
     assert!(s.exec_line("widget Banner remove").is_err());
     assert!(s.exec_line("widget X anchor=middle").is_err());
 }
+
+/// Blueprint's arithmetic and text at their edges, as recorded in UE 5.8.4
+/// (`conformance/unreal/probes/bp_library.ues`).
+#[test]
+fn arithmetic_and_text_follow_unreal_at_their_edges() {
+    let s = session(
+        "class Edges : Actor\n\
+           var Out = \"\"\n\
+           event BeginPlay\n\
+             let big = 2147483647\n\
+             let parts = [big + 1, 7 / 0, 7 % 0, Round(-2.5), Round(-0.5), Floor(1e10), Clamp(5, 10, 0), Abs(-2147483648)]\n\
+             for p in parts\n\
+               Out += ToString(p) + \" \"\n\
+             end\n\
+             Out += ToString(1.0 / 3) + \" \" + ToString(1.0 / 0) + \" \" + ToString(Sqrt(-1.0)) + \" \"\n\
+             Out += ToString(-0.0000001) + \" \" + ToString(Vector(1, 2.5, -3)) + \" \"\n\
+             Out += ToString(Contains(\"Hello\", \"hello\")) + \" \" + ToString(Vector(1, 2, 3) == Vector(1.00001, 2, 3)) + \" \"\n\
+             Out += ToString(Rotator(0, 180, 0) == Rotator(0, -180, 0)) + \" \" + ToString(Normal(Vector(0.001, 0, 0)))\n\
+             Out += \" \" + ToString(FindLookAtRotation(Vector(0, 0, 0), Vector(0, 0, 100)))\n\
+           end\n\
+         end\n\
+         spawn Edges E\n\
+         run 1",
+    );
+    assert_eq!(
+        var(&s, "E", "Out"),
+        BpValue::Str(
+            "-2147483648 0 0 -2 0 1410065408 10 -2147483648 0.333333 0.0 0.0 -0.0 \
+             X=1.000 Y=2.500 Z=-3.000 true true true X=0.000 Y=0.000 Z=0.000 \
+             P=90.000000 Y=0.000000 R=180.000000"
+                .into()
+        )
+    );
+}

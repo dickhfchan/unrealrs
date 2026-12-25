@@ -555,6 +555,10 @@ bool ASceneRecorder::FrameworkCommand(const TArray<FString>& Tokens, bool& bHand
 	{
 		return UnrealRsTagsCommand(Tokens);
 	}
+	if (Command == TEXT("bpcall") || Command == TEXT("bplist"))
+	{
+		return UnrealRsBlueprintCommand(Tokens);
+	}
 	if (Command == TEXT("prereq") && Tokens.Num() == 3)
 	{
 		AActor* A = FindActor(Tokens[1]);

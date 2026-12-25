@@ -144,18 +144,9 @@ impl BpValue {
             BpValue::Int(i) => i.to_string(),
             BpValue::Float(f) => float_text(*f),
             BpValue::Str(s) => s.clone(),
-            BpValue::Vector(v) => format!(
-                "X={} Y={} Z={}",
-                float_text(v.x),
-                float_text(v.y),
-                float_text(v.z)
-            ),
-            BpValue::Rotator(r) => format!(
-                "P={} Y={} R={}",
-                float_text(r.pitch),
-                float_text(r.yaw),
-                float_text(r.roll)
-            ),
+            // As UE 5.8.4's vector and rotator to string: three and six decimals.
+            BpValue::Vector(v) => format!("X={:.3} Y={:.3} Z={:.3}", v.x, v.y, v.z),
+            BpValue::Rotator(r) => format!("P={:.6} Y={:.6} R={:.6}", r.pitch, r.yaw, r.roll),
             BpValue::Actor(id) => world.map_or_else(|| "actor".into(), |w| w.actor_name(*id)),
             BpValue::Array(items) => format!(
                 "[{}]",
@@ -204,19 +195,32 @@ impl BpValue {
     }
 }
 
-/// A float as text: Blueprint's float to string (at least one decimal, no
-/// trailing zeros past it).
+/// A float as text, as Blueprint's float to string gives it in UE 5.8.4: six
+/// decimals, trailing zeros dropped down to one (`0.333333`, `90.0`, `0.0`
+/// for 1e-7); a zero, -0 too, is `0.0`, but -1e-7 is `-0.0`.
 fn float_text(f: f64) -> String {
-    if f.is_finite() && f == f.trunc() && f.abs() < 1e15 {
-        format!("{f:.1}")
-    } else {
-        let s = format!("{f}");
-        if s.contains('.') || s.contains('e') || !f.is_finite() {
-            s
-        } else {
-            format!("{s}.0")
-        }
+    if !f.is_finite() {
+        return format!("{f}");
     }
+    if f == 0.0 {
+        return "0.0".into();
+    }
+    let mut s = format!("{f:.6}");
+    while s.ends_with('0') && !s.ends_with(".0") {
+        s.pop();
+    }
+    s
+}
+
+/// An integer as Blueprint keeps one: 32 bits, wrapping.
+fn wrap32(i: i64) -> i64 {
+    i64::from(i as i32)
+}
+
+/// A float to a Blueprint integer (floor, round, truncate): through 64 bits,
+/// then wrapped to 32, as UE 5.8.4 gives 1410065408 for `FFloor(1e10)`.
+fn float_to_int(f: f64) -> BpValue {
+    BpValue::Int(wrap32(f as i64))
 }
 
 // ---------------------------------------------------------------------------
@@ -672,7 +676,7 @@ fn lex(text: &str) -> Result<Vec<Tok>, String> {
             out.push(if float {
                 Tok::Float(s.parse().map_err(|_| format!("bad number '{s}'"))?)
             } else {
-                Tok::Int(s.parse().map_err(|_| format!("bad number '{s}'"))?)
+                Tok::Int(wrap32(s.parse().map_err(|_| format!("bad number '{s}'"))?))
             });
         } else if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
@@ -1002,13 +1006,15 @@ fn binary(op: BinOp, a: BpValue, b: BpValue, world: Option<&World>) -> Result<Bp
         )
     };
     Ok(match (&a, &b) {
+        // 32-bit and wrapping, as Blueprint's integers; dividing by zero
+        // gives 0, as UE 5.8.4 does (it also warns).
         (Int(x), Int(y)) => match op {
-            BinOp::Add => Int(x.wrapping_add(*y)),
-            BinOp::Sub => Int(x.wrapping_sub(*y)),
-            BinOp::Mul => Int(x.wrapping_mul(*y)),
-            BinOp::Div | BinOp::Rem if *y == 0 => return Err("division by zero".into()),
-            BinOp::Div => Int(x.wrapping_div(*y)),
-            BinOp::Rem => Int(x.wrapping_rem(*y)),
+            BinOp::Add => Int(wrap32(x.wrapping_add(*y))),
+            BinOp::Sub => Int(wrap32(x.wrapping_sub(*y))),
+            BinOp::Mul => Int(wrap32(x.wrapping_mul(*y))),
+            BinOp::Div | BinOp::Rem if *y == 0 => Int(0),
+            BinOp::Div => Int(wrap32(x.wrapping_div(*y))),
+            BinOp::Rem => Int(wrap32(x.wrapping_rem(*y))),
             BinOp::Lt => Bool(x < y),
             BinOp::Le => Bool(x <= y),
             BinOp::Gt => Bool(x > y),
@@ -1021,6 +1027,8 @@ fn binary(op: BinOp, a: BpValue, b: BpValue, world: Option<&World>) -> Result<Bp
                 BinOp::Add => Float(x + y),
                 BinOp::Sub => Float(x - y),
                 BinOp::Mul => Float(x * y),
+                // Dividing by zero gives 0 in UE 5.8.4.
+                BinOp::Div | BinOp::Rem if y == 0.0 => Float(0.0),
                 BinOp::Div => Float(x / y),
                 BinOp::Rem => Float(x % y),
                 BinOp::Lt => Bool(x < y),
@@ -1034,6 +1042,8 @@ fn binary(op: BinOp, a: BpValue, b: BpValue, world: Option<&World>) -> Result<Bp
             BinOp::Add => *x + *y,
             BinOp::Sub => *x - *y,
             BinOp::Mul => *x * *y,
+            // Any zero component gives the zero vector in UE 5.8.4.
+            BinOp::Div if y.x == 0.0 || y.y == 0.0 || y.z == 0.0 => Vector::ZERO,
             BinOp::Div => *x / *y,
             _ => return Err(mismatch(&a, &b)),
         }),
@@ -1041,6 +1051,7 @@ fn binary(op: BinOp, a: BpValue, b: BpValue, world: Option<&World>) -> Result<Bp
             let y = b.number()?;
             BpValue::Vector(match op {
                 BinOp::Mul => *x * y,
+                BinOp::Div if y == 0.0 => Vector::ZERO,
                 BinOp::Div => *x / y,
                 _ => return Err(mismatch(&a, &b)),
             })
@@ -1070,6 +1081,16 @@ fn equal(a: &BpValue, b: &BpValue) -> bool {
             a.number().ok() == b.number().ok()
         }
         (BpValue::Str(x), BpValue::Str(y)) => x.eq_ignore_ascii_case(y),
+        // Blueprint's vector == has an error tolerance of 1e-4 per component.
+        (BpValue::Vector(x), BpValue::Vector(y)) => {
+            (x.x - y.x).abs() <= 1e-4 && (x.y - y.y).abs() <= 1e-4 && (x.z - y.z).abs() <= 1e-4
+        }
+        // And a rotator's, on each angle's difference wrapped to (-180, 180].
+        (BpValue::Rotator(x), BpValue::Rotator(y)) => {
+            Rotator::normalize_axis(x.pitch - y.pitch).abs() <= 1e-4
+                && Rotator::normalize_axis(x.yaw - y.yaw).abs() <= 1e-4
+                && Rotator::normalize_axis(x.roll - y.roll).abs() <= 1e-4
+        }
         _ => a == b,
     }
 }
@@ -1735,6 +1756,35 @@ fn want(args: &[BpValue], n: usize, fname: &str) -> Result<(), String> {
 
 /// Functions that need no world: math, vectors, rotators, strings and arrays.
 /// `None` if `name` is not one.
+/// `FindLookAtRotation`'s rotation along `d`: pitch and yaw from it, and a
+/// roll of 0 unless `d` is within about 1e-4 of vertical. Then, as in UE 5.8.4,
+/// the rotation is the one whose up axis comes from X rather than Z (fitted
+/// to `probes/bp_library.ues`: straight up rolls 180, just off it -90 or 135
+/// by its side, straight down 0).
+fn look_at(d: Vector) -> Rotator {
+    let size = d.size();
+    if size == 0.0 {
+        return Rotator::default();
+    }
+    let x = d / size;
+    let yaw = x.y.atan2(x.x).to_degrees();
+    let pitch = x.z.atan2((x.x * x.x + x.y * x.y).sqrt()).to_degrees();
+    if x.z.abs() < 1.0 - 1e-4 {
+        return Rotator::new(pitch, yaw, 0.0);
+    }
+    // The axes: up X, right = up x forward, up = forward x right; the roll
+    // turns the plain (pitch, yaw) rotation's right axis onto them.
+    let right = Vector::new(1.0, 0.0, 0.0).cross(x);
+    let right = right / right.size();
+    let up = x.cross(right);
+    let plain_right = Vector::new(-yaw.to_radians().sin(), yaw.to_radians().cos(), 0.0);
+    let roll = up
+        .dot(plain_right)
+        .atan2(right.dot(plain_right))
+        .to_degrees();
+    Rotator::new(pitch, yaw, roll)
+}
+
 fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
     let f = |i: usize| -> Result<f64, String> { arg(a, i, name)?.number() };
     let v = |i: usize| -> Result<Vector, String> { arg(a, i, name)?.vector() };
@@ -1749,7 +1799,8 @@ fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
             BpValue::Rotator(Rotator::new(f(0)?, f(1)?, f(2)?))
         }
         "abs" => match arg(a, 0, name)? {
-            BpValue::Int(i) => BpValue::Int(i.abs()),
+            // 32-bit: the most negative integer is its own absolute value.
+            BpValue::Int(i) => BpValue::Int(i64::from((i as i32).wrapping_abs())),
             x => BpValue::Float(x.number()?.abs()),
         },
         "min" | "max" => {
@@ -1767,13 +1818,22 @@ fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
         "clamp" => {
             want(a, 3, name)?;
             match (&a[0], &a[1], &a[2]) {
+                // Below the minimum gives it, else at most the maximum (so
+                // crossed bounds give the minimum), as UE 5.8.4.
                 (BpValue::Int(x), BpValue::Int(lo), BpValue::Int(hi)) => {
-                    BpValue::Int((*x).max(*lo).min(*hi))
+                    BpValue::Int(if x < lo { *lo } else { *x.min(hi) })
                 }
-                _ => BpValue::Float(f(0)?.max(f(1)?).min(f(2)?)),
+                _ => {
+                    let (x, lo, hi) = (f(0)?, f(1)?, f(2)?);
+                    BpValue::Float(if x < lo { lo } else { x.min(hi) })
+                }
             }
         }
-        "sqrt" => BpValue::Float(f(0)?.sqrt()),
+        "sqrt" => {
+            // A negative number's root is 0 in UE 5.8.4.
+            let x = f(0)?;
+            BpValue::Float(if x > 0.0 { x.sqrt() } else { 0.0 })
+        }
         "sin" => BpValue::Float(f(0)?.sin()),
         "cos" => BpValue::Float(f(0)?.cos()),
         "tan" => BpValue::Float(f(0)?.tan()),
@@ -1784,10 +1844,11 @@ fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
             want(a, 0, name)?;
             BpValue::Float(std::f64::consts::PI)
         }
-        "floor" => BpValue::Int(f(0)?.floor() as i64),
-        "ceil" => BpValue::Int(f(0)?.ceil() as i64),
-        "round" => BpValue::Int(f(0)?.round() as i64),
-        "truncate" => BpValue::Int(f(0)?.trunc() as i64),
+        "floor" => float_to_int(f(0)?.floor()),
+        "ceil" => float_to_int(f(0)?.ceil()),
+        // Halves round up (-2.5 to -2), as UE 5.8.4.
+        "round" => float_to_int((f(0)? + 0.5).floor()),
+        "truncate" => float_to_int(f(0)?.trunc()),
         "tofloat" => BpValue::Float(f(0)?),
         "lerp" => {
             want(a, 3, name)?;
@@ -1799,20 +1860,21 @@ fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
         }
         "vectorlength" | "vsize" => BpValue::Float(v(0)?.size()),
         "normal" | "getsafenormal" => {
+            // Zero below a squared length of `tolerance` (default 1e-4).
             let x = v(0)?;
-            let s = x.size();
-            BpValue::Vector(if s > 1e-8 { x / s } else { Vector::ZERO })
+            let tolerance = a.get(1).map_or(Ok(1e-4), BpValue::number)?;
+            let s2 = x.size_squared();
+            BpValue::Vector(if s2 < tolerance || s2 == 0.0 {
+                Vector::ZERO
+            } else {
+                x / s2.sqrt()
+            })
         }
         "dot" => BpValue::Float(v(0)?.dot(v(1)?)),
         "cross" => BpValue::Vector(v(0)?.cross(v(1)?)),
         "distance" => BpValue::Float(Vector::dist(v(0)?, v(1)?)),
         "getforwardvector" => BpValue::Vector(arg(a, 0, name)?.rotator()?.vector()),
-        "findlookatrotation" => {
-            let d = v(1)? - v(0)?;
-            let yaw = d.y.atan2(d.x).to_degrees();
-            let pitch = d.z.atan2((d.x * d.x + d.y * d.y).sqrt()).to_degrees();
-            BpValue::Rotator(Rotator::new(pitch, yaw, 0.0))
-        }
+        "findlookatrotation" => BpValue::Rotator(look_at(v(1)? - v(0)?)),
         "tostring" => BpValue::Str(arg(a, 0, name)?.to_text(None)),
         "formatfloat" => {
             want(a, 2, name)?;
@@ -1830,10 +1892,22 @@ fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
             }
         },
         "contains" => {
-            want(a, 2, name)?;
             match &a[0] {
-                BpValue::Array(items) => BpValue::Bool(items.iter().any(|x| equal(x, &a[1]))),
-                BpValue::Str(s) => BpValue::Bool(s.contains(a[1].string()?)),
+                BpValue::Array(items) => {
+                    want(a, 2, name)?;
+                    BpValue::Bool(items.iter().any(|x| equal(x, &a[1])))
+                }
+                // Contains(text, part[, bUseCase]): ignoring case unless asked.
+                BpValue::Str(s) => {
+                    let part = arg(a, 1, name)?;
+                    let part = part.string()?;
+                    let use_case = a.get(2).map_or(Ok(false), BpValue::truthy)?;
+                    BpValue::Bool(if use_case {
+                        s.contains(part)
+                    } else {
+                        s.to_lowercase().contains(&part.to_lowercase())
+                    })
+                }
                 other => {
                     return Err(format!(
                         "Contains: expected an array, got {}",
@@ -2278,6 +2352,169 @@ fn velocity_of(world: &World, id: ActorId) -> Vector {
     } else {
         Vector::ZERO
     }
+}
+
+// ---------------------------------------------------------------------------
+// Conformance: Blueprint library functions by their Unreal names.
+
+/// A number as the conformance recorder writes one: up to six decimals, no
+/// trailing zeros, `-0` as `0`.
+fn num6(f: f64) -> String {
+    if f.is_nan() {
+        return "nan".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    let mut s = format!("{f:.6}");
+    while s.contains('.') && (s.ends_with('0') || s.ends_with('.')) {
+        s.pop();
+    }
+    if s == "-0" {
+        "0".into()
+    } else {
+        s
+    }
+}
+
+/// A value as `bpcall` reports it (as the recorder does).
+fn call_result(v: &BpValue) -> String {
+    match v {
+        BpValue::Float(f) => num6(*f),
+        BpValue::Int(i) => i.to_string(),
+        BpValue::Bool(b) => b.to_string(),
+        BpValue::Str(s) => s.clone(),
+        BpValue::Vector(v) => format!("(X={},Y={},Z={})", num6(v.x), num6(v.y), num6(v.z)),
+        BpValue::Rotator(r) => {
+            format!("(P={},Y={},R={})", num6(r.pitch), num6(r.yaw), num6(r.roll))
+        }
+        other => other.to_text(None),
+    }
+}
+
+/// How a library function is done in this script language.
+enum Via {
+    /// An operator on the first two arguments.
+    Op(BinOp),
+    /// A script built-in, given the first `n` arguments.
+    Builtin(&'static str, usize),
+    /// The text `+` appends (and `ToString` gives).
+    Text,
+}
+
+/// `bpcall <Library>.<Function> <arg> ...`: a Blueprint library function,
+/// named as Unreal names it, done as the script language does it. Returns
+/// the `BPCall <Function> <args> = <result>` event the conformance recorder
+/// writes for the real function. Arguments: numbers, `true`/`false`,
+/// `x,y,z` for a vector, `pitch,yaw,roll` for a rotator, strings as written
+/// (quotes stripped, `~` for a space).
+pub(crate) fn library_call(target: &str, tokens: &[&str]) -> Result<String, String> {
+    use BinOp::{Add, Div, Eq, Mul, Rem, Sub};
+    let function = target
+        .split_once('.')
+        .map(|(_, f)| f)
+        .ok_or("bpcall: expected <Library>.<Function>")?;
+    // Parameter types: d double, i int, b bool, s string, v vector, r rotator.
+    let (params, via) = match function {
+        "Add_IntInt" => ("ii", Via::Op(Add)),
+        "Subtract_IntInt" => ("ii", Via::Op(Sub)),
+        "Multiply_IntInt" => ("ii", Via::Op(Mul)),
+        "Divide_IntInt" => ("ii", Via::Op(Div)),
+        "Percent_IntInt" => ("ii", Via::Op(Rem)),
+        "Add_DoubleDouble" => ("dd", Via::Op(Add)),
+        "Subtract_DoubleDouble" => ("dd", Via::Op(Sub)),
+        "Multiply_DoubleDouble" => ("dd", Via::Op(Mul)),
+        "Divide_DoubleDouble" => ("dd", Via::Op(Div)),
+        "Percent_FloatFloat" => ("dd", Via::Op(Rem)),
+        "Add_VectorVector" => ("vv", Via::Op(Add)),
+        "Subtract_VectorVector" => ("vv", Via::Op(Sub)),
+        "Divide_VectorVector" => ("vv", Via::Op(Div)),
+        "Multiply_VectorFloat" => ("vd", Via::Op(Mul)),
+        "Divide_VectorFloat" => ("vd", Via::Op(Div)),
+        "EqualEqual_VectorVector" => ("vvd", Via::Op(Eq)),
+        "EqualEqual_RotatorRotator" => ("rrd", Via::Op(Eq)),
+        "Abs" => ("d", Via::Builtin("Abs", 1)),
+        "Abs_Int" => ("i", Via::Builtin("Abs", 1)),
+        "Min" => ("ii", Via::Builtin("Min", 2)),
+        "Max" => ("ii", Via::Builtin("Max", 2)),
+        "FMin" => ("dd", Via::Builtin("Min", 2)),
+        "FMax" => ("dd", Via::Builtin("Max", 2)),
+        "Clamp" => ("iii", Via::Builtin("Clamp", 3)),
+        "FClamp" => ("ddd", Via::Builtin("Clamp", 3)),
+        "Sqrt" => ("d", Via::Builtin("Sqrt", 1)),
+        "Sin" => ("d", Via::Builtin("Sin", 1)),
+        "Cos" => ("d", Via::Builtin("Cos", 1)),
+        "Tan" => ("d", Via::Builtin("Tan", 1)),
+        "DegSin" => ("d", Via::Builtin("DegSin", 1)),
+        "DegCos" => ("d", Via::Builtin("DegCos", 1)),
+        "FFloor" => ("d", Via::Builtin("Floor", 1)),
+        "FCeil" => ("d", Via::Builtin("Ceil", 1)),
+        "Round" => ("d", Via::Builtin("Round", 1)),
+        "FTrunc" => ("d", Via::Builtin("Truncate", 1)),
+        "Lerp" => ("ddd", Via::Builtin("Lerp", 3)),
+        "VLerp" => ("vvd", Via::Builtin("Lerp", 3)),
+        "VSize" => ("v", Via::Builtin("VectorLength", 1)),
+        "Normal" => ("vd", Via::Builtin("Normal", 2)),
+        "Dot_VectorVector" => ("vv", Via::Builtin("Dot", 2)),
+        "Cross_VectorVector" => ("vv", Via::Builtin("Cross", 2)),
+        "Vector_Distance" => ("vv", Via::Builtin("Distance", 2)),
+        "GetForwardVector" => ("r", Via::Builtin("GetForwardVector", 1)),
+        "FindLookAtRotation" => ("vv", Via::Builtin("FindLookAtRotation", 2)),
+        "Conv_IntToDouble" => ("i", Via::Builtin("ToFloat", 1)),
+        "Len" => ("s", Via::Builtin("Length", 1)),
+        "Contains" => ("ssbb", Via::Builtin("Contains", 3)),
+        "Concat_StrStr" => ("ss", Via::Op(Add)),
+        "Conv_DoubleToString" => ("d", Via::Text),
+        "Conv_IntToString" => ("i", Via::Text),
+        "Conv_BoolToString" => ("b", Via::Text),
+        "Conv_VectorToString" => ("v", Via::Text),
+        "Conv_RotatorToString" => ("r", Via::Text),
+        _ => return Err(format!("bpcall: no script equivalent of {function}")),
+    };
+    if tokens.len() != params.len() {
+        return Err(format!(
+            "bpcall: {function} takes {} arguments, got {}",
+            params.len(),
+            tokens.len()
+        ));
+    }
+    let triple = |t: &str| -> Result<Vector, String> {
+        Vector::parse(t).ok_or_else(|| format!("bpcall: expected x,y,z, got '{t}'"))
+    };
+    let mut args = Vec::new();
+    for (kind, token) in params.chars().zip(tokens) {
+        let bad = || format!("bpcall: bad argument '{token}'");
+        args.push(match kind {
+            'd' => BpValue::Float(token.parse().map_err(|_| bad())?),
+            'i' => BpValue::Int(token.parse().map_err(|_| bad())?),
+            'b' => BpValue::Bool(*token == "true"),
+            's' => {
+                let t = token
+                    .strip_prefix('"')
+                    .and_then(|t| t.strip_suffix('"'))
+                    .unwrap_or(token);
+                BpValue::Str(t.replace('~', " "))
+            }
+            'v' => BpValue::Vector(triple(token)?),
+            _ => {
+                let v = triple(token)?;
+                BpValue::Rotator(Rotator::new(v.x, v.y, v.z))
+            }
+        });
+    }
+    let result = match via {
+        Via::Op(op) => binary(op, args[0].clone(), args[1].clone(), None),
+        Via::Builtin(name, n) => {
+            args.truncate(n);
+            pure_builtin(name, &args).and_then(|v| v.ok_or_else(|| format!("no built-in {name}")))
+        }
+        Via::Text => Ok(BpValue::Str(args[0].to_text(None))),
+    };
+    let result = match result {
+        Ok(v) => call_result(&v),
+        Err(e) => format!("error {e}"),
+    };
+    Ok(format!("BPCall {function} {} = {result}", tokens.join(" ")))
 }
 
 #[cfg(test)]
