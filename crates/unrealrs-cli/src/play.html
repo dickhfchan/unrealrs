@@ -109,6 +109,7 @@ async function flush() {
 }
 setInterval(flush, 16);
 
+// ---- scene begin: what a frame looks like (unrealrs_engine::render draws the same) ----
 // ---- maths -------------------------------------------------------------
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -307,22 +308,9 @@ const NEAR = 5;
 // The scene is drawn at up to this many pixels, then scaled to the canvas.
 const MAX_PIXELS = 960 * 540;
 const light = norm([0.35, 0.25, 0.9]);
-const buffer = document.createElement("canvas");
-const bufferG = buffer.getContext("2d");
-let raster = null, image = null;
-function draw() {
-  requestAnimationFrame(draw);
-  const now = performance.now();
-  if (now - lastFpsTime > 1000) { fps = frames; frames = 0; lastFpsTime = now; dirty = true; }
-  if (!dirty || !frame) return;
-  dirty = false;
-  const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (canvas.width * canvas.height)));
-  const W = Math.max(1, Math.round(canvas.width * scale)), H = Math.max(1, Math.round(canvas.height * scale));
-  if (!raster || raster.w !== W || raster.h !== H) {
-    raster = makeRaster(W, H);
-    image = new ImageData(raster.data, W, H);
-    buffer.width = W; buffer.height = H;
-  }
+// Draws a frame's shapes and floor grid from its view into the raster.
+function renderFrame(raster, frame) {
+  const W = raster.w, H = raster.h;
   raster.clear([0x2a, 0x3f, 0x5c], [0x0e, 0x12, 0x18]);
   const view = frame.view, eye = view.loc;
   const [fwd, right, up] = axes(view.rot);
@@ -383,6 +371,27 @@ function draw() {
   // Translucent faces last, far to near, over what they cover.
   translucent.sort((a, b) => b.depth - a.depth);
   for (const t of translucent) raster.polygon(t.pts, t.rgb, t.alpha, outline);
+}
+// ---- scene end ---------------------------------------------------------
+
+const buffer = document.createElement("canvas");
+const bufferG = buffer.getContext("2d");
+let raster = null, image = null;
+function draw() {
+  requestAnimationFrame(draw);
+  const now = performance.now();
+  if (now - lastFpsTime > 1000) { fps = frames; frames = 0; lastFpsTime = now; dirty = true; }
+  if (!dirty || !frame) return;
+  dirty = false;
+  const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (canvas.width * canvas.height)));
+  const W = Math.max(1, Math.round(canvas.width * scale)), H = Math.max(1, Math.round(canvas.height * scale));
+  if (!raster || raster.w !== W || raster.h !== H) {
+    raster = makeRaster(W, H);
+    image = new ImageData(raster.data, W, H);
+    buffer.width = W; buffer.height = H;
+  }
+  renderFrame(raster, frame);
+  const view = frame.view;
   bufferG.putImageData(image, 0, 0);
   g.imageSmoothingEnabled = true;
   g.drawImage(buffer, 0, 0, canvas.width, canvas.height);

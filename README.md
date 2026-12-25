@@ -68,6 +68,7 @@ The server has no other dependencies and speaks plain HTTP, so it can be driven 
 | `GET /frame` | the latest frame, for polling |
 | `POST /input` | lines of `press <Key> [x [y [z]]]`, `release <Key>`, `releaseall`, `mouse <dx> <dy>` (keys are Unreal's `EKeys` names) |
 | `POST /exec` | scene-script commands, answered with their output (no file access) |
+| `GET /screenshot.png?w=640&h=360` | the player's view as a PNG, as the MCP `screenshot` tool draws it |
 
 ```sh
 curl -s -X POST --data-binary $'press W\nmouse 100 0' http://127.0.0.1:8080/input
@@ -102,8 +103,14 @@ unrealrs mcp              # save/load disabled
 unrealrs mcp --allow-fs   # scripts may read and write scene files
 ```
 
-Newline-delimited JSON-RPC 2.0 on stdio, with three tools: `exec` (run script commands; the world persists
-between calls), `inspect` (world state as JSON) and `reset`.
+Newline-delimited JSON-RPC 2.0 on stdio, with four tools: `exec` (run script commands; the world persists
+between calls), `inspect` (world state as JSON), `screenshot` and `reset`.
+
+`screenshot` lets an agent see what it has built. It returns a PNG of the world, drawn in Rust as the play page
+draws it, together with the frame number, the view and the HUD text. Arguments: `width` and `height`
+(default 640 by 360); the player's camera by default, `camera=overview` for a view from above the whole scene,
+or `location`, `rotation` and `fov` for any view; and `world=client<N>`. `unrealrs_engine::render` holds
+the renderer and a PNG encoder with its own deflate, and a test checks it draws the same pixels as the page.
 
 ## What exists
 

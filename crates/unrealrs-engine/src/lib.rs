@@ -34,6 +34,7 @@ pub mod perception;
 mod physics;
 pub mod random;
 pub mod realtime;
+pub mod render;
 pub mod script;
 pub mod tags;
 mod trimesh;

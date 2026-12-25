@@ -12,6 +12,9 @@
 //!   `releaseall` and `mouse <dx> <dy>` for the first player controller.
 //! - `POST /exec` scene-script commands (no file access), answered with
 //!   their output, as the MCP server's `exec`.
+//! - `GET /screenshot.png?w=<px>&h=<px>` the player's view as a PNG, drawn as
+//!   the page draws it (`unrealrs_engine::render`), as the MCP server's
+//!   `screenshot`.
 //!
 //! The world advances on the main thread with a `FixedStepClock` (1/60 s
 //! steps, at most 5 per wake-up), so it plays in real time and stays
@@ -202,6 +205,8 @@ enum Command {
     Input(String, Sender<Vec<String>>),
     /// Script lines; the reply is their output and whether they all ran.
     Exec(String, Sender<(bool, Vec<String>)>),
+    /// A picture of the world, width by height; the reply is a PNG file.
+    Screenshot(usize, usize, Sender<Vec<u8>>),
 }
 
 impl Game {
@@ -213,6 +218,11 @@ impl Game {
                     .filter_map(|line| self.input(line.trim()).err())
                     .collect();
                 let _ = reply.send(errors);
+            }
+            Command::Screenshot(width, height, reply) => {
+                use unrealrs_engine::render;
+                let (image, _) = render::screenshot(&self.session.world, None, width, height);
+                let _ = reply.send(render::encode_png(&image));
             }
             Command::Exec(body, reply) => {
                 let mut out = Vec::new();
@@ -468,6 +478,23 @@ fn handle(
             let status = if ok { "200 OK" } else { "400 Bad Request" };
             respond(&mut stream, status, text, body.as_bytes())
         }
+        ("GET", "/screenshot.png") => {
+            let query = request.path.split_once('?').map_or("", |(_, q)| q);
+            let size = |key: &str, default: usize, max: usize| {
+                query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .map_or(default, |v| v.clamp(16, max))
+            };
+            let (width, height) = (size("w", 640, 1920), size("h", 360, 1080));
+            let (reply, answer) = mpsc::channel();
+            commands
+                .send(Command::Screenshot(width, height, reply))
+                .map_err(|_| gone())?;
+            let png = answer.recv().map_err(|_| gone())?;
+            respond(&mut stream, "200 OK", "image/png", &png)
+        }
         ("GET" | "POST", _) => respond(&mut stream, "404 Not Found", text, b"not found\n"),
         _ => respond(
             &mut stream,
@@ -555,6 +582,82 @@ hud hello
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// Draws frames of the sample games with the page's `renderFrame` (when
+    /// node is installed) and with `unrealrs_engine::render`, and checks they
+    /// make the same picture. The page gets shapes rounded to 1e-4 by the
+    /// frame JSON, so a few edge pixels may differ.
+    #[test]
+    fn the_rust_renderer_draws_what_the_page_draws() {
+        use unrealrs_engine::render;
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/");
+        let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/");
+        let tmp = std::env::temp_dir().join(format!("unrealrs_render_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        for (scene, frames, input) in [
+            ("collector.ues", 40, "press W"),
+            ("arena.ues", 90, "press D"),
+            ("collector_bp.ues", 200, "press A"),
+        ] {
+            let text = std::fs::read_to_string(format!("{examples}{scene}")).unwrap();
+            let mut game = Game::new(&text, crate::make_world, None).unwrap();
+            game.input(input).unwrap();
+            for _ in 0..frames {
+                game.step(1.0 / 60.0);
+            }
+            game.refresh();
+            let (w, h) = (480, 270);
+            let frame_path = tmp.join("frame.json");
+            let out_path = tmp.join("page.rgb");
+            std::fs::write(&frame_path, &game.frame_json).unwrap();
+            let run = std::process::Command::new("node")
+                .arg(format!("{dir}play_render_test.js"))
+                .arg(format!("{dir}play.html"))
+                .arg(&frame_path)
+                .arg(w.to_string())
+                .arg(h.to_string())
+                .arg(&out_path)
+                .output();
+            let Ok(out) = run else {
+                eprintln!("node not found; the renderer comparison was skipped");
+                return;
+            };
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            // The whole page script draws the frame without error too.
+            let out = std::process::Command::new("node")
+                .arg(format!("{dir}play_page_test.js"))
+                .arg(format!("{dir}play.html"))
+                .arg(&frame_path)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let page = std::fs::read(&out_path).unwrap();
+            let world = &game.session.world;
+            let view = world.player_view().unwrap();
+            let image = render::render(&render::draw_list(world), &view, w, h);
+            let ours: Vec<u8> = image.pixels.iter().flatten().copied().collect();
+            assert_eq!(ours.len(), page.len());
+            let differ = ours
+                .chunks(3)
+                .zip(page.chunks(3))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert!(
+                differ * 1000 < w * h,
+                "{scene} frame {frames}: {differ} of {} pixels differ",
+                w * h
+            );
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

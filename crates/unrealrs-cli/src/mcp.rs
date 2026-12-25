@@ -102,12 +102,166 @@ fn tools() -> Json {
             &[],
         ),
         tool(
+            "screenshot",
+            "Look at the world: a PNG of it drawn as the play page draws it (flat-shaded \
+             collision shapes; a color:rrggbb tag sets an actor's colour, overlap shapes are \
+             translucent, a grid marks the floor every 100 cm). Seen through the player's \
+             camera, else from above the whole scene, unless a view is given. Also returns \
+             the frame number, the view and the HUD text.",
+            vec![
+                (
+                    "width",
+                    number_arg("pixels across, 16 to 1920 (default 640)"),
+                ),
+                (
+                    "height",
+                    number_arg("pixels down, 16 to 1080 (default 360)"),
+                ),
+                (
+                    "location",
+                    vector_arg("the eye [x, y, z] in cm; with rotation, the view to use"),
+                ),
+                (
+                    "rotation",
+                    vector_arg("the view's [pitch, yaw, roll] in degrees"),
+                ),
+                (
+                    "fov",
+                    number_arg("horizontal field of view in degrees (default 90)"),
+                ),
+                (
+                    "camera",
+                    Json::obj(vec![
+                        ("type", Json::str("string")),
+                        (
+                            "description",
+                            Json::str("player (the default) or overview: from above the scene"),
+                        ),
+                    ]),
+                ),
+                (
+                    "world",
+                    Json::obj(vec![
+                        ("type", Json::str("string")),
+                        (
+                            "description",
+                            Json::str("server (the default) or client<N>"),
+                        ),
+                    ]),
+                ),
+            ],
+            &[],
+        ),
+        tool(
             "reset",
             "Discard the world and start again with an empty one.",
             vec![],
             &[],
         ),
     ])
+}
+
+fn number_arg(description: &str) -> Json {
+    Json::obj(vec![
+        ("type", Json::str("number")),
+        ("description", Json::str(description)),
+    ])
+}
+
+fn vector_arg(description: &str) -> Json {
+    Json::obj(vec![
+        ("type", Json::str("array")),
+        ("items", Json::obj(vec![("type", Json::str("number"))])),
+        ("description", Json::str(description)),
+    ])
+}
+
+/// The three numbers of a `[x, y, z]` argument.
+fn triple_arg(arguments: Option<&Json>, key: &str) -> Result<Option<[f64; 3]>, String> {
+    let Some(value) = arguments.and_then(|a| a.get(key)) else {
+        return Ok(None);
+    };
+    let items = value
+        .as_array()
+        .filter(|a| a.len() == 3)
+        .ok_or(format!("'{key}' must be an array of three numbers"))?;
+    let mut out = [0.0; 3];
+    for (slot, item) in out.iter_mut().zip(items) {
+        *slot = item
+            .as_f64()
+            .ok_or(format!("'{key}' must be an array of three numbers"))?;
+    }
+    Ok(Some(out))
+}
+
+/// Takes a screenshot as the `screenshot` tool's arguments ask.
+fn screenshot(session: &Session, arguments: Option<&Json>) -> Result<Json, String> {
+    use unrealrs_core::{Rotator, Vector};
+    use unrealrs_engine::camera::ViewInfo;
+    use unrealrs_engine::render;
+    let size = |key: &str, default: f64, max: f64| -> Result<usize, String> {
+        match arguments.and_then(|a| a.get(key)) {
+            None => Ok(default as usize),
+            Some(v) => v
+                .as_f64()
+                .filter(|n| (16.0..=max).contains(n))
+                .map(|n| n.round() as usize)
+                .ok_or(format!("'{key}' must be a number from 16 to {max}")),
+        }
+    };
+    let (width, height) = (
+        size("width", 640.0, 1920.0)?,
+        size("height", 360.0, 1080.0)?,
+    );
+    let name = arguments
+        .and_then(|a| a.get("world"))
+        .and_then(Json::as_str)
+        .unwrap_or("server");
+    let world = session
+        .world_named(name)
+        .ok_or(format!("no world named '{name}'"))?;
+    let fov = match arguments.and_then(|a| a.get("fov")) {
+        None => 90.0,
+        Some(v) => v.as_f64().ok_or("'fov' must be a number")?,
+    };
+    let camera = arguments
+        .and_then(|a| a.get("camera"))
+        .and_then(Json::as_str)
+        .unwrap_or("player");
+    let view = match (
+        triple_arg(arguments, "location")?,
+        triple_arg(arguments, "rotation")?,
+    ) {
+        (Some(l), Some(r)) => Some(ViewInfo {
+            location: Vector::new(l[0], l[1], l[2]),
+            rotation: Rotator::new(r[0], r[1], r[2]),
+            fov,
+        }),
+        (None, None) => match camera {
+            "player" => None,
+            "overview" => Some(render::overview(&render::draw_list(world))),
+            _ => return Err(format!("unknown camera '{camera}' (player or overview)")),
+        },
+        _ => return Err("give both 'location' and 'rotation', or neither".into()),
+    };
+    let (image, view) = render::screenshot(world, view, width, height);
+    let mut text = format!("frame {} view {}", world.frame(), view.to_json());
+    if !world.hud.is_empty() {
+        text.push_str(&format!("\nhud: {}", world.hud));
+    }
+    let png = render::encode_png(&image);
+    let content = vec![
+        Json::obj(vec![
+            ("type", Json::str("image")),
+            ("data", Json::Str(render::base64(&png))),
+            ("mimeType", Json::str("image/png")),
+        ]),
+        Json::obj(vec![("type", Json::str("text")), ("text", Json::Str(text))]),
+    ];
+    Ok(Json::obj(vec![
+        ("content", Json::Arr(content)),
+        ("isError", Json::Bool(false)),
+    ]))
 }
 
 fn text_result(text: String, is_error: bool) -> Json {
@@ -145,6 +299,10 @@ fn call_tool(session: &mut Session, params: Option<&Json>) -> Result<Json, Strin
                 None => Ok(text_result(format!("no world named '{name}'"), true)),
             }
         }
+        "screenshot" => match screenshot(session, arguments) {
+            Ok(result) => Ok(result),
+            Err(e) => Ok(text_result(e, true)),
+        },
         "reset" => {
             let allow_fs = session.allow_fs;
             *session = Session::new(session.world_factory());
@@ -244,7 +402,7 @@ mod tests {
             .iter()
             .filter_map(|t| t.get("name")?.as_str())
             .collect();
-        assert_eq!(names, ["exec", "inspect", "reset"]);
+        assert_eq!(names, ["exec", "inspect", "screenshot", "reset"]);
     }
 
     #[test]
@@ -317,6 +475,50 @@ mod tests {
         );
         assert!(s.world.actor_ids().is_empty());
         assert!(!s.allow_fs, "reset keeps the file-access setting");
+    }
+
+    #[test]
+    fn screenshot_returns_a_png_of_the_view_and_reports_bad_arguments() {
+        let mut s = Session::new(World::new);
+        call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exec","arguments":{"script":"spawn StaticMeshActor Floor loc=0,0,-10 box=500,500,10\nspawn Actor Ball loc=0,0,100 radius=50 tag=color:ff0000"}}}"#,
+        );
+        let reply = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"screenshot","arguments":{"width":64,"height":32,"location":[-400,0,100],"rotation":[0,0,0]}}}"#,
+        );
+        let result = reply.get("result").unwrap();
+        let content = result.get("content").and_then(Json::as_array).unwrap();
+        assert_eq!(
+            content[0].get("mimeType").and_then(Json::as_str),
+            Some("image/png")
+        );
+        let data = content[0].get("data").and_then(Json::as_str).unwrap();
+        assert!(data.starts_with("iVBORw0KGgo"), "{}", &data[..20]);
+        let text = content[1].get("text").and_then(Json::as_str).unwrap();
+        assert!(
+            text.starts_with("frame 0 view {\"loc\":[-400,0,100]"),
+            "{text}"
+        );
+        // No player: the overview.
+        let reply = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"screenshot","arguments":{}}}"#,
+        );
+        let content = reply.get("result").and_then(|r| r.get("content")).unwrap();
+        assert_eq!(content.as_array().unwrap().len(), 2);
+        let bad = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"screenshot","arguments":{"width":5000}}}"#,
+        );
+        let (text, failed) = tool_text(&bad);
+        assert!(failed && text.contains("'width'"), "{text}");
+        let bad = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"screenshot","arguments":{"location":[0,0,0]}}}"#,
+        );
+        assert!(tool_text(&bad).1);
     }
 
     #[test]

@@ -24,7 +24,6 @@
 
 use unrealrs_core::{json_str, num, Rotator, Transform, Vector};
 
-use crate::collision::{CollisionResponse, Shape};
 use crate::framework::PlayerController;
 use crate::gameplay::{CharacterMovementComponent, ProjectileMovementComponent};
 use crate::world::{ActorId, Component, TickGroup, World};
@@ -517,40 +516,29 @@ pub(crate) fn command(
 /// where the kind is `player`, `pawn`, `body`, `proj` or `static`, or the
 /// colour an actor's `color:rrggbb` tag gives.
 pub fn draw_list_json(world: &World) -> String {
+    use crate::render::DrawGeometry;
     let triple = |v: Vector| format!("[{},{},{}]", num(v.x), num(v.y), num(v.z));
-    let mut items = Vec::new();
-    for id in world.actor_ids() {
-        let Some(actor) = world.actor(id) else {
-            continue;
-        };
-        let kind = if let Some(tag) = actor.tags.iter().find_map(|t| t.strip_prefix("color:")) {
-            format!("#{tag}")
-        } else if world.player_controller_of(id).is_some() {
-            "player".into()
-        } else if world.component::<CharacterMovementComponent>(id).is_some() {
-            "pawn".into()
-        } else if world
-            .component::<crate::physics::RigidBodyComponent>(id)
-            .is_some()
-        {
-            "body".into()
-        } else if world.component::<ProjectileMovementComponent>(id).is_some() {
-            "proj".into()
-        } else {
-            "static".into()
-        };
-        for (shape, t) in world.shapes(id) {
-            let Some(t) = t else { continue };
-            if shape.response == CollisionResponse::Ignore {
-                continue;
-            }
-            let q = t.rotation;
-            let geometry = match &shape.shape {
-                Shape::Box { half_extent } => {
+    let faces_json = |faces: &[Vec<Vector>]| {
+        let faces: Vec<String> = faces
+            .iter()
+            .map(|f| {
+                let corners: Vec<String> = f.iter().map(|&p| triple(p)).collect();
+                format!("[{}]", corners.join(","))
+            })
+            .collect();
+        format!("\"k\":\"convex\",\"f\":[{}]", faces.join(","))
+    };
+    let items: Vec<String> = crate::render::draw_list(world)
+        .iter()
+        .map(|s| {
+            let geometry = match &s.geometry {
+                DrawGeometry::Box { half_extent } => {
                     format!("\"k\":\"box\",\"e\":{}", triple(*half_extent))
                 }
-                Shape::Sphere { radius } => format!("\"k\":\"sphere\",\"r\":{}", num(*radius)),
-                Shape::Capsule {
+                DrawGeometry::Sphere { radius } => {
+                    format!("\"k\":\"sphere\",\"r\":{}", num(*radius))
+                }
+                DrawGeometry::Capsule {
                     radius,
                     half_height,
                 } => format!(
@@ -558,46 +546,23 @@ pub fn draw_list_json(world: &World) -> String {
                     num(*radius),
                     num(*half_height)
                 ),
-                Shape::Convex(hull) => {
-                    let faces: Vec<String> = hull
-                        .faces()
-                        .iter()
-                        .map(|f| {
-                            let corners: Vec<String> = f.iter().map(|&p| triple(p)).collect();
-                            format!("[{}]", corners.join(","))
-                        })
-                        .collect();
-                    format!("\"k\":\"convex\",\"f\":[{}]", faces.join(","))
-                }
-                // A triangle mesh draws as its triangles, as a hull draws as its faces.
-                Shape::Mesh(mesh) => {
-                    let points = mesh.points();
-                    let faces: Vec<String> = mesh
-                        .triangles()
-                        .iter()
-                        .map(|tri| {
-                            let corners: Vec<String> =
-                                tri.iter().map(|&i| triple(points[i])).collect();
-                            format!("[{}]", corners.join(","))
-                        })
-                        .collect();
-                    format!("\"k\":\"convex\",\"f\":[{}]", faces.join(","))
-                }
+                DrawGeometry::Faces(faces) => faces_json(faces),
             };
-            items.push(format!(
+            let q = s.rotation;
+            format!(
                 "{{\"a\":{},{},\"c\":{},\"q\":[{},{},{},{}],\"s\":{},\"t\":{},\"o\":{}}}",
-                json_str(&actor.name),
+                json_str(&s.actor),
                 geometry,
-                triple(t.translation),
+                triple(s.centre),
                 num(q.x),
                 num(q.y),
                 num(q.z),
                 num(q.w),
-                triple(t.scale),
-                json_str(&kind),
-                shape.response == CollisionResponse::Overlap
-            ));
-        }
-    }
+                triple(s.scale),
+                json_str(&s.kind),
+                s.overlap
+            )
+        })
+        .collect();
     format!("[{}]", items.join(","))
 }
