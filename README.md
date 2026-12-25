@@ -42,6 +42,7 @@ it takes about 5 ms a frame for the collector scene.
 
 ```sh
 cargo run --release -p unrealrs-cli -- play examples/arena.ues               # the second sample game
+cargo run --release -p unrealrs-cli -- play examples/collector_bp.ues        # collector, logic in script
 ```
 
 `examples/arena.ues` is a small third-person shooter that puts the newer systems together (its logic is
@@ -413,6 +414,51 @@ Unreal (see Known simplifications), and `tests/net.rs` checks each one determini
   (`RelevantTimeout`) is destroyed on that client and spawned again once relevant. `NetPriority`
   orders each update. Dormancy (`NetDormancy=dormantall|initial`, `flushdormancy`).
 
+### Game logic in Blueprint script
+
+Game logic can also be written in the scene itself, as Blueprint script classes: the text form of a
+Blueprint class's variables, event graph and functions, using Blueprint's event and function names.
+A class block defines a class that `spawn` lines and `SpawnActor` can then use, so an agent can build
+a game entirely through the MCP `exec` tool or the play server's `/exec`, without compiling Rust:
+
+```text
+class BP_Pickup : Actor
+  defaults radius=25 collision=overlap tag=color:ffd040
+  var Points = 1
+  event ActorBeginOverlap(Other)
+    if Other == GetPlayerPawn(0)
+      let game = GetActorOfClass("BP_Game")
+      game.Score += Points
+      PrintString("Collected " + GetObjectName(self))
+      DestroyActor(self)
+    end
+  end
+end
+spawn BP_Pickup Coin1 loc=300,0,60 Points=2
+```
+
+- `defaults` gives what a `spawn` line would (shapes, collision, movement, tags, properties);
+  `var` declares variables, which are the actor's properties (set them on a spawn line, see them in
+  `inspect`).
+- Events: `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay`, `ActorBeginOverlap(Other)`,
+  `ActorEndOverlap(Other)`, `Hit(Other, Location, Normal)`, `AnyDamage(Damage, InstigatedBy,
+  DamageCauser)`; functions are called directly, on another actor as `actor.Fn(...)`, or by
+  `SetTimerByFunctionName`.
+- A class derives from a built-in class (`Actor`, `Pawn`, `Info`, ...), whose own logic runs first,
+  or from another script class, whose variables, defaults, events and functions it inherits.
+- Statements: `let`, `=`, `+=`, `if`/`elif`/`else`, `while`, `for x in`, `return`, `break`,
+  `continue`. Values: Blueprint's int, float, bool, string, vector, rotator, actor reference and
+  array; `7 / 2` is 3 and `7.0 / 2` is 3.5, as in Blueprint.
+- Around 80 functions by their Blueprint node names: actor transforms, velocity and impulses,
+  `SpawnActor`, `DestroyActor`, `GetPlayerPawn`, `GetActorOfClass`, `GetAllActorsOfClass`, tags,
+  `ApplyDamage`, timers, random numbers, math, vectors, `PrintString` and `SetHUDText`. The full list
+  is in `crates/unrealrs-engine/src/blueprint.rs`.
+- A run-time error stops only that event and is logged as `ScriptError <Class>.<Event>: ...`, as is
+  an event that runs away.
+
+`examples/collector_bp.ues` is the `collector` sample game written this way, with no Rust. A test
+plays it beside the Rust version and checks that every frame's positions, events and HUD are the same.
+
 ### Game logic in Rust
 
 Implement `Behavior` (the overridable actor events) and register it as a class. The `properties!` macro
@@ -504,8 +550,9 @@ not "a drop-in replacement for Unreal".
   separate braking friction and braking sub-steps included.
 - Triangle meshes are static only (no simulated or swept meshes), have no per-triangle
   materials, and a body touching one uses the deepest triangle's contacts merged with those
-  of triangles along the same normal; a ball rolls down a mesh slope 8% faster than in UE
-  5.8.4 (open difference 12 in `conformance/unreal/README.md`). OBJ files give positions and
+  of triangles along the same normal, solved round their outline as UE 5.8.4 solves a
+  triangle's; a box landing across the seam of two triangles tilts differently from UE 5.8.4
+  (open difference 12 in `conformance/unreal/README.md`). OBJ files give positions and
   faces only (no groups, materials, or axis or unit conversion).
 - Bounces use one restitution and one friction factor; a sliding projectile does not roll or turn.
   Rolling off a slope's side edge differs from UE 5.8.4 after the first few frames, and with
@@ -514,8 +561,8 @@ not "a drop-in replacement for Unreal".
 - Tick groups are `PrePhysics`, `DuringPhysics`, `PostPhysics`, `PostUpdateWork`. An actor's
   components tick with it, so a tick prerequisite moves them too, and
   `AddTickPrerequisiteComponent` waits for the component's whole owner. Within a group actors tick
-  in spawn order, except that those spawned while PrePhysics ticked go first and those spawned later
-  in the frame last, fitted to one UE 5.8.4 probe (open difference 13 in
+  in spawn order, except that from the frame after, the first two actors spawned while a frame
+  ticked go first and later ones last, as in eight UE 5.8.4 probes (open difference 13 in
   `conformance/unreal/README.md`).
 - Game framework: one local player; no map travel, so `restartgame` leaves and re-enters the same
   world; no spectators; `ChoosePlayerStart` draws its random start from unrealrs's own seeded
@@ -566,6 +613,11 @@ not "a drop-in replacement for Unreal".
   flow per client; RPCs run when the next frame's net update routes them, and a packet arrives at
   the earliest the frame after it is sent. The game mode's single local player is not tied to a
   connection.
+- Blueprint script: no latent nodes (`Delay`, `MoveTo` and the like), structs, maps, enums,
+  interfaces, event dispatchers, components declared by a class, or `Cast` beyond `IsA`; a class is
+  defined for the session's world (a `reset` drops it, and `save` does not write it); the
+  functions follow Blueprint's names and documented behaviour but have not been recorded against
+  Unreal yet, nor has float-to-string formatting.
 - Saved scenes round numbers to 1e-4, leave out timers and transient framework actors, and can only be
   loaded before play begins. A property must be settable to survive a round trip.
 

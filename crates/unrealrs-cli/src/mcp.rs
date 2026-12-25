@@ -79,8 +79,9 @@ fn tools() -> Json {
         tool(
             "exec",
             "Run scene-script commands against the session's world: spawn actors, advance \
-             frames, trace, dump. Returns the event log and command output. The world \
-             persists between calls.",
+             frames, trace, dump, and define game logic as Blueprint script classes \
+             (class <Name> : <Parent> ... end, with var, event and function blocks). \
+             Returns the event log and command output. The world persists between calls.",
             vec![("script", script)],
             &["script"],
         ),

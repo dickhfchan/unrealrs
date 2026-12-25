@@ -60,11 +60,37 @@ pub enum EndPlayReason {
     Quit,
 }
 
+/// A behaviour as `T`, looking inside a script class's behaviour for the Rust
+/// one it runs around (`Behavior::inner`).
+fn downcast_behavior<T: Behavior>(b: &dyn Behavior) -> Option<&T> {
+    let any: &dyn Any = b;
+    match any.downcast_ref::<T>() {
+        Some(t) => Some(t),
+        None => downcast_behavior(b.inner()?),
+    }
+}
+
+fn downcast_behavior_mut<T: Behavior>(b: &mut dyn Behavior) -> Option<&mut T> {
+    let any: &mut dyn Any = b;
+    if any.is::<T>() {
+        let any: &mut dyn Any = b;
+        return any.downcast_mut::<T>();
+    }
+    downcast_behavior_mut(b.inner_mut()?)
+}
+
 /// Per-class gameplay logic: the overridable `AActor` events.
 /// Every hook has an empty default, like an actor that overrides nothing.
 pub trait Behavior: Any {
     /// Runs once at spawn, before BeginPlay (`OnConstruction`). Add default components here.
     fn construct(&mut self, _me: ActorId, _world: &mut World) {}
+    /// The Rust behaviour a script class's behaviour runs around, if this is one.
+    fn inner(&self) -> Option<&dyn Behavior> {
+        None
+    }
+    fn inner_mut(&mut self) -> Option<&mut dyn Behavior> {
+        None
+    }
     fn begin_play(&mut self, _me: ActorId, _world: &mut World) {}
     fn tick(&mut self, _me: ActorId, _world: &mut World, _dt: f64) {}
     fn end_play(&mut self, _me: ActorId, _world: &mut World, _reason: EndPlayReason) {}
@@ -279,7 +305,15 @@ struct Slot {
 struct ClassInfo {
     name: String,
     parent: Option<String>,
-    factory: fn() -> Box<dyn Behavior>,
+    factory: Factory,
+}
+
+/// How a class makes its actors' behaviour: Rust code, or a Blueprint script
+/// class (`crate::blueprint`) around its nearest Rust ancestor's.
+#[derive(Clone)]
+enum Factory {
+    Native(fn() -> Box<dyn Behavior>),
+    Script(std::sync::Arc<crate::blueprint::ScriptClass>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,6 +420,9 @@ pub struct World {
     spawn_count: u64,
     /// Actors spawned so far while the frame ticked.
     mid_frame_spawns: u64,
+    /// Script timers set by function name (`SetTimerByFunctionName`): the
+    /// actor, the function (lower case) and the timer.
+    pub(crate) named_timers: Vec<(ActorId, String, TimerHandle)>,
     /// Replication state: roles, owners and settings (see `crate::net`).
     pub(crate) net: crate::net::WorldNet,
 }
@@ -423,6 +460,7 @@ impl World {
             running_timers: false,
             spawn_count: 0,
             mid_frame_spawns: 0,
+            named_timers: Vec::new(),
             net: crate::net::WorldNet::default(),
         };
         gameplay::register_builtins(&mut world);
@@ -465,9 +503,75 @@ impl World {
             ClassInfo {
                 name: name.to_string(),
                 parent: parent.map(str::to_string),
-                factory,
+                factory: Factory::Native(factory),
             },
         );
+    }
+
+    /// Defines (or redefines) a Blueprint script class: actors spawned from
+    /// then on run its events (see `crate::blueprint`). Its parent must be a
+    /// known class; one already spawned keeps the definition it was spawned with.
+    pub fn register_script_class(
+        &mut self,
+        class: crate::blueprint::ScriptClass,
+    ) -> Result<(), String> {
+        let parent = self
+            .classes
+            .get(&class.parent.to_ascii_lowercase())
+            .ok_or_else(|| format!("unknown parent class '{}'", class.parent))?
+            .name
+            .clone();
+        if self.class_is_a(&parent, &class.name) {
+            return Err(format!("class '{}' cannot derive from itself", class.name));
+        }
+        if let Some(info) = self.classes.get(&class.name.to_ascii_lowercase()) {
+            if matches!(info.factory, Factory::Native(_)) {
+                return Err(format!("'{}' is a built-in class", class.name));
+            }
+        }
+        self.classes.insert(
+            class.name.to_ascii_lowercase(),
+            ClassInfo {
+                name: class.name.clone(),
+                parent: Some(parent),
+                factory: Factory::Script(std::sync::Arc::new(class)),
+            },
+        );
+        Ok(())
+    }
+
+    /// A Blueprint script class's definition, if `class` is one.
+    pub(crate) fn script_class(
+        &self,
+        class: &str,
+    ) -> Option<std::sync::Arc<crate::blueprint::ScriptClass>> {
+        match &self.classes.get(&class.to_ascii_lowercase())?.factory {
+            Factory::Script(c) => Some(c.clone()),
+            Factory::Native(_) => None,
+        }
+    }
+
+    /// The behaviour an actor of `class` starts with: a script class's
+    /// around its nearest Rust ancestor's.
+    fn make_behavior(&self, class: &str) -> Option<Box<dyn Behavior>> {
+        let mut name = class.to_ascii_lowercase();
+        let mut script = None;
+        loop {
+            let info = self.classes.get(&name)?;
+            match &info.factory {
+                Factory::Native(f) => {
+                    let native = f();
+                    return Some(match script {
+                        Some(c) => Box::new(crate::blueprint::ScriptBehavior::new(c, native)),
+                        None => native,
+                    });
+                }
+                Factory::Script(c) => {
+                    script.get_or_insert_with(|| c.clone());
+                    name = info.parent.as_deref()?.to_ascii_lowercase();
+                }
+            }
+        }
     }
 
     /// Registers a component type so `load_json` can create it by its `type_name`.
@@ -659,7 +763,9 @@ impl World {
             .get(&class.to_ascii_lowercase())
             .ok_or_else(|| format!("unknown class '{class}'"))?;
         let class_name = info.name.clone();
-        let behavior = (info.factory)();
+        let behavior = self
+            .make_behavior(&class_name)
+            .ok_or_else(|| format!("class '{class}' has no built-in ancestor"))?;
         let name = self.unique_name(&class_name, name);
         self.spawn_count += 1;
         let actor = Actor {
@@ -789,8 +895,7 @@ impl World {
         self.behavior::<T>(id)?;
         let mut result = None;
         self.with_behavior(id, |b, w| {
-            let any: &mut dyn Any = b;
-            if let Some(t) = any.downcast_mut::<T>() {
+            if let Some(t) = downcast_behavior_mut::<T>(b) {
                 result = Some(f(t, w));
             }
         });
@@ -985,12 +1090,18 @@ impl World {
     }
 
     pub fn behavior<T: Behavior>(&self, id: ActorId) -> Option<&T> {
-        let b: &dyn Any = self.actor(id)?.behavior.as_deref()?;
-        b.downcast_ref()
+        downcast_behavior(self.actor(id)?.behavior.as_deref()?)
     }
     pub fn behavior_mut<T: Behavior>(&mut self, id: ActorId) -> Option<&mut T> {
-        let b: &mut dyn Any = self.actor_mut(id)?.behavior.as_deref_mut()?;
-        b.downcast_mut()
+        downcast_behavior_mut(self.actor_mut(id)?.behavior.as_deref_mut()?)
+    }
+
+    /// The reflected properties of an actor's behaviour (none while it runs).
+    pub fn properties(&self, id: ActorId) -> Vec<(&'static str, Value)> {
+        self.actor(id)
+            .and_then(|a| a.behavior.as_ref())
+            .map(|b| b.properties())
+            .unwrap_or_default()
     }
 
     pub fn set_property(&mut self, id: ActorId, name: &str, value: &Value) -> bool {

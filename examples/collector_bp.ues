@@ -1,0 +1,186 @@
+# Collector, with its game logic written as Blueprint script in this file
+# instead of Rust: the same game as examples/collector.ues (whose logic is
+# crates/unrealrs-cli/src/collector.rs), frame for frame.
+# `unrealrs play examples/collector_bp.ues`.
+
+class BP_Pickup : Actor
+  var Points = 1
+  var SpinRate = 90.0
+  event Tick(DeltaSeconds)
+    let r = GetActorRotation(self)
+    SetActorRotation(self, Rotator(r.Pitch, r.Yaw + SpinRate * DeltaSeconds, r.Roll))
+  end
+  event ActorBeginOverlap(Other)
+    if Other != GetPlayerPawn(0) or not IsValid(self)
+      return
+    end
+    let game = GetActorOfClass("BP_CollectorGame")
+    if IsValid(game)
+      if game.bOver
+        return
+      end
+      game.Score += Points
+      game.Collected += 1
+    end
+    PrintString("Collected " + GetObjectName(self) + " (+" + Points + ")")
+    DestroyActor(self)
+  end
+end
+
+# Eases from where it starts to Offset and back every Period seconds.
+class BP_MovingPlatform : Actor
+  var Offset = Vector(0, 0, 0)
+  var Period = 0.0
+  var Start = Vector(0, 0, 0)
+  var Started = false
+  var Elapsed = 0.0
+  event BeginPlay
+    Start = GetActorLocation(self)
+    Started = true
+  end
+  event Tick(DeltaSeconds)
+    if not Started or Period <= 0
+      return
+    end
+    Elapsed += DeltaSeconds
+    let phase = 2 * Pi() * Elapsed / Period
+    SetActorLocation(self, Start + Offset * (0.5 - 0.5 * Cos(phase)))
+  end
+end
+
+# Fires a bolt at the player's pawn every Interval seconds while it is in Range.
+class BP_HazardLauncher : Actor
+  var Interval = 2.0
+  var Speed = 900.0
+  var Range = 2500.0
+  var Cooldown = 1.0
+  event Tick(DeltaSeconds)
+    Cooldown -= DeltaSeconds
+    let game = GetActorOfClass("BP_CollectorGame")
+    if Cooldown > 0 or (IsValid(game) and game.bOver)
+      return
+    end
+    let target = GetPlayerPawn(0)
+    if not IsValid(target)
+      return
+    end
+    let from = GetActorLocation(self)
+    let aim = GetActorLocation(target) - from
+    if VectorLength(aim) > Range or VectorLength(aim) < 1
+      return
+    end
+    Cooldown = Interval
+    let direction = aim / VectorLength(aim)
+    # Out of the turret's own box before it can touch anything.
+    let bolt = SpawnActor("BP_Hazard", from + direction * 80)
+    SetVelocity(bolt, direction * Speed)
+  end
+end
+
+# A turret's bolt: knocks the player's pawn back and costs a point.
+class BP_Hazard : Actor
+  defaults radius=15 collision=overlap gravity=0 lifespan=4 tag=color:ff4040
+  event ActorBeginOverlap(Other)
+    if Other != GetPlayerPawn(0) or not IsValid(self)
+      return
+    end
+    let push = GetVelocity(self)
+    if VectorLength(push) > 0
+      push = push / VectorLength(push) * 500.0 + Vector(0, 0, 300)
+    else
+      push = Vector(0, 0, 300)
+    end
+    AddImpulse(Other, push, true)
+    let game = GetActorOfClass("BP_CollectorGame")
+    if IsValid(game)
+      game.Hits += 1
+      game.Score = Max(game.Score - 1, 0)
+    end
+    PrintString(GetObjectName(Other) + " hit by a bolt (-1)")
+    DestroyActor(self)
+  end
+end
+
+# The rules: score, clock, respawning, the HUD and the end of the game.
+class BP_CollectorGame : Info
+  var TimeLimit = 90.0
+  var RespawnZ = -500.0
+  var Score = 0
+  var Collected = 0
+  var Hits = 0
+  var bOver = false
+  var Elapsed = 0.0
+  var Start = Vector(0, 0, 0)
+  var HasStart = false
+  event Tick(DeltaSeconds)
+    let left = Length(GetAllActorsOfClass("BP_Pickup"))
+    let pawn = GetPlayerPawn(0)
+    if IsValid(pawn)
+      let at = GetActorLocation(pawn)
+      if not HasStart
+        Start = at
+        HasStart = true
+      end
+      if at.Z < RespawnZ
+        SetActorLocation(pawn, Start)
+        SetVelocity(pawn, Vector(0, 0, 0))
+        Score = Max(Score - 1, 0)
+        PrintString(GetObjectName(pawn) + " fell and respawned (-1)")
+      end
+    end
+    if not bOver
+      Elapsed += DeltaSeconds
+      if left == 0 or Elapsed >= TimeLimit
+        bOver = true
+        PrintString("GameOver score=" + Score + " collected=" + Collected + " hits=" + Hits)
+      end
+    end
+    let text = "Score " + Score + "    Pickups left " + left + "    Time " + FormatFloat(Max(TimeLimit - Elapsed, 0.0), 1)
+    if bOver
+      if left == 0
+        text += "\nAll collected - you win!"
+      else
+        text += "\nTime's up!"
+      end
+    end
+    SetHUDText(text)
+  end
+end
+
+set kill_z=-100000
+
+# The arena: a 30 m square floor whose top is at z 0, walled in.
+spawn Actor Floor loc=0,0,-50 box=1500,1500,50 collision=block tag=color:4b6b4f
+spawn Actor WallN loc=1550,0,100 box=50,1600,100 collision=block tag=color:707784
+spawn Actor WallS loc=-1550,0,100 box=50,1600,100 collision=block tag=color:707784
+spawn Actor WallE loc=0,1550,100 box=1500,50,100 collision=block tag=color:707784
+spawn Actor WallW loc=0,-1550,100 box=1500,50,100 collision=block tag=color:707784
+spawn Actor Step loc=0,1000,30 box=150,400,30 collision=block tag=color:8a7a5a
+spawn Actor Ledge loc=-700,1150,150 box=200,300,150 collision=block tag=color:8a7a5a
+spawn Actor Ramp loc=900,900,0 convex=-200,-200,0;200,-200,0;-200,200,0;200,200,0;200,-200,120;200,200,120 collision=block tag=color:8a7a5a
+
+# The player: third-person, turning to face where it walks, the camera on a
+# spring arm turned by the mouse.
+spawn Pawn Player loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 player=true bOrientRotationToMovement=true bUseControllerRotationYaw=false RotationRate=0,720,0 AirControl=0.35
+camera Player arm=450 loc=0,0,60 pawncontrol=true
+inputdefaults Player
+input Player control=-15,0,0
+
+# Moving platforms: a lift up to the ledge and a slider.
+spawn BP_MovingPlatform Lift loc=-700,600,15 box=150,150,15 collision=block Offset=0,0,270 Period=6 tag=color:c0a040
+spawn BP_MovingPlatform Slider loc=-900,-300,15 box=120,120,15 collision=block Offset=0,-900,0 Period=7 tag=color:c0a040
+
+# The turret.
+spawn BP_HazardLauncher Turret loc=1200,-1200,60 box=40,40,60 collision=block Interval=2.5 Speed=900 Range=2500 tag=color:a03030
+
+# Coins.
+spawn BP_Pickup Coin1 loc=300,0,60 radius=25 tag=color:ffd040
+spawn BP_Pickup Coin2 loc=550,0,60 radius=25 tag=color:ffd040
+spawn BP_Pickup Coin3 loc=800,0,60 radius=25 tag=color:ffd040
+spawn BP_Pickup StepCoin loc=0,900,120 radius=25 Points=2 tag=color:ffd040
+spawn BP_Pickup LedgeCoin loc=-700,1150,360 radius=25 Points=3 tag=color:ffd040
+spawn BP_Pickup RampCoin loc=1000,900,180 radius=25 Points=2 tag=color:ffd040
+spawn BP_Pickup SliderCoin loc=-900,-1100,110 radius=25 tag=color:ffd040
+spawn BP_Pickup CornerCoin loc=-1300,-1300,60 radius=25 tag=color:ffd040
+
+spawn BP_CollectorGame Game TimeLimit=90

@@ -344,6 +344,53 @@ mod tests {
         }
     }
 
+    /// Every frame of a scene under `input`: positions, events and the HUD.
+    fn frames(path: &str, input: &str) -> Vec<String> {
+        let mut s = Session::new(world);
+        let source = std::fs::read_to_string(format!(
+            "{}/../../examples/{path}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let (_, error) = s.run_script(&source);
+        assert_eq!(error, None);
+        let mut out = Vec::new();
+        for line in input.lines() {
+            match line.strip_prefix("run ") {
+                Some(n) => {
+                    for _ in 0..n.parse::<u32>().unwrap() {
+                        s.exec_line("run 1").unwrap();
+                        let frame = s.world.frame_json();
+                        out.push(format!("{frame} {}", s.world.hud));
+                    }
+                }
+                None => {
+                    s.exec_line(line).unwrap();
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_blueprint_script_collector_plays_as_the_rust_one() {
+        // examples/collector_bp.ues: the same game with its logic as script.
+        for input in [
+            "press Player W\nrun 300\nrelease Player W\nrun 300",
+            "press Player Mouse2D value=450,0\nrun 1\npress Player W\nrun 75\npress Player SpaceBar\nrun 40\nrelease Player SpaceBar\nrun 200",
+            "run 1300",
+        ] {
+            let rust = frames("collector.ues", input);
+            let script = frames("collector_bp.ues", input);
+            assert_eq!(rust.len(), script.len());
+            for (i, (a, b)) in rust.iter().zip(&script).enumerate() {
+                // Actors spawned in play are named after their class.
+                let b = b.replace("BP_Hazard_", "Hazard_");
+                assert_eq!(*a, b, "frame {} of {input:?}", i + 1);
+            }
+        }
+    }
+
     #[test]
     fn walking_forward_collects_the_first_pickups() {
         let mut s = scene();

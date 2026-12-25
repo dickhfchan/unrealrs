@@ -1,0 +1,303 @@
+//! Blueprint script classes: game logic defined in a scene, run as actors'
+//! events (`crate::blueprint`).
+
+use unrealrs_core::Vector;
+use unrealrs_engine::blueprint::{BpValue, ScriptBehavior};
+use unrealrs_engine::script::Session;
+use unrealrs_engine::*;
+
+fn session(script: &str) -> Session {
+    session_log(script).0
+}
+
+/// The session and the lines the script printed (its log included).
+fn session_log(script: &str) -> (Session, Vec<String>) {
+    let mut s = Session::new(World::new);
+    let (out, err) = s.run_script(script);
+    assert_eq!(err, None, "{out:?}");
+    (s, out)
+}
+
+fn var(s: &Session, actor: &str, name: &str) -> BpValue {
+    let id = s.world.find_actor(actor).unwrap();
+    s.world
+        .behavior::<ScriptBehavior>(id)
+        .unwrap()
+        .var(name)
+        .cloned()
+        .unwrap()
+}
+
+#[test]
+fn events_run_with_variables_set_from_the_spawn_line() {
+    let (s, out) = session_log(
+        "class Counter : Actor
+  var Step = 1
+  var Count = 0
+  var Seen = 0.0
+  event BeginPlay
+    Count = 100
+  end
+  event Tick(DeltaSeconds)
+    Count += Step
+    Seen += DeltaSeconds
+  end
+end
+spawn Counter A Step=5
+spawn Counter B
+run 3",
+    );
+    assert_eq!(var(&s, "A", "Count"), BpValue::Int(115));
+    assert_eq!(var(&s, "B", "Count"), BpValue::Int(103));
+    let BpValue::Float(seen) = var(&s, "A", "Seen") else {
+        panic!()
+    };
+    assert!((seen - 3.0 / 60.0).abs() < 1e-12);
+    // Variables are properties.
+    let json = s.world.to_json();
+    assert!(json.contains("\"Count\":115"), "{json}");
+    assert!(out.iter().all(|l| !l.contains("ScriptError")));
+}
+
+#[test]
+fn control_flow_functions_and_arrays() {
+    let s = session(
+        "class Maths : Actor
+  var Result = 0
+  var Words = \"\"
+  function Fib(n)
+    if n < 2
+      return n
+    end
+    return Fib(n - 1) + Fib(n - 2)
+  end
+  event BeginPlay
+    Result = Fib(15)
+    let total = 0
+    let i = 0
+    while true
+      i += 1
+      if i % 2 == 0
+        continue
+      elif i > 9
+        break
+      end
+      total += i
+    end
+    let parts = []
+    for w in [\"a\", \"b\", \"c\"]
+      parts = Add(parts, w + total)
+    end
+    Words = parts[0] + parts[2] + Length(parts)
+  end
+end
+spawn Maths M
+run 1",
+    );
+    assert_eq!(var(&s, "M", "Result"), BpValue::Int(610));
+    // 1 + 3 + 5 + 7 + 9 = 25.
+    assert_eq!(var(&s, "M", "Words"), BpValue::Str("a25c253".into()));
+}
+
+#[test]
+fn actors_read_and_set_each_others_variables_and_call_their_functions() {
+    let s = session(
+        "class Bank : Info
+  var Gold = 10
+  function Pay(amount)
+    Gold -= amount
+    return Gold
+  end
+end
+class Buyer : Actor
+  var Left = 0
+  event BeginPlay
+    let bank = GetActorOfClass(\"Bank\")
+    bank.Gold += 5
+    Left = bank.Pay(3)
+  end
+end
+spawn Bank Vault
+spawn Buyer B
+run 1",
+    );
+    assert_eq!(var(&s, "Vault", "Gold"), BpValue::Int(12));
+    assert_eq!(var(&s, "B", "Left"), BpValue::Int(12));
+}
+
+#[test]
+fn spawned_actors_take_their_class_defaults_and_overlaps_reach_scripts() {
+    let (s, out) = session_log(
+        "class Bolt : Actor
+  defaults radius=10 collision=overlap gravity=0 tag=bolt
+end
+class Gun : Actor
+  event BeginPlay
+    let b = SpawnActor(\"Bolt\", GetActorLocation(self) + Vector(50, 0, 0))
+    SetVelocity(b, Vector(600, 0, 0))
+  end
+end
+class Target : Actor
+  defaults box=20,20,20 collision=overlap
+  var Hits = 0
+  event ActorBeginOverlap(Other)
+    if ActorHasTag(Other, \"bolt\")
+      Hits += 1
+      PrintString(GetObjectName(self) + \" hit by \" + GetObjectName(Other))
+      DestroyActor(Other)
+    end
+  end
+end
+spawn Gun G loc=0,0,100
+spawn Target T loc=400,0,100
+run 60",
+    );
+    assert_eq!(var(&s, "T", "Hits"), BpValue::Int(1));
+    assert!(out.iter().any(|l| l.contains("T hit by Bolt_0")), "{out:?}");
+    assert!(s.world.find_actor("Bolt_0").is_none());
+}
+
+#[test]
+fn timers_call_functions_by_name() {
+    let s = session(
+        "class Clock : Actor
+  var Ticks = 0
+  event BeginPlay
+    SetTimerByFunctionName(\"Ring\", 0.5, true)
+  end
+  function Ring
+    Ticks += 1
+    if Ticks == 3
+      ClearTimerByFunctionName(\"Ring\")
+    end
+  end
+end
+spawn Clock C
+run 300",
+    );
+    assert_eq!(var(&s, "C", "Ticks"), BpValue::Int(3));
+}
+
+#[test]
+fn a_script_class_inherits_from_another_and_from_a_built_in_one() {
+    let s = session(
+        "class Base : Actor
+  var Speed = 1.0
+  var Label = \"base\"
+  event BeginPlay
+    Label = Describe()
+  end
+  function Describe
+    return \"base \" + Speed
+  end
+end
+class Fast : Base
+  var Speed = 3.0
+  function Describe
+    return \"fast \" + Speed
+  end
+end
+class Walker : Pawn
+  var Moved = 0.0
+  event Tick(DeltaSeconds)
+    Moved = GetActorLocation(self).X
+  end
+end
+spawn Base A
+spawn Fast B
+spawn Walker W loc=0,0,100 capsule=30,60 collision=block walk=1,0
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+run 30",
+    );
+    assert_eq!(var(&s, "A", "Label"), BpValue::Str("base 1.0".into()));
+    assert_eq!(var(&s, "B", "Label"), BpValue::Str("fast 3.0".into()));
+    // The built-in Pawn's movement runs under the script.
+    let BpValue::Float(moved) = var(&s, "W", "Moved") else {
+        panic!()
+    };
+    assert!(moved > 10.0, "{moved}");
+    let w = s.world.find_actor("W").unwrap();
+    assert!(s.world.class_of_is_a(w, "Pawn"));
+    assert!(s.world.component::<CharacterMovementComponent>(w).is_some());
+}
+
+#[test]
+fn a_script_pawn_can_be_the_player() {
+    let mut s = session(
+        "class Hero : Pawn
+  var Seen = false
+  event BeginPlay
+    Seen = GetPlayerPawn(0) == self
+  end
+end
+spawn Actor Floor loc=0,0,-10 box=2000,2000,10 collision=block
+spawn Hero H loc=0,0,100 capsule=30,60 collision=block walk=0,0 player=true
+inputdefaults H
+run 1",
+    );
+    assert_eq!(var(&s, "H", "Seen"), BpValue::Bool(true));
+    // The built-in pawn is still found under the script (Cast<APawn>).
+    let h = s.world.find_actor("H").unwrap();
+    assert!(s.world.player_controller_of(h).is_some());
+    s.exec_line("press H W").unwrap();
+    s.exec_line("run 30").unwrap();
+    assert!(s.world.location(h).x > 10.0, "{:?}", s.world.location(h));
+}
+
+#[test]
+fn errors_are_reported_and_stop_only_the_event() {
+    let mut s = Session::new(World::new);
+    let (_, err) =
+        s.run_script("class Bad : Actor\n  event BeginPlay\n    let x = 1 +\n  end\nend");
+    assert!(err.is_some_and(|e| e.contains("expected")));
+    let (mut s, lines) = session_log(
+        "class Oops : Actor
+  var After = 0
+  event BeginPlay
+    let n = GetActorLocation(None)
+    After = 1
+  end
+  event Tick(DeltaSeconds)
+    After = 2
+  end
+end
+class Spin : Actor
+  event BeginPlay
+    while true
+      let x = 1
+    end
+  end
+end
+spawn Oops O
+spawn Spin L
+run 1",
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("ScriptError Oops.BeginPlay: GetActorLocation: expected an actor")),
+        "{lines:?}"
+    );
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("ScriptError Spin.BeginPlay: ran more than")));
+    // The next event still runs.
+    assert_eq!(var(&s, "O", "After"), BpValue::Int(2));
+    // A built-in class cannot be redefined; an unknown parent is refused.
+    assert!(s.run_script("class Pawn : Actor\nend").1.is_some());
+    assert!(s.run_script("class X : Nope\nend").1.is_some());
+}
+
+#[test]
+fn a_class_can_be_redefined_for_actors_spawned_after() {
+    let mut s = session(
+        "class Thing : Actor
+  var V = 1
+end
+spawn Thing A",
+    );
+    s.run_script("class Thing : Actor\n  var V = 2\nend\nspawn Thing B");
+    assert_eq!(var(&s, "A", "V"), BpValue::Int(1));
+    assert_eq!(var(&s, "B", "V"), BpValue::Int(2));
+    let _ = Vector::ZERO;
+}

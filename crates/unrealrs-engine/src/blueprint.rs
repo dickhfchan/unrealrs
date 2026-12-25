@@ -1,0 +1,2271 @@
+//! Blueprint script: game logic written as text, the way a Blueprint class's
+//! event graph and functions are written as nodes in Unreal.
+//!
+//! A scene defines a class with a block, and actors of it run its events:
+//!
+//! ```text
+//! class Pickup : Actor
+//!   defaults radius=25 tag=color:ffd040
+//!   var Points = 1
+//!   var SpinRate = 90.0
+//!   event Tick(DeltaSeconds)
+//!     let r = GetActorRotation(self)
+//!     SetActorRotation(self, Rotator(r.Pitch, r.Yaw + SpinRate * DeltaSeconds, r.Roll))
+//!   end
+//!   event ActorBeginOverlap(Other)
+//!     if Other == GetPlayerPawn(0)
+//!       PrintString("Collected " + GetObjectName(self))
+//!       DestroyActor(self)
+//!     end
+//!   end
+//! end
+//! ```
+//!
+//! - `class <Name> [: <Parent>]` (parent `Actor` by default; a built-in class
+//!   such as `Pawn` or `Info`, or another script class, whose variables,
+//!   defaults, events and functions it inherits and may override).
+//! - `defaults <key=value ...>`: what a `spawn` line would give, applied to
+//!   every actor of the class before the spawn line's own (shapes,
+//!   `collision=`, `vel=`, `gravity=`, `tag=`, `lifespan=`, properties).
+//! - `var <Name> = <expression>`: a variable, a property of the actor
+//!   (settable from a spawn line as `Name=value`, shown in `inspect`); its
+//!   type is its default's.
+//! - `event <Name>(<params>)` ... `end`: `BeginPlay`, `Tick(DeltaSeconds)`,
+//!   `EndPlay(Reason)`, `ActorBeginOverlap(Other)`, `ActorEndOverlap(Other)`,
+//!   `Hit(Other, Location, Normal)`, `AnyDamage(Damage, InstigatedBy,
+//!   DamageCauser)`. As in Unreal, the built-in class's own logic runs first.
+//! - `function <Name>(<params>)` ... `end`: called as `Name(...)`, or on
+//!   another actor as `actor.Name(...)`, and by timers.
+//!
+//! Statements: `let x = e`, `x = e` (a local, else a variable), `x += e` (and
+//! `-=`, `*=`, `/=`), `actor.Var = e`, `v.X = e` on a vector or rotator,
+//! `if` / `elif` / `else` / `end`, `while e ... end`, `for x in e ... end`,
+//! `return [e]`, `break`, `continue`, and a call on its own. Expressions:
+//! numbers (`1` is an integer, `1.0` a float, as Blueprint's int and float),
+//! `"strings"`, `true`, `false`, `None`, `self`, `[a, b]`, arithmetic,
+//! comparisons, `and`, `or`, `not`, `a.Field` (`X`/`Y`/`Z`, `Pitch`/`Yaw`/`Roll`,
+//! another actor's variable), `a[i]`, and calls. `+` with a string on either
+//! side appends. `#` starts a comment.
+//!
+//! The functions are Blueprint's, by their node names (see [`call_builtin`]).
+//! A run-time error stops the event and is logged as `ScriptError
+//! <Class>.<Event>: <message>`; so is an event that runs more than
+//! [`STEP_LIMIT`] steps.
+
+use std::sync::Arc;
+
+use unrealrs_core::{Rotator, Transform, Value, Vector};
+
+use crate::{
+    ActorId, Behavior, CharacterMovementComponent, EndPlayReason, Hit, ProjectileMovementComponent,
+    RigidBodyComponent, World,
+};
+
+/// The most statements and calls one event or function call may run.
+pub const STEP_LIMIT: u64 = 1_000_000;
+
+/// A script value: Blueprint's pin types.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BpValue {
+    None,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Vector(Vector),
+    Rotator(Rotator),
+    Actor(ActorId),
+    Array(Vec<BpValue>),
+}
+
+impl BpValue {
+    fn type_name(&self) -> &'static str {
+        match self {
+            BpValue::None => "None",
+            BpValue::Bool(_) => "bool",
+            BpValue::Int(_) => "int",
+            BpValue::Float(_) => "float",
+            BpValue::Str(_) => "string",
+            BpValue::Vector(_) => "vector",
+            BpValue::Rotator(_) => "rotator",
+            BpValue::Actor(_) => "actor",
+            BpValue::Array(_) => "array",
+        }
+    }
+
+    fn truthy(&self) -> Result<bool, String> {
+        match self {
+            BpValue::Bool(b) => Ok(*b),
+            other => Err(format!("expected a bool, got {}", other.type_name())),
+        }
+    }
+
+    fn number(&self) -> Result<f64, String> {
+        match self {
+            BpValue::Int(i) => Ok(*i as f64),
+            BpValue::Float(f) => Ok(*f),
+            other => Err(format!("expected a number, got {}", other.type_name())),
+        }
+    }
+
+    fn int(&self) -> Result<i64, String> {
+        match self {
+            BpValue::Int(i) => Ok(*i),
+            other => Err(format!("expected an int, got {}", other.type_name())),
+        }
+    }
+
+    fn vector(&self) -> Result<Vector, String> {
+        match self {
+            BpValue::Vector(v) => Ok(*v),
+            other => Err(format!("expected a vector, got {}", other.type_name())),
+        }
+    }
+
+    fn rotator(&self) -> Result<Rotator, String> {
+        match self {
+            BpValue::Rotator(r) => Ok(*r),
+            other => Err(format!("expected a rotator, got {}", other.type_name())),
+        }
+    }
+
+    fn string(&self) -> Result<&str, String> {
+        match self {
+            BpValue::Str(s) => Ok(s),
+            other => Err(format!("expected a string, got {}", other.type_name())),
+        }
+    }
+
+    /// The text `+` appends and `ToString` gives.
+    fn to_text(&self, world: Option<&World>) -> String {
+        match self {
+            BpValue::None => "None".into(),
+            BpValue::Bool(b) => if *b { "true" } else { "false" }.into(),
+            BpValue::Int(i) => i.to_string(),
+            BpValue::Float(f) => float_text(*f),
+            BpValue::Str(s) => s.clone(),
+            BpValue::Vector(v) => format!(
+                "X={} Y={} Z={}",
+                float_text(v.x),
+                float_text(v.y),
+                float_text(v.z)
+            ),
+            BpValue::Rotator(r) => format!(
+                "P={} Y={} R={}",
+                float_text(r.pitch),
+                float_text(r.yaw),
+                float_text(r.roll)
+            ),
+            BpValue::Actor(id) => world.map_or_else(|| "actor".into(), |w| w.actor_name(*id)),
+            BpValue::Array(items) => format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(|v| v.to_text(world))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+
+    /// As a reflected property (rotators as pitch, yaw, roll; actors by name).
+    fn to_property(&self, world: Option<&World>) -> Option<Value> {
+        Some(match self {
+            BpValue::Bool(b) => Value::Bool(*b),
+            BpValue::Int(i) => Value::Int(*i),
+            BpValue::Float(f) => Value::Float(*f),
+            BpValue::Str(s) => Value::Str(s.clone()),
+            BpValue::Vector(v) => Value::Vector(*v),
+            BpValue::Rotator(r) => Value::Vector(Vector::new(r.pitch, r.yaw, r.roll)),
+            BpValue::Actor(_) => Value::Str(self.to_text(world)),
+            BpValue::None | BpValue::Array(_) => return None,
+        })
+    }
+
+    /// A property value given as the type of `like` (a variable's current value).
+    fn from_property(value: &Value, like: &BpValue) -> Option<BpValue> {
+        Some(match (like, value) {
+            (BpValue::Bool(_), Value::Bool(b)) => BpValue::Bool(*b),
+            (BpValue::Int(_), Value::Int(i)) => BpValue::Int(*i),
+            (BpValue::Float(_), v) => BpValue::Float(v.as_f64()?),
+            (BpValue::Str(_), Value::Str(s)) => BpValue::Str(s.clone()),
+            (BpValue::Str(_), v) => BpValue::Str(match v {
+                Value::Int(i) => i.to_string(),
+                Value::Float(f) => float_text(*f),
+                Value::Bool(b) => b.to_string(),
+                _ => return None,
+            }),
+            (BpValue::Vector(_), Value::Vector(v)) => BpValue::Vector(*v),
+            (BpValue::Rotator(_), Value::Vector(v)) => {
+                BpValue::Rotator(Rotator::new(v.x, v.y, v.z))
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// A float as text: Blueprint's float to string (at least one decimal, no
+/// trailing zeros past it).
+fn float_text(f: f64) -> String {
+    if f.is_finite() && f == f.trunc() && f.abs() < 1e15 {
+        format!("{f:.1}")
+    } else {
+        let s = format!("{f}");
+        if s.contains('.') || s.contains('e') || !f.is_finite() {
+            s
+        } else {
+            format!("{s}.0")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The class definition.
+
+/// A Blueprint script class, as `class ... end` defines it.
+#[derive(Clone, Debug)]
+pub struct ScriptClass {
+    pub name: String,
+    /// The class it derives from, as given.
+    pub parent: String,
+    /// `defaults` pairs, the parent's first.
+    pub defaults: Vec<(String, String)>,
+    /// Variables and their defaults, the parent's first.
+    vars: Vec<(String, BpValue)>,
+    /// Events and functions by name; a class's own replace its parent's.
+    routines: Vec<Routine>,
+}
+
+#[derive(Clone, Debug)]
+struct Routine {
+    name: String,
+    event: bool,
+    params: Vec<String>,
+    body: Vec<Stmt>,
+}
+
+impl ScriptClass {
+    /// Parses a `class` block: its header line and the lines up to (without)
+    /// its closing `end`. `parent` is the parent's definition, if the parent is
+    /// a script class.
+    pub fn parse(
+        header: &str,
+        lines: &[String],
+        parent_script: impl Fn(&str) -> Option<Arc<ScriptClass>>,
+    ) -> Result<ScriptClass, String> {
+        let rest = header
+            .trim()
+            .strip_prefix("class")
+            .ok_or("expected 'class <Name> [: <Parent>]'")?
+            .trim();
+        let (name, parent) = match rest.split_once(':') {
+            Some((n, p)) => (n.trim(), p.trim()),
+            None => (rest, "Actor"),
+        };
+        if !is_ident(name) || !is_ident(parent) {
+            return Err(format!("bad class header 'class {rest}'"));
+        }
+        let mut class = match parent_script(parent) {
+            Some(p) => ScriptClass {
+                name: name.to_string(),
+                parent: parent.to_string(),
+                ..(*p).clone()
+            },
+            None => ScriptClass {
+                name: name.to_string(),
+                parent: parent.to_string(),
+                defaults: Vec::new(),
+                vars: Vec::new(),
+                routines: Vec::new(),
+            },
+        };
+        let lines: Vec<(usize, String)> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (i + 2, strip_comment(l).trim().to_string()))
+            .filter(|(_, l)| !l.is_empty())
+            .collect();
+        let mut at = 0;
+        while at < lines.len() {
+            let (number, line) = &lines[at];
+            let fail = |e: String| format!("line {number} of class {name}: {e}");
+            let (word, rest) = split_word(line);
+            match word {
+                "defaults" => {
+                    for pair in rest.split_whitespace() {
+                        let (k, v) = pair
+                            .split_once('=')
+                            .ok_or_else(|| fail(format!("'{pair}' is not key=value")))?;
+                        class.defaults.push((k.to_string(), v.to_string()));
+                    }
+                    at += 1;
+                }
+                "var" => {
+                    let (var, expr) = rest
+                        .split_once('=')
+                        .ok_or_else(|| fail("expected 'var <Name> = <value>'".into()))?;
+                    let var = var.trim();
+                    if !is_ident(var) {
+                        return Err(fail(format!("bad variable name '{var}'")));
+                    }
+                    let expr = parse_expr(expr).map_err(fail)?;
+                    let value = eval_const(&expr).map_err(fail)?;
+                    match class
+                        .vars
+                        .iter_mut()
+                        .find(|v| v.0.eq_ignore_ascii_case(var))
+                    {
+                        Some(v) => v.1 = value,
+                        None => class.vars.push((var.to_string(), value)),
+                    }
+                    at += 1;
+                }
+                "event" | "function" => {
+                    let (routine_name, params) = parse_signature(rest).map_err(fail)?;
+                    at += 1;
+                    let (body, next) = parse_block(&lines, at, &["end"])
+                        .map_err(|e| format!("class {name}, {word} {routine_name}: {e}"))?;
+                    at = next + 1;
+                    let routine = Routine {
+                        name: routine_name,
+                        event: word == "event",
+                        params,
+                        body,
+                    };
+                    class
+                        .routines
+                        .retain(|r| !r.name.eq_ignore_ascii_case(&routine.name));
+                    class.routines.push(routine);
+                }
+                _ => {
+                    return Err(fail(format!(
+                        "expected defaults, var, event or function, got '{word}'"
+                    )))
+                }
+            }
+        }
+        Ok(class)
+    }
+
+    fn routine(&self, name: &str) -> Option<&Routine> {
+        self.routines
+            .iter()
+            .find(|r| r.name.eq_ignore_ascii_case(name))
+    }
+}
+
+/// The `defaults` pairs of `class` and its script ancestors, for a spawn.
+pub(crate) fn class_defaults(world: &World, class: &str) -> Vec<(String, String)> {
+    world
+        .script_class(class)
+        .map_or_else(Vec::new, |c| c.defaults.clone())
+}
+
+/// Lines from a `class` block: whether `line` opens a nested block (+1),
+/// closes one (-1) or neither, so a session knows where the class ends.
+pub fn block_depth_change(line: &str) -> i32 {
+    let line = strip_comment(line);
+    let (word, _) = split_word(line.trim());
+    match word {
+        "class" | "event" | "function" | "if" | "while" | "for" => 1,
+        "end" => -1,
+        _ => 0,
+    }
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn split_word(line: &str) -> (&str, &str) {
+    match line.find(|c: char| c.is_whitespace() || c == '(') {
+        Some(i) => (&line[..i], line[i..].trim()),
+        None => (line, ""),
+    }
+}
+
+/// The line up to a `#` outside a string.
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' if !quoted => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// `Name(a, b)` or `Name` alone.
+fn parse_signature(text: &str) -> Result<(String, Vec<String>), String> {
+    let text = text.trim();
+    let (name, params) = match text.split_once('(') {
+        Some((n, rest)) => {
+            let inner = rest
+                .trim()
+                .strip_suffix(')')
+                .ok_or_else(|| format!("expected ')' in '{text}'"))?;
+            let params: Vec<String> = inner
+                .split(',')
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect();
+            (n.trim(), params)
+        }
+        None => (text, Vec::new()),
+    };
+    if !is_ident(name) || params.iter().any(|p| !is_ident(p)) {
+        return Err(format!("bad signature '{text}'"));
+    }
+    Ok((name.to_string(), params))
+}
+
+// ---------------------------------------------------------------------------
+// Statements.
+
+#[derive(Clone, Debug)]
+enum Stmt {
+    Let(String, Expr),
+    Assign(Expr, Option<BinOp>, Expr),
+    Expr(Expr),
+    If(Vec<(Expr, Vec<Stmt>)>, Vec<Stmt>),
+    While(Expr, Vec<Stmt>),
+    For(String, Expr, Vec<Stmt>),
+    Return(Option<Expr>),
+    Break,
+    Continue,
+}
+
+/// Statements from `lines[at..]` up to one whose first word is in `until`:
+/// the statements and that line's index.
+fn parse_block(
+    lines: &[(usize, String)],
+    mut at: usize,
+    until: &[&str],
+) -> Result<(Vec<Stmt>, usize), String> {
+    let mut out = Vec::new();
+    while at < lines.len() {
+        let (number, line) = &lines[at];
+        let fail = |e: String| format!("line {number}: {e}");
+        let (word, rest) = split_word(line);
+        if until.contains(&word) {
+            return Ok((out, at));
+        }
+        match word {
+            "let" => {
+                let (name, expr) = rest
+                    .split_once('=')
+                    .ok_or_else(|| fail("expected 'let <name> = <value>'".into()))?;
+                let name = name.trim();
+                if !is_ident(name) {
+                    return Err(fail(format!("bad name '{name}'")));
+                }
+                out.push(Stmt::Let(name.to_string(), parse_expr(expr).map_err(fail)?));
+                at += 1;
+            }
+            "if" => {
+                let mut arms = Vec::new();
+                let mut cond = parse_expr(rest).map_err(fail)?;
+                let mut otherwise = Vec::new();
+                at += 1;
+                loop {
+                    let (body, next) = parse_block(lines, at, &["elif", "else", "end"])?;
+                    arms.push((cond, body));
+                    let (n, l) = &lines[next];
+                    let (w, r) = split_word(l);
+                    match w {
+                        "elif" => {
+                            cond = parse_expr(r).map_err(|e| format!("line {n}: {e}"))?;
+                            at = next + 1;
+                        }
+                        "else" => {
+                            let (body, end) = parse_block(lines, next + 1, &["end"])?;
+                            otherwise = body;
+                            at = end + 1;
+                            break;
+                        }
+                        _ => {
+                            at = next + 1;
+                            break;
+                        }
+                    }
+                }
+                out.push(Stmt::If(arms, otherwise));
+            }
+            "while" => {
+                let cond = parse_expr(rest).map_err(fail)?;
+                let (body, end) = parse_block(lines, at + 1, &["end"])?;
+                out.push(Stmt::While(cond, body));
+                at = end + 1;
+            }
+            "for" => {
+                let (var, iter) = rest
+                    .split_once(" in ")
+                    .ok_or_else(|| fail("expected 'for <name> in <array>'".into()))?;
+                let var = var.trim();
+                if !is_ident(var) {
+                    return Err(fail(format!("bad name '{var}'")));
+                }
+                let iter = parse_expr(iter).map_err(fail)?;
+                let (body, end) = parse_block(lines, at + 1, &["end"])?;
+                out.push(Stmt::For(var.to_string(), iter, body));
+                at = end + 1;
+            }
+            "return" => {
+                out.push(Stmt::Return(if rest.is_empty() {
+                    None
+                } else {
+                    Some(parse_expr(rest).map_err(fail)?)
+                }));
+                at += 1;
+            }
+            "break" if rest.is_empty() => {
+                out.push(Stmt::Break);
+                at += 1;
+            }
+            "continue" if rest.is_empty() => {
+                out.push(Stmt::Continue);
+                at += 1;
+            }
+            "elif" | "else" | "end" | "event" | "function" | "var" | "defaults" => {
+                return Err(fail(format!("unexpected '{word}'")));
+            }
+            _ => {
+                out.push(parse_assign_or_expr(line).map_err(fail)?);
+                at += 1;
+            }
+        }
+    }
+    Err(format!("missing '{}'", until.last().unwrap_or(&"end")))
+}
+
+fn parse_assign_or_expr(line: &str) -> Result<Stmt, String> {
+    let tokens = lex(line)?;
+    let mut depth = 0i32;
+    for (i, t) in tokens.iter().enumerate() {
+        match t {
+            Tok::Open(_) => depth += 1,
+            Tok::Close(_) => depth -= 1,
+            Tok::Op(op) if depth == 0 => {
+                let compound = match *op {
+                    "=" => Some(None),
+                    "+=" => Some(Some(BinOp::Add)),
+                    "-=" => Some(Some(BinOp::Sub)),
+                    "*=" => Some(Some(BinOp::Mul)),
+                    "/=" => Some(Some(BinOp::Div)),
+                    _ => None,
+                };
+                if let Some(op) = compound {
+                    let target = Parser::new(&tokens[..i]).all()?;
+                    match &target {
+                        Expr::Name(_) | Expr::Field(..) | Expr::Index(..) => {}
+                        _ => return Err("can only assign to a name, a field or an element".into()),
+                    }
+                    let value = Parser::new(&tokens[i + 1..]).all()?;
+                    return Ok(Stmt::Assign(target, op, value));
+                }
+            }
+            _ => {}
+        }
+    }
+    let expr = Parser::new(&tokens).all()?;
+    match expr {
+        Expr::Call(..) | Expr::Method(..) => Ok(Stmt::Expr(expr)),
+        _ => Err("a statement must be a call, an assignment or a keyword".into()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Expressions.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+#[derive(Clone, Debug)]
+enum Expr {
+    Lit(BpValue),
+    Name(String),
+    SelfRef,
+    Array(Vec<Expr>),
+    Field(Box<Expr>, String),
+    Index(Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+    Method(Box<Expr>, String, Vec<Expr>),
+    Neg(Box<Expr>),
+    Not(Box<Expr>),
+    Bin(BinOp, Box<Expr>, Box<Expr>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Ident(String),
+    Op(&'static str),
+    Open(char),
+    Close(char),
+    Comma,
+    Dot,
+}
+
+fn lex(text: &str) -> Result<Vec<Tok>, String> {
+    const OPS: [&str; 18] = [
+        "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "+", "-", "*", "/", "%", "<", ">", "=",
+        "!", "&",
+    ];
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+        } else if c.is_ascii_digit()
+            || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
+            let start = i;
+            let mut float = false;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                // `1.X` is not a number's dot: only a digit may follow it.
+                if chars[i] == '.' {
+                    if float || !chars.get(i + 1).is_some_and(|d| d.is_ascii_digit()) {
+                        break;
+                    }
+                    float = true;
+                }
+                i += 1;
+            }
+            if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                let mut j = i + 1;
+                if j < chars.len() && (chars[j] == '-' || chars[j] == '+') {
+                    j += 1;
+                }
+                if j < chars.len() && chars[j].is_ascii_digit() {
+                    float = true;
+                    i = j;
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            let s: String = chars[start..i].iter().collect();
+            out.push(if float {
+                Tok::Float(s.parse().map_err(|_| format!("bad number '{s}'"))?)
+            } else {
+                Tok::Int(s.parse().map_err(|_| format!("bad number '{s}'"))?)
+            });
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            out.push(Tok::Ident(chars[start..i].iter().collect()));
+        } else if c == '"' {
+            let mut s = String::new();
+            i += 1;
+            loop {
+                match chars.get(i) {
+                    None => return Err("unterminated string".into()),
+                    Some('"') => break,
+                    Some('\\') => {
+                        i += 1;
+                        s.push(match chars.get(i) {
+                            Some('n') => '\n',
+                            Some('t') => '\t',
+                            Some(&other) => other,
+                            None => return Err("unterminated string".into()),
+                        });
+                    }
+                    Some(&other) => s.push(other),
+                }
+                i += 1;
+            }
+            i += 1;
+            out.push(Tok::Str(s));
+        } else if "([".contains(c) {
+            out.push(Tok::Open(c));
+            i += 1;
+        } else if ")]".contains(c) {
+            out.push(Tok::Close(c));
+            i += 1;
+        } else if c == ',' {
+            out.push(Tok::Comma);
+            i += 1;
+        } else if c == '.' {
+            out.push(Tok::Dot);
+            i += 1;
+        } else {
+            let rest: String = chars[i..chars.len().min(i + 2)].iter().collect();
+            let op = OPS
+                .iter()
+                .find(|op| rest.starts_with(*op))
+                .ok_or_else(|| format!("unexpected '{c}'"))?;
+            if *op == "&" {
+                return Err("unexpected '&' (use 'and')".into());
+            }
+            out.push(Tok::Op(op));
+            i += op.len();
+        }
+    }
+    Ok(out)
+}
+
+fn parse_expr(text: &str) -> Result<Expr, String> {
+    let tokens = lex(text)?;
+    Parser::new(&tokens).all()
+}
+
+struct Parser<'a> {
+    tokens: &'a [Tok],
+    at: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn new(tokens: &'a [Tok]) -> Self {
+        Parser { tokens, at: 0 }
+    }
+
+    fn all(mut self) -> Result<Expr, String> {
+        if self.tokens.is_empty() {
+            return Err("expected an expression".into());
+        }
+        let e = self.or()?;
+        match self.tokens.get(self.at) {
+            None => Ok(e),
+            Some(t) => Err(format!("unexpected {t:?}")),
+        }
+    }
+
+    fn peek(&self) -> Option<&Tok> {
+        self.tokens.get(self.at)
+    }
+
+    fn word(&self, w: &str) -> bool {
+        matches!(self.peek(), Some(Tok::Ident(s)) if s == w)
+    }
+
+    fn op(&self, o: &str) -> bool {
+        matches!(self.peek(), Some(Tok::Op(s)) if *s == o)
+    }
+
+    fn or(&mut self) -> Result<Expr, String> {
+        let mut e = self.and()?;
+        while self.word("or") {
+            self.at += 1;
+            e = Expr::Bin(BinOp::Or, Box::new(e), Box::new(self.and()?));
+        }
+        Ok(e)
+    }
+
+    fn and(&mut self) -> Result<Expr, String> {
+        let mut e = self.not()?;
+        while self.word("and") {
+            self.at += 1;
+            e = Expr::Bin(BinOp::And, Box::new(e), Box::new(self.not()?));
+        }
+        Ok(e)
+    }
+
+    fn not(&mut self) -> Result<Expr, String> {
+        if self.word("not") || self.op("!") {
+            self.at += 1;
+            return Ok(Expr::Not(Box::new(self.not()?)));
+        }
+        self.compare()
+    }
+
+    fn compare(&mut self) -> Result<Expr, String> {
+        let e = self.sum()?;
+        let op = match self.peek() {
+            Some(Tok::Op("==")) => BinOp::Eq,
+            Some(Tok::Op("!=")) => BinOp::Ne,
+            Some(Tok::Op("<")) => BinOp::Lt,
+            Some(Tok::Op("<=")) => BinOp::Le,
+            Some(Tok::Op(">")) => BinOp::Gt,
+            Some(Tok::Op(">=")) => BinOp::Ge,
+            _ => return Ok(e),
+        };
+        self.at += 1;
+        Ok(Expr::Bin(op, Box::new(e), Box::new(self.sum()?)))
+    }
+
+    fn sum(&mut self) -> Result<Expr, String> {
+        let mut e = self.product()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Op("+")) => BinOp::Add,
+                Some(Tok::Op("-")) => BinOp::Sub,
+                _ => return Ok(e),
+            };
+            self.at += 1;
+            e = Expr::Bin(op, Box::new(e), Box::new(self.product()?));
+        }
+    }
+
+    fn product(&mut self) -> Result<Expr, String> {
+        let mut e = self.unary()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Op("*")) => BinOp::Mul,
+                Some(Tok::Op("/")) => BinOp::Div,
+                Some(Tok::Op("%")) => BinOp::Rem,
+                _ => return Ok(e),
+            };
+            self.at += 1;
+            e = Expr::Bin(op, Box::new(e), Box::new(self.unary()?));
+        }
+    }
+
+    fn unary(&mut self) -> Result<Expr, String> {
+        if self.op("-") {
+            self.at += 1;
+            return Ok(Expr::Neg(Box::new(self.unary()?)));
+        }
+        self.postfix()
+    }
+
+    fn postfix(&mut self) -> Result<Expr, String> {
+        let mut e = self.primary()?;
+        loop {
+            match self.peek() {
+                Some(Tok::Dot) => {
+                    self.at += 1;
+                    let Some(Tok::Ident(name)) = self.peek().cloned() else {
+                        return Err("expected a name after '.'".into());
+                    };
+                    self.at += 1;
+                    if matches!(self.peek(), Some(Tok::Open('('))) {
+                        let args = self.args()?;
+                        e = Expr::Method(Box::new(e), name, args);
+                    } else {
+                        e = Expr::Field(Box::new(e), name);
+                    }
+                }
+                Some(Tok::Open('[')) => {
+                    self.at += 1;
+                    let index = self.or()?;
+                    self.expect(Tok::Close(']'))?;
+                    e = Expr::Index(Box::new(e), Box::new(index));
+                }
+                _ => return Ok(e),
+            }
+        }
+    }
+
+    fn expect(&mut self, t: Tok) -> Result<(), String> {
+        if self.peek() == Some(&t) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(format!("expected {t:?}"))
+        }
+    }
+
+    /// `( a, b )`.
+    fn args(&mut self) -> Result<Vec<Expr>, String> {
+        self.expect(Tok::Open('('))?;
+        let mut args = Vec::new();
+        if matches!(self.peek(), Some(Tok::Close(')'))) {
+            self.at += 1;
+            return Ok(args);
+        }
+        loop {
+            args.push(self.or()?);
+            match self.peek() {
+                Some(Tok::Comma) => self.at += 1,
+                Some(Tok::Close(')')) => {
+                    self.at += 1;
+                    return Ok(args);
+                }
+                _ => return Err("expected ',' or ')'".into()),
+            }
+        }
+    }
+
+    fn primary(&mut self) -> Result<Expr, String> {
+        let t = self.peek().cloned().ok_or("expected a value")?;
+        self.at += 1;
+        Ok(match t {
+            Tok::Int(i) => Expr::Lit(BpValue::Int(i)),
+            Tok::Float(f) => Expr::Lit(BpValue::Float(f)),
+            Tok::Str(s) => Expr::Lit(BpValue::Str(s)),
+            Tok::Ident(name) => match name.as_str() {
+                "true" => Expr::Lit(BpValue::Bool(true)),
+                "false" => Expr::Lit(BpValue::Bool(false)),
+                "None" => Expr::Lit(BpValue::None),
+                "self" => Expr::SelfRef,
+                "and" | "or" | "not" => return Err(format!("unexpected '{name}'")),
+                _ => {
+                    if matches!(self.peek(), Some(Tok::Open('('))) {
+                        let args = self.args()?;
+                        Expr::Call(name, args)
+                    } else {
+                        Expr::Name(name)
+                    }
+                }
+            },
+            Tok::Open('(') => {
+                let e = self.or()?;
+                self.expect(Tok::Close(')'))?;
+                e
+            }
+            Tok::Open('[') => {
+                let mut items = Vec::new();
+                if matches!(self.peek(), Some(Tok::Close(']'))) {
+                    self.at += 1;
+                } else {
+                    loop {
+                        items.push(self.or()?);
+                        match self.peek() {
+                            Some(Tok::Comma) => self.at += 1,
+                            Some(Tok::Close(']')) => {
+                                self.at += 1;
+                                break;
+                            }
+                            _ => return Err("expected ',' or ']'".into()),
+                        }
+                    }
+                }
+                Expr::Array(items)
+            }
+            other => return Err(format!("unexpected {other:?}")),
+        })
+    }
+}
+
+/// A variable's default: an expression of literals and the pure functions
+/// (`Vector`, `Rotator`, arithmetic), worked out when the class is defined.
+fn eval_const(expr: &Expr) -> Result<BpValue, String> {
+    match expr {
+        Expr::Lit(v) => Ok(v.clone()),
+        Expr::Array(items) => Ok(BpValue::Array(
+            items.iter().map(eval_const).collect::<Result<_, _>>()?,
+        )),
+        Expr::Neg(e) => negate(eval_const(e)?),
+        Expr::Not(e) => Ok(BpValue::Bool(!eval_const(e)?.truthy()?)),
+        Expr::Bin(op, a, b) => binary(*op, eval_const(a)?, eval_const(b)?, None),
+        Expr::Call(name, args) => {
+            let args: Vec<BpValue> = args.iter().map(eval_const).collect::<Result<_, _>>()?;
+            pure_builtin(name, &args)?
+                .ok_or_else(|| format!("{name}: not allowed in a variable's default"))
+        }
+        _ => Err("a variable's default must be a constant".into()),
+    }
+}
+
+fn negate(v: BpValue) -> Result<BpValue, String> {
+    Ok(match v {
+        BpValue::Int(i) => BpValue::Int(-i),
+        BpValue::Float(f) => BpValue::Float(-f),
+        BpValue::Vector(v) => BpValue::Vector(-v),
+        other => return Err(format!("cannot negate {}", other.type_name())),
+    })
+}
+
+fn binary(op: BinOp, a: BpValue, b: BpValue, world: Option<&World>) -> Result<BpValue, String> {
+    use BpValue::{Bool, Float, Int, Str};
+    if op == BinOp::Add && (matches!(a, Str(_)) || matches!(b, Str(_))) {
+        return Ok(Str(a.to_text(world) + &b.to_text(world)));
+    }
+    match op {
+        BinOp::Eq => return Ok(Bool(equal(&a, &b))),
+        BinOp::Ne => return Ok(Bool(!equal(&a, &b))),
+        BinOp::And => return Ok(Bool(a.truthy()? && b.truthy()?)),
+        BinOp::Or => return Ok(Bool(a.truthy()? || b.truthy()?)),
+        _ => {}
+    }
+    let mismatch = |a: &BpValue, b: &BpValue| {
+        format!(
+            "cannot apply {op:?} to {} and {}",
+            a.type_name(),
+            b.type_name()
+        )
+    };
+    Ok(match (&a, &b) {
+        (Int(x), Int(y)) => match op {
+            BinOp::Add => Int(x.wrapping_add(*y)),
+            BinOp::Sub => Int(x.wrapping_sub(*y)),
+            BinOp::Mul => Int(x.wrapping_mul(*y)),
+            BinOp::Div | BinOp::Rem if *y == 0 => return Err("division by zero".into()),
+            BinOp::Div => Int(x.wrapping_div(*y)),
+            BinOp::Rem => Int(x.wrapping_rem(*y)),
+            BinOp::Lt => Bool(x < y),
+            BinOp::Le => Bool(x <= y),
+            BinOp::Gt => Bool(x > y),
+            BinOp::Ge => Bool(x >= y),
+            _ => return Err(mismatch(&a, &b)),
+        },
+        (Int(_) | Float(_), Int(_) | Float(_)) => {
+            let (x, y) = (a.number()?, b.number()?);
+            match op {
+                BinOp::Add => Float(x + y),
+                BinOp::Sub => Float(x - y),
+                BinOp::Mul => Float(x * y),
+                BinOp::Div => Float(x / y),
+                BinOp::Rem => Float(x % y),
+                BinOp::Lt => Bool(x < y),
+                BinOp::Le => Bool(x <= y),
+                BinOp::Gt => Bool(x > y),
+                BinOp::Ge => Bool(x >= y),
+                _ => return Err(mismatch(&a, &b)),
+            }
+        }
+        (BpValue::Vector(x), BpValue::Vector(y)) => BpValue::Vector(match op {
+            BinOp::Add => *x + *y,
+            BinOp::Sub => *x - *y,
+            BinOp::Mul => *x * *y,
+            BinOp::Div => *x / *y,
+            _ => return Err(mismatch(&a, &b)),
+        }),
+        (BpValue::Vector(x), Int(_) | Float(_)) => {
+            let y = b.number()?;
+            BpValue::Vector(match op {
+                BinOp::Mul => *x * y,
+                BinOp::Div => *x / y,
+                _ => return Err(mismatch(&a, &b)),
+            })
+        }
+        (Int(_) | Float(_), BpValue::Vector(y)) if op == BinOp::Mul => {
+            BpValue::Vector(*y * a.number()?)
+        }
+        (BpValue::Rotator(x), BpValue::Rotator(y)) => BpValue::Rotator(match op {
+            BinOp::Add => Rotator::new(x.pitch + y.pitch, x.yaw + y.yaw, x.roll + y.roll),
+            BinOp::Sub => Rotator::new(x.pitch - y.pitch, x.yaw - y.yaw, x.roll - y.roll),
+            _ => return Err(mismatch(&a, &b)),
+        }),
+        (BpValue::Rotator(x), Int(_) | Float(_)) if op == BinOp::Mul => {
+            let s = b.number()?;
+            BpValue::Rotator(Rotator::new(x.pitch * s, x.yaw * s, x.roll * s))
+        }
+        (BpValue::Array(x), BpValue::Array(y)) if op == BinOp::Add => {
+            BpValue::Array(x.iter().chain(y.iter()).cloned().collect())
+        }
+        _ => return Err(mismatch(&a, &b)),
+    })
+}
+
+fn equal(a: &BpValue, b: &BpValue) -> bool {
+    match (a, b) {
+        (BpValue::Int(_) | BpValue::Float(_), BpValue::Int(_) | BpValue::Float(_)) => {
+            a.number().ok() == b.number().ok()
+        }
+        (BpValue::Str(x), BpValue::Str(y)) => x.eq_ignore_ascii_case(y),
+        _ => a == b,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Running.
+
+/// The behaviour of an actor of a script class: its variables, and the Rust
+/// behaviour of its nearest built-in ancestor, which runs first.
+pub struct ScriptBehavior {
+    class: Arc<ScriptClass>,
+    vars: Vec<(String, BpValue)>,
+    native: Box<dyn Behavior>,
+}
+
+impl ScriptBehavior {
+    pub fn new(class: Arc<ScriptClass>, native: Box<dyn Behavior>) -> Self {
+        let vars = class.vars.clone();
+        ScriptBehavior {
+            class,
+            vars,
+            native,
+        }
+    }
+
+    /// The class this actor runs.
+    pub fn class(&self) -> &ScriptClass {
+        &self.class
+    }
+
+    /// A variable's value.
+    pub fn var(&self, name: &str) -> Option<&BpValue> {
+        self.vars
+            .iter()
+            .find(|v| v.0.eq_ignore_ascii_case(name))
+            .map(|v| &v.1)
+    }
+
+    /// Runs an event, if the class has it; errors are logged.
+    fn event(&mut self, me: ActorId, world: &mut World, name: &str, args: Vec<BpValue>) {
+        let class = self.class.clone();
+        let Some(routine) = class.routine(name).filter(|r| r.event) else {
+            return;
+        };
+        if let Err(e) = self.run(me, world, routine, args) {
+            world.log(format!("ScriptError {}.{}: {e}", class.name, routine.name));
+        }
+    }
+
+    /// Calls an event or function by name with `args`: its return value.
+    pub fn call(
+        &mut self,
+        me: ActorId,
+        world: &mut World,
+        name: &str,
+        args: Vec<BpValue>,
+    ) -> Result<BpValue, String> {
+        let class = self.class.clone();
+        let routine = class
+            .routine(name)
+            .ok_or_else(|| format!("{} has no function '{name}'", class.name))?;
+        self.run(me, world, routine, args)
+    }
+
+    fn run(
+        &mut self,
+        me: ActorId,
+        world: &mut World,
+        routine: &Routine,
+        args: Vec<BpValue>,
+    ) -> Result<BpValue, String> {
+        if args.len() > routine.params.len() {
+            return Err(format!(
+                "{} takes {} arguments, got {}",
+                routine.name,
+                routine.params.len(),
+                args.len()
+            ));
+        }
+        let mut scope: Vec<(String, BpValue)> = routine.params.iter().cloned().zip(args).collect();
+        // Parameters an event's caller does not give are None.
+        for p in &routine.params[scope.len()..] {
+            scope.push((p.clone(), BpValue::None));
+        }
+        let mut exec = Exec {
+            world,
+            me,
+            class: &self.class,
+            vars: &mut self.vars,
+            scopes: vec![scope],
+            steps: 0,
+        };
+        match exec.block(&routine.body)? {
+            Flow::Return(v) => Ok(v),
+            Flow::Normal => Ok(BpValue::None),
+            Flow::Break | Flow::Continue => Err("break or continue outside a loop".into()),
+        }
+    }
+}
+
+enum Flow {
+    Normal,
+    Return(BpValue),
+    Break,
+    Continue,
+}
+
+struct Exec<'a> {
+    world: &'a mut World,
+    me: ActorId,
+    class: &'a ScriptClass,
+    vars: &'a mut Vec<(String, BpValue)>,
+    /// Locals, innermost last.
+    scopes: Vec<Vec<(String, BpValue)>>,
+    steps: u64,
+}
+
+impl Exec<'_> {
+    fn step(&mut self) -> Result<(), String> {
+        self.steps += 1;
+        if self.steps > STEP_LIMIT {
+            return Err(format!("ran more than {STEP_LIMIT} steps"));
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, body: &[Stmt]) -> Result<Flow, String> {
+        self.scopes.push(Vec::new());
+        let result = self.statements(body);
+        self.scopes.pop();
+        result
+    }
+
+    fn statements(&mut self, body: &[Stmt]) -> Result<Flow, String> {
+        for stmt in body {
+            self.step()?;
+            match stmt {
+                Stmt::Let(name, e) => {
+                    let v = self.eval(e)?;
+                    if let Some(scope) = self.scopes.last_mut() {
+                        match scope.iter_mut().find(|l| l.0.eq_ignore_ascii_case(name)) {
+                            Some(l) => l.1 = v,
+                            None => scope.push((name.clone(), v)),
+                        }
+                    }
+                }
+                Stmt::Assign(target, op, e) => {
+                    let mut v = self.eval(e)?;
+                    if let Some(op) = op {
+                        let old = self.eval(target)?;
+                        v = binary(*op, old, v, Some(self.world))?;
+                    }
+                    self.assign(target, v)?;
+                }
+                Stmt::Expr(e) => {
+                    self.eval(e)?;
+                }
+                Stmt::If(arms, otherwise) => {
+                    let mut taken = None;
+                    for (cond, body) in arms {
+                        if self.eval(cond)?.truthy()? {
+                            taken = Some(body);
+                            break;
+                        }
+                    }
+                    let flow = self.block(taken.map_or(otherwise.as_slice(), |b| b.as_slice()))?;
+                    if !matches!(flow, Flow::Normal) {
+                        return Ok(flow);
+                    }
+                }
+                Stmt::While(cond, body) => {
+                    while self.eval(cond)?.truthy()? {
+                        self.step()?;
+                        match self.block(body)? {
+                            Flow::Break => break,
+                            Flow::Return(v) => return Ok(Flow::Return(v)),
+                            Flow::Normal | Flow::Continue => {}
+                        }
+                    }
+                }
+                Stmt::For(var, iter, body) => {
+                    let items = match self.eval(iter)? {
+                        BpValue::Array(items) => items,
+                        other => {
+                            return Err(format!(
+                                "for: expected an array, got {}",
+                                other.type_name()
+                            ))
+                        }
+                    };
+                    for item in items {
+                        self.step()?;
+                        self.scopes.push(vec![(var.clone(), item)]);
+                        let flow = self.statements(body);
+                        self.scopes.pop();
+                        match flow? {
+                            Flow::Break => break,
+                            Flow::Return(v) => return Ok(Flow::Return(v)),
+                            Flow::Normal | Flow::Continue => {}
+                        }
+                    }
+                }
+                Stmt::Return(e) => {
+                    let v = match e {
+                        Some(e) => self.eval(e)?,
+                        None => BpValue::None,
+                    };
+                    return Ok(Flow::Return(v));
+                }
+                Stmt::Break => return Ok(Flow::Break),
+                Stmt::Continue => return Ok(Flow::Continue),
+            }
+        }
+        Ok(Flow::Normal)
+    }
+
+    fn local(&mut self, name: &str) -> Option<&mut BpValue> {
+        self.scopes
+            .iter_mut()
+            .rev()
+            .find_map(|s| s.iter_mut().find(|l| l.0.eq_ignore_ascii_case(name)))
+            .map(|l| &mut l.1)
+    }
+
+    fn own_var(&mut self, name: &str) -> Option<&mut BpValue> {
+        self.vars
+            .iter_mut()
+            .find(|v| v.0.eq_ignore_ascii_case(name))
+            .map(|v| &mut v.1)
+    }
+
+    fn assign(&mut self, target: &Expr, v: BpValue) -> Result<(), String> {
+        match target {
+            Expr::Name(name) => {
+                if let Some(slot) = self.local(name) {
+                    *slot = v;
+                    return Ok(());
+                }
+                match self.own_var(name) {
+                    Some(slot) => store(slot, v, name),
+                    None => Err(format!(
+                        "unknown name '{name}' (declare it with let or var)"
+                    )),
+                }
+            }
+            Expr::Field(base, field) => {
+                let holder = self.eval(base)?;
+                match holder {
+                    BpValue::Actor(id) => self.set_actor_var(id, field, v),
+                    BpValue::Vector(mut vec) => {
+                        let n = v.number()?;
+                        match field.to_ascii_lowercase().as_str() {
+                            "x" => vec.x = n,
+                            "y" => vec.y = n,
+                            "z" => vec.z = n,
+                            _ => return Err(format!("a vector has no field '{field}'")),
+                        }
+                        self.assign(base, BpValue::Vector(vec))
+                    }
+                    BpValue::Rotator(mut r) => {
+                        let n = v.number()?;
+                        match field.to_ascii_lowercase().as_str() {
+                            "pitch" => r.pitch = n,
+                            "yaw" => r.yaw = n,
+                            "roll" => r.roll = n,
+                            _ => return Err(format!("a rotator has no field '{field}'")),
+                        }
+                        self.assign(base, BpValue::Rotator(r))
+                    }
+                    other => Err(format!("cannot set '{field}' on {}", other.type_name())),
+                }
+            }
+            Expr::Index(base, index) => {
+                let mut array = match self.eval(base)? {
+                    BpValue::Array(items) => items,
+                    other => return Err(format!("cannot index {}", other.type_name())),
+                };
+                let i = self.eval(index)?.int()?;
+                let len = array.len();
+                let slot = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| array.get_mut(i))
+                    .ok_or_else(|| format!("index {i} out of range (length {len})"))?;
+                *slot = v;
+                self.assign(base, BpValue::Array(array))
+            }
+            _ => Err("cannot assign to that".into()),
+        }
+    }
+
+    fn set_actor_var(&mut self, id: ActorId, name: &str, v: BpValue) -> Result<(), String> {
+        if id == self.me {
+            return match self.own_var(name) {
+                Some(slot) => store(slot, v, name),
+                None => Err(format!("{} has no variable '{name}'", self.class.name)),
+            };
+        }
+        if !self.world.is_valid(id) {
+            return Err(format!("cannot set '{name}' on a destroyed actor"));
+        }
+        if let Some(b) = self.world.behavior_mut::<ScriptBehavior>(id) {
+            if let Some(slot) = b
+                .vars
+                .iter_mut()
+                .find(|x| x.0.eq_ignore_ascii_case(name))
+                .map(|x| &mut x.1)
+            {
+                return store(slot, v, name);
+            }
+        }
+        let value = v
+            .to_property(Some(self.world))
+            .ok_or_else(|| format!("cannot set '{name}' to {}", v.type_name()))?;
+        if self.world.set_property(id, name, &value)
+            || self.world.set_component_property(id, name, &value)
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} has no variable '{name}'",
+                self.world.actor_name(id)
+            ))
+        }
+    }
+
+    fn get_actor_var(&mut self, id: ActorId, name: &str) -> Result<BpValue, String> {
+        if id == self.me {
+            return self
+                .own_var(name)
+                .cloned()
+                .ok_or_else(|| format!("{} has no variable '{name}'", self.class.name));
+        }
+        if !self.world.is_valid(id) {
+            return Err(format!("cannot read '{name}' of a destroyed actor"));
+        }
+        if let Some(v) = self
+            .world
+            .behavior::<ScriptBehavior>(id)
+            .and_then(|b| b.var(name).cloned())
+        {
+            return Ok(v);
+        }
+        let props = self.world.properties(id);
+        props
+            .into_iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| match v {
+                Value::Bool(b) => BpValue::Bool(b),
+                Value::Int(i) => BpValue::Int(i),
+                Value::Float(f) => BpValue::Float(f),
+                Value::Str(s) => BpValue::Str(s),
+                Value::Vector(v) => BpValue::Vector(v),
+            })
+            .ok_or_else(|| format!("{} has no variable '{name}'", self.world.actor_name(id)))
+    }
+
+    fn eval(&mut self, e: &Expr) -> Result<BpValue, String> {
+        Ok(match e {
+            Expr::Lit(v) => v.clone(),
+            Expr::SelfRef => BpValue::Actor(self.me),
+            Expr::Name(name) => {
+                if let Some(v) = self.local(name) {
+                    return Ok(v.clone());
+                }
+                match self.own_var(name) {
+                    Some(v) => v.clone(),
+                    None => return Err(format!("unknown name '{name}'")),
+                }
+            }
+            Expr::Array(items) => BpValue::Array(
+                items
+                    .iter()
+                    .map(|i| self.eval(i))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Expr::Field(base, field) => {
+                let v = self.eval(base)?;
+                let f = field.to_ascii_lowercase();
+                match (&v, f.as_str()) {
+                    (BpValue::Vector(v), "x") => BpValue::Float(v.x),
+                    (BpValue::Vector(v), "y") => BpValue::Float(v.y),
+                    (BpValue::Vector(v), "z") => BpValue::Float(v.z),
+                    (BpValue::Rotator(r), "pitch") => BpValue::Float(r.pitch),
+                    (BpValue::Rotator(r), "yaw") => BpValue::Float(r.yaw),
+                    (BpValue::Rotator(r), "roll") => BpValue::Float(r.roll),
+                    (BpValue::Actor(id), _) => self.get_actor_var(*id, field)?,
+                    _ => return Err(format!("{} has no field '{field}'", v.type_name())),
+                }
+            }
+            Expr::Index(base, index) => {
+                let array = self.eval(base)?;
+                let i = self.eval(index)?.int()?;
+                match array {
+                    BpValue::Array(items) => {
+                        let len = items.len();
+                        usize::try_from(i)
+                            .ok()
+                            .and_then(|i| items.into_iter().nth(i))
+                            .ok_or_else(|| format!("index {i} out of range (length {len})"))?
+                    }
+                    other => return Err(format!("cannot index {}", other.type_name())),
+                }
+            }
+            Expr::Neg(e) => negate(self.eval(e)?)?,
+            Expr::Not(e) => BpValue::Bool(!self.eval(e)?.truthy()?),
+            Expr::Bin(BinOp::And, a, b) => {
+                BpValue::Bool(self.eval(a)?.truthy()? && self.eval(b)?.truthy()?)
+            }
+            Expr::Bin(BinOp::Or, a, b) => {
+                BpValue::Bool(self.eval(a)?.truthy()? || self.eval(b)?.truthy()?)
+            }
+            Expr::Bin(op, a, b) => {
+                let (a, b) = (self.eval(a)?, self.eval(b)?);
+                binary(*op, a, b, Some(self.world))?
+            }
+            Expr::Call(name, args) => {
+                self.step()?;
+                let args: Vec<BpValue> = args
+                    .iter()
+                    .map(|a| self.eval(a))
+                    .collect::<Result<_, _>>()?;
+                let class = self.class;
+                if let Some(routine) = class.routine(name) {
+                    return self.call_own(routine, args);
+                }
+                call_builtin(self.world, self.me, name, args)?
+            }
+            Expr::Method(target, name, args) => {
+                self.step()?;
+                let target = self.eval(target)?;
+                let args: Vec<BpValue> = args
+                    .iter()
+                    .map(|a| self.eval(a))
+                    .collect::<Result<_, _>>()?;
+                let BpValue::Actor(id) = target else {
+                    return Err(format!("cannot call {name} on {}", target.type_name()));
+                };
+                if id == self.me {
+                    let class = self.class;
+                    let routine = class
+                        .routine(name)
+                        .ok_or_else(|| format!("{} has no function '{name}'", self.class.name))?;
+                    return self.call_own(routine, args);
+                }
+                call_on(self.world, id, name, args)?
+            }
+        })
+    }
+
+    /// Calls one of this class's functions, on this actor.
+    fn call_own(&mut self, routine: &Routine, args: Vec<BpValue>) -> Result<BpValue, String> {
+        if args.len() > routine.params.len() {
+            return Err(format!(
+                "{} takes {} arguments, got {}",
+                routine.name,
+                routine.params.len(),
+                args.len()
+            ));
+        }
+        let mut scope: Vec<(String, BpValue)> = routine.params.iter().cloned().zip(args).collect();
+        for p in &routine.params[scope.len()..] {
+            scope.push((p.clone(), BpValue::None));
+        }
+        let saved = std::mem::replace(&mut self.scopes, vec![scope]);
+        let result = self.block(&routine.body);
+        self.scopes = saved;
+        match result? {
+            Flow::Return(v) => Ok(v),
+            _ => Ok(BpValue::None),
+        }
+    }
+}
+
+/// Stores `v` in a variable, as its type: an int given to a float variable
+/// becomes a float.
+fn store(slot: &mut BpValue, v: BpValue, name: &str) -> Result<(), String> {
+    let v = match (&*slot, v) {
+        (BpValue::Float(_), BpValue::Int(i)) => BpValue::Float(i as f64),
+        (BpValue::None, v) | (_, v @ BpValue::None) => v,
+        (old, v) if std::mem::discriminant(old) == std::mem::discriminant(&v) => v,
+        (old, v) => {
+            return Err(format!(
+                "'{name}' is {}, cannot set it to {}",
+                old.type_name(),
+                v.type_name()
+            ))
+        }
+    };
+    *slot = v;
+    Ok(())
+}
+
+/// Calls a script function on another actor.
+fn call_on(
+    world: &mut World,
+    id: ActorId,
+    name: &str,
+    args: Vec<BpValue>,
+) -> Result<BpValue, String> {
+    if !world.is_valid(id) {
+        return Err(format!("cannot call {name} on a destroyed actor"));
+    }
+    let actor = world.actor_name(id);
+    world
+        .with_behavior_as::<ScriptBehavior, _>(id, |b, w| b.call(id, w, name, args))
+        .unwrap_or_else(|| {
+            Err(format!(
+                "{actor} has no script function '{name}' (or is busy)"
+            ))
+        })
+}
+
+impl Behavior for ScriptBehavior {
+    fn inner(&self) -> Option<&dyn Behavior> {
+        Some(self.native.as_ref())
+    }
+    fn inner_mut(&mut self) -> Option<&mut dyn Behavior> {
+        Some(self.native.as_mut())
+    }
+    fn construct(&mut self, me: ActorId, world: &mut World) {
+        self.native.construct(me, world);
+    }
+    fn begin_play(&mut self, me: ActorId, world: &mut World) {
+        self.native.begin_play(me, world);
+        self.event(me, world, "BeginPlay", Vec::new());
+    }
+    fn tick(&mut self, me: ActorId, world: &mut World, dt: f64) {
+        self.native.tick(me, world, dt);
+        self.event(me, world, "Tick", vec![BpValue::Float(dt)]);
+    }
+    fn end_play(&mut self, me: ActorId, world: &mut World, reason: EndPlayReason) {
+        self.native.end_play(me, world, reason);
+        let reason = match reason {
+            EndPlayReason::Destroyed => "Destroyed",
+            EndPlayReason::Quit => "Quit",
+        };
+        self.event(me, world, "EndPlay", vec![BpValue::Str(reason.into())]);
+    }
+    fn begin_overlap(&mut self, me: ActorId, other: ActorId, world: &mut World) {
+        self.native.begin_overlap(me, other, world);
+        self.event(me, world, "ActorBeginOverlap", vec![BpValue::Actor(other)]);
+    }
+    fn end_overlap(&mut self, me: ActorId, other: ActorId, world: &mut World) {
+        self.native.end_overlap(me, other, world);
+        self.event(me, world, "ActorEndOverlap", vec![BpValue::Actor(other)]);
+    }
+    fn hit(&mut self, me: ActorId, hit: &Hit, world: &mut World) {
+        self.native.hit(me, hit, world);
+        self.event(
+            me,
+            world,
+            "Hit",
+            vec![
+                BpValue::Actor(hit.actor),
+                BpValue::Vector(hit.location),
+                BpValue::Vector(hit.normal),
+            ],
+        );
+    }
+    fn take_damage(
+        &mut self,
+        me: ActorId,
+        damage: f64,
+        event: &crate::DamageEvent,
+        instigator: Option<ActorId>,
+        causer: Option<ActorId>,
+        world: &mut World,
+    ) {
+        self.native
+            .take_damage(me, damage, event, instigator, causer, world);
+        let actor = |a: Option<ActorId>| a.map_or(BpValue::None, BpValue::Actor);
+        self.event(
+            me,
+            world,
+            "AnyDamage",
+            vec![BpValue::Float(damage), actor(instigator), actor(causer)],
+        );
+    }
+    fn target_perception_updated(
+        &mut self,
+        me: ActorId,
+        stimulus: &crate::perception::Stimulus,
+        world: &mut World,
+    ) {
+        self.native.target_perception_updated(me, stimulus, world);
+    }
+    fn properties(&self) -> Vec<(&'static str, Value)> {
+        // Property names are static: the class's names live as long as it,
+        // and classes are never dropped while actors of them remain, so the
+        // names are leaked once per class definition and variable.
+        let mut out = self.native.properties();
+        for (name, v) in &self.vars {
+            if let Some(value) = v.to_property(None) {
+                out.push((static_name(name), value));
+            }
+        }
+        out
+    }
+    fn set_property(&mut self, name: &str, value: &Value) -> bool {
+        if let Some(slot) = self
+            .vars
+            .iter_mut()
+            .find(|v| v.0.eq_ignore_ascii_case(name))
+            .map(|v| &mut v.1)
+        {
+            return match BpValue::from_property(value, slot) {
+                Some(v) => {
+                    *slot = v;
+                    true
+                }
+                None => false,
+            };
+        }
+        self.native.set_property(name, value)
+    }
+    fn replicated_properties(&self) -> Vec<crate::net::RepProperty> {
+        self.native.replicated_properties()
+    }
+    fn on_rep(&mut self, me: ActorId, property: &str, old: &Value, world: &mut World) {
+        self.native.on_rep(me, property, old, world);
+    }
+    fn rpcs(&self) -> Vec<crate::net::RpcDecl> {
+        self.native.rpcs()
+    }
+    fn rpc(&mut self, me: ActorId, function: &str, args: &[Value], world: &mut World) {
+        self.native.rpc(me, function, args, world);
+    }
+}
+
+/// A variable name as `&'static str`, interned so each name is leaked once.
+fn static_name(name: &str) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut names = NAMES
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(&n) = names.get(name) {
+        return n;
+    }
+    let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+    names.insert(leaked);
+    leaked
+}
+
+// ---------------------------------------------------------------------------
+// Built-in functions.
+
+fn arg(args: &[BpValue], i: usize, fname: &str) -> Result<BpValue, String> {
+    args.get(i)
+        .cloned()
+        .ok_or_else(|| format!("{fname}: missing argument {}", i + 1))
+}
+
+fn want(args: &[BpValue], n: usize, fname: &str) -> Result<(), String> {
+    if args.len() == n {
+        Ok(())
+    } else {
+        Err(format!("{fname} takes {n} arguments, got {}", args.len()))
+    }
+}
+
+/// Functions that need no world: math, vectors, rotators, strings and arrays.
+/// `None` if `name` is not one.
+fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
+    let f = |i: usize| -> Result<f64, String> { arg(a, i, name)?.number() };
+    let v = |i: usize| -> Result<Vector, String> { arg(a, i, name)?.vector() };
+    let n = name.to_ascii_lowercase();
+    let out = match n.as_str() {
+        "vector" | "makevector" => {
+            want(a, 3, name)?;
+            BpValue::Vector(Vector::new(f(0)?, f(1)?, f(2)?))
+        }
+        "rotator" | "makerotator" => {
+            want(a, 3, name)?;
+            BpValue::Rotator(Rotator::new(f(0)?, f(1)?, f(2)?))
+        }
+        "abs" => match arg(a, 0, name)? {
+            BpValue::Int(i) => BpValue::Int(i.abs()),
+            x => BpValue::Float(x.number()?.abs()),
+        },
+        "min" | "max" => {
+            want(a, 2, name)?;
+            match (&a[0], &a[1]) {
+                (BpValue::Int(x), BpValue::Int(y)) => {
+                    BpValue::Int(if n == "min" { *x.min(y) } else { *x.max(y) })
+                }
+                _ => {
+                    let (x, y) = (f(0)?, f(1)?);
+                    BpValue::Float(if n == "min" { x.min(y) } else { x.max(y) })
+                }
+            }
+        }
+        "clamp" => {
+            want(a, 3, name)?;
+            match (&a[0], &a[1], &a[2]) {
+                (BpValue::Int(x), BpValue::Int(lo), BpValue::Int(hi)) => {
+                    BpValue::Int((*x).max(*lo).min(*hi))
+                }
+                _ => BpValue::Float(f(0)?.max(f(1)?).min(f(2)?)),
+            }
+        }
+        "sqrt" => BpValue::Float(f(0)?.sqrt()),
+        "sin" => BpValue::Float(f(0)?.sin()),
+        "cos" => BpValue::Float(f(0)?.cos()),
+        "tan" => BpValue::Float(f(0)?.tan()),
+        "atan2" => BpValue::Float(f(0)?.atan2(f(1)?)),
+        "degsin" => BpValue::Float(f(0)?.to_radians().sin()),
+        "degcos" => BpValue::Float(f(0)?.to_radians().cos()),
+        "pi" => {
+            want(a, 0, name)?;
+            BpValue::Float(std::f64::consts::PI)
+        }
+        "floor" => BpValue::Int(f(0)?.floor() as i64),
+        "ceil" => BpValue::Int(f(0)?.ceil() as i64),
+        "round" => BpValue::Int(f(0)?.round() as i64),
+        "truncate" => BpValue::Int(f(0)?.trunc() as i64),
+        "tofloat" => BpValue::Float(f(0)?),
+        "lerp" => {
+            want(a, 3, name)?;
+            let t = f(2)?;
+            match (&a[0], &a[1]) {
+                (BpValue::Vector(x), BpValue::Vector(y)) => BpValue::Vector(*x + (*y - *x) * t),
+                _ => BpValue::Float(f(0)? + (f(1)? - f(0)?) * t),
+            }
+        }
+        "vectorlength" | "vsize" => BpValue::Float(v(0)?.size()),
+        "normal" | "getsafenormal" => {
+            let x = v(0)?;
+            let s = x.size();
+            BpValue::Vector(if s > 1e-8 { x / s } else { Vector::ZERO })
+        }
+        "dot" => BpValue::Float(v(0)?.dot(v(1)?)),
+        "cross" => BpValue::Vector(v(0)?.cross(v(1)?)),
+        "distance" => BpValue::Float(Vector::dist(v(0)?, v(1)?)),
+        "getforwardvector" => BpValue::Vector(arg(a, 0, name)?.rotator()?.vector()),
+        "findlookatrotation" => {
+            let d = v(1)? - v(0)?;
+            let yaw = d.y.atan2(d.x).to_degrees();
+            let pitch = d.z.atan2((d.x * d.x + d.y * d.y).sqrt()).to_degrees();
+            BpValue::Rotator(Rotator::new(pitch, yaw, 0.0))
+        }
+        "tostring" => BpValue::Str(arg(a, 0, name)?.to_text(None)),
+        "formatfloat" => {
+            want(a, 2, name)?;
+            let digits = usize::try_from(arg(a, 1, name)?.int()?).unwrap_or(0);
+            BpValue::Str(format!("{:.*}", digits, f(0)?))
+        }
+        "length" => match arg(a, 0, name)? {
+            BpValue::Array(items) => BpValue::Int(items.len() as i64),
+            BpValue::Str(s) => BpValue::Int(s.chars().count() as i64),
+            other => {
+                return Err(format!(
+                    "Length: expected an array, got {}",
+                    other.type_name()
+                ))
+            }
+        },
+        "contains" => {
+            want(a, 2, name)?;
+            match &a[0] {
+                BpValue::Array(items) => BpValue::Bool(items.iter().any(|x| equal(x, &a[1]))),
+                BpValue::Str(s) => BpValue::Bool(s.contains(a[1].string()?)),
+                other => {
+                    return Err(format!(
+                        "Contains: expected an array, got {}",
+                        other.type_name()
+                    ))
+                }
+            }
+        }
+        "add" => {
+            want(a, 2, name)?;
+            let mut items = match &a[0] {
+                BpValue::Array(items) => items.clone(),
+                other => return Err(format!("Add: expected an array, got {}", other.type_name())),
+            };
+            items.push(a[1].clone());
+            BpValue::Array(items)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(out))
+}
+
+fn actor_arg(world: &World, args: &[BpValue], i: usize, fname: &str) -> Result<ActorId, String> {
+    match arg(args, i, fname)? {
+        BpValue::Actor(id) if world.is_valid(id) => Ok(id),
+        BpValue::Actor(_) => Err(format!("{fname}: the actor was destroyed")),
+        other => Err(format!(
+            "{fname}: expected an actor, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+fn actor_value(id: Option<ActorId>) -> BpValue {
+    id.map_or(BpValue::None, BpValue::Actor)
+}
+
+/// Blueprint's functions by their node names, called with `args`.
+///
+/// Math (pure): `Vector`/`MakeVector`, `Rotator`/`MakeRotator`, `Abs`,
+/// `Min`, `Max`, `Clamp`, `Sqrt`, `Sin`/`Cos`/`Tan` (radians), `DegSin`,
+/// `DegCos`, `Atan2`, `Pi`, `Floor`, `Ceil`, `Round`, `Truncate`, `ToFloat`,
+/// `Lerp`, `VectorLength`/`VSize`, `Normal`/`GetSafeNormal`, `Dot`, `Cross`,
+/// `Distance`, `GetForwardVector(rotator)`, `FindLookAtRotation(from, to)`,
+/// `ToString`, `FormatFloat(x, digits)`, `Length`, `Contains`, `Add(array, x)`.
+///
+/// Actors: `GetActorLocation`, `SetActorLocation`, `GetActorRotation`,
+/// `SetActorRotation`, `AddActorWorldOffset`, `AddActorWorldRotation`,
+/// `GetActorForwardVector`, `GetVelocity`, `SetVelocity` (a projectile's,
+/// character's or body's), `AddImpulse(actor, impulse, bVelChange)` (a
+/// character's movement), `LaunchCharacter(actor, velocity, bXYOverride,
+/// bZOverride)`, `DestroyActor`, `SpawnActor(class, location[, rotation])`,
+/// `SetLifeSpan`, `ActorHasTag`, `AddTag`, `RemoveTag`, `GetObjectName`,
+/// `GetDisplayName`, `GetClassName`, `IsA(actor, class)`, `IsValid`,
+/// `ApplyDamage(target, damage[, instigator, causer])`.
+///
+/// The world: `GetPlayerPawn(index)`, `GetPlayerController(index)`,
+/// `GetActorOfClass`, `GetAllActorsOfClass`, `GetAllActorsWithTag`,
+/// `GetGameTimeInSeconds`, `RandomFloat`, `RandomFloatInRange`,
+/// `RandomIntegerInRange`, `PrintString` (to the log), `SetHUDText`,
+/// `SetTimerByFunctionName(name, time, looping)` (on this actor),
+/// `ClearTimerByFunctionName(name)`.
+pub fn call_builtin(
+    world: &mut World,
+    me: ActorId,
+    name: &str,
+    a: Vec<BpValue>,
+) -> Result<BpValue, String> {
+    if let Some(v) = pure_builtin(name, &a)? {
+        return Ok(v);
+    }
+    let n = name.to_ascii_lowercase();
+    let actor = |world: &World, i: usize| actor_arg(world, &a, i, name);
+    Ok(match n.as_str() {
+        "isvalid" => {
+            BpValue::Bool(matches!(arg(&a, 0, name)?, BpValue::Actor(id) if world.is_valid(id)))
+        }
+        "getactorlocation" => BpValue::Vector(world.location(actor(world, 0)?)),
+        "setactorlocation" => {
+            let id = actor(world, 0)?;
+            world.set_location(id, arg(&a, 1, name)?.vector()?);
+            BpValue::Bool(true)
+        }
+        "addactorworldoffset" => {
+            let id = actor(world, 0)?;
+            let at = world.location(id);
+            world.set_location(id, at + arg(&a, 1, name)?.vector()?);
+            BpValue::None
+        }
+        "getactorrotation" => {
+            BpValue::Rotator(world.world_transform(actor(world, 0)?).rotation.rotator())
+        }
+        "setactorrotation" | "addactorworldrotation" => {
+            let id = actor(world, 0)?;
+            let r = arg(&a, 1, name)?.rotator()?;
+            let t = world.world_transform(id);
+            let rotation = if n == "setactorrotation" {
+                r.quaternion()
+            } else {
+                r.quaternion() * t.rotation
+            };
+            world.set_world_transform(
+                id,
+                Transform {
+                    rotation,
+                    translation: t.translation,
+                    scale: t.scale,
+                },
+            );
+            BpValue::Bool(true)
+        }
+        "getactorforwardvector" => BpValue::Vector(
+            world
+                .world_transform(actor(world, 0)?)
+                .rotation
+                .rotator()
+                .vector(),
+        ),
+        "getvelocity" => {
+            let id = actor(world, 0)?;
+            BpValue::Vector(velocity_of(world, id))
+        }
+        "setvelocity" => {
+            let id = actor(world, 0)?;
+            let v = arg(&a, 1, name)?.vector()?;
+            if let Some(m) = world.component_mut::<ProjectileMovementComponent>(id) {
+                m.velocity = v;
+            } else if let Some(m) = world.component_mut::<CharacterMovementComponent>(id) {
+                m.velocity = v;
+            } else if let Some(b) = world.component_mut::<RigidBodyComponent>(id) {
+                b.velocity = v;
+            } else {
+                return Err(format!(
+                    "SetVelocity: {} has no movement",
+                    world.actor_name(id)
+                ));
+            }
+            BpValue::None
+        }
+        "addimpulse" => {
+            let id = actor(world, 0)?;
+            let impulse = arg(&a, 1, name)?.vector()?;
+            let change = a.get(2).map_or(Ok(false), BpValue::truthy)?;
+            let m = world
+                .component_mut::<CharacterMovementComponent>(id)
+                .ok_or_else(|| "AddImpulse: not a character".to_string())?;
+            m.add_impulse(impulse, change);
+            BpValue::None
+        }
+        "launchcharacter" => {
+            let id = actor(world, 0)?;
+            let launch = arg(&a, 1, name)?.vector()?;
+            let xy = a.get(2).map_or(Ok(false), BpValue::truthy)?;
+            let z = a.get(3).map_or(Ok(false), BpValue::truthy)?;
+            let m = world
+                .component_mut::<CharacterMovementComponent>(id)
+                .ok_or_else(|| "LaunchCharacter: not a character".to_string())?;
+            let mut v = m.velocity;
+            v.x = if xy { launch.x } else { v.x + launch.x };
+            v.y = if xy { launch.y } else { v.y + launch.y };
+            v.z = if z { launch.z } else { v.z + launch.z };
+            m.add_impulse(v - m.velocity, true);
+            BpValue::None
+        }
+        "destroyactor" => {
+            let id = actor(world, 0)?;
+            world.destroy(id);
+            BpValue::None
+        }
+        "spawnactor" | "spawnactorfromclass" => {
+            let class = arg(&a, 0, name)?;
+            let class = class.string()?;
+            let at = arg(&a, 1, name)?.vector()?;
+            let rotation = match a.get(2) {
+                Some(r) => r.rotator()?,
+                None => Rotator::default(),
+            };
+            let defaults = class_defaults(world, class);
+            // Placed where asked from the start: the class's own loc and rot
+            // give way. Rust prints f64s so they read back exactly.
+            let loc = format!("{},{},{}", at.x, at.y, at.z);
+            let rot = format!("{},{},{}", rotation.pitch, rotation.yaw, rotation.roll);
+            let mut pairs: Vec<(&str, &str)> = vec![("loc", &loc), ("rot", &rot)];
+            pairs.extend(
+                defaults
+                    .iter()
+                    .filter(|(k, _)| !matches!(k.as_str(), "loc" | "rot"))
+                    .map(|(k, v)| (k.as_str(), v.as_str())),
+            );
+            let no_mesh =
+                |_: &str| Err("SpawnActor: a class's defaults cannot read meshes".to_string());
+            let id = crate::script::spawn_actor(world, class, None, &pairs, &no_mesh)?;
+            BpValue::Actor(id)
+        }
+        "setlifespan" => {
+            let id = actor(world, 0)?;
+            let s = arg(&a, 1, name)?.number()?;
+            if let Some(actor) = world.actor_mut(id) {
+                actor.life_span = s;
+            }
+            BpValue::None
+        }
+        "actorhastag" => {
+            let id = actor(world, 0)?;
+            let tag = arg(&a, 1, name)?;
+            let tag = tag.string()?;
+            BpValue::Bool(
+                world
+                    .actor(id)
+                    .is_some_and(|x| x.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))),
+            )
+        }
+        "addtag" | "removetag" => {
+            let id = actor(world, 0)?;
+            let tag = arg(&a, 1, name)?.string()?.to_string();
+            if let Some(x) = world.actor_mut(id) {
+                x.tags.retain(|t| !t.eq_ignore_ascii_case(&tag));
+                if n == "addtag" {
+                    x.tags.push(tag);
+                }
+            }
+            BpValue::None
+        }
+        "getobjectname" | "getdisplayname" => BpValue::Str(world.actor_name(actor(world, 0)?)),
+        "getclassname" => {
+            let id = actor(world, 0)?;
+            BpValue::Str(world.actor(id).map(|x| x.class.clone()).unwrap_or_default())
+        }
+        "isa" => {
+            let id = actor(world, 0)?;
+            BpValue::Bool(world.class_of_is_a(id, arg(&a, 1, name)?.string()?))
+        }
+        "applydamage" => {
+            let id = actor(world, 0)?;
+            let damage = arg(&a, 1, name)?.number()?;
+            let opt = |i: usize| match a.get(i) {
+                Some(BpValue::Actor(x)) => Some(*x),
+                _ => None,
+            };
+            let (instigator, causer) = (opt(2), opt(3).or(Some(me)));
+            BpValue::Float(crate::damage::apply_damage(
+                world,
+                id,
+                damage,
+                instigator,
+                causer,
+                &crate::damage::DamageType::default(),
+            ))
+        }
+        "getplayerpawn" | "getplayercontroller" => {
+            let index = match a.first() {
+                Some(v) => usize::try_from(v.int()?).unwrap_or(usize::MAX),
+                None => 0,
+            };
+            let pc = world.player_controllers().get(index).copied();
+            if n == "getplayercontroller" {
+                actor_value(pc)
+            } else {
+                actor_value(pc.and_then(|pc| {
+                    world
+                        .behavior::<crate::PlayerController>(pc)?
+                        .pawn
+                        .filter(|&p| world.is_valid(p))
+                }))
+            }
+        }
+        "getactorofclass" => {
+            let class = arg(&a, 0, name)?;
+            actor_value(world.actors_of_class(class.string()?).first().copied())
+        }
+        "getallactorsofclass" => {
+            let class = arg(&a, 0, name)?;
+            BpValue::Array(
+                world
+                    .actors_of_class(class.string()?)
+                    .into_iter()
+                    .map(BpValue::Actor)
+                    .collect(),
+            )
+        }
+        "getallactorswithtag" => {
+            let tag = arg(&a, 0, name)?;
+            let tag = tag.string()?;
+            BpValue::Array(
+                world
+                    .actor_ids()
+                    .into_iter()
+                    .filter(|&id| {
+                        world
+                            .actor(id)
+                            .is_some_and(|x| x.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)))
+                    })
+                    .map(BpValue::Actor)
+                    .collect(),
+            )
+        }
+        "getgametimeinseconds" => BpValue::Float(world.time_seconds()),
+        "randomfloat" => BpValue::Float(world.random.fraction()),
+        "randomfloatinrange" => {
+            want(&a, 2, name)?;
+            let (lo, hi) = (a[0].number()?, a[1].number()?);
+            BpValue::Float(world.random.range(lo, hi))
+        }
+        "randomintegerinrange" => {
+            want(&a, 2, name)?;
+            let (lo, hi) = (a[0].int()?, a[1].int()?);
+            if hi < lo {
+                BpValue::Int(lo)
+            } else {
+                let span = u32::try_from(hi - lo + 1)
+                    .map_err(|_| "RandomIntegerInRange: range too wide")?;
+                BpValue::Int(lo + i64::from(world.random.below(span)))
+            }
+        }
+        "printstring" => {
+            let text = arg(&a, 0, name)?.to_text(Some(world));
+            world.log(text);
+            BpValue::None
+        }
+        "sethudtext" => {
+            world.hud = arg(&a, 0, name)?.to_text(Some(world));
+            BpValue::None
+        }
+        "settimerbyfunctionname" => {
+            let function = arg(&a, 0, name)?.string()?.to_string();
+            let time = arg(&a, 1, name)?.number()?;
+            let looping = a.get(2).map_or(Ok(false), BpValue::truthy)?;
+            clear_named_timer(world, me, &function);
+            let f = function.clone();
+            let handle = world.set_timer(Some(me), time, looping, move |w| {
+                if let Err(e) = call_on(w, me, &f, Vec::new()) {
+                    w.log(format!("ScriptError timer {f}: {e}"));
+                }
+            });
+            world
+                .named_timers
+                .push((me, function.to_ascii_lowercase(), handle));
+            BpValue::None
+        }
+        "cleartimerbyfunctionname" => {
+            let function = arg(&a, 0, name)?.string()?.to_string();
+            clear_named_timer(world, me, &function);
+            BpValue::None
+        }
+        _ => return Err(format!("unknown function '{name}'")),
+    })
+}
+
+fn clear_named_timer(world: &mut World, me: ActorId, function: &str) {
+    let key = function.to_ascii_lowercase();
+    let mut cleared = Vec::new();
+    world.named_timers.retain(|(id, f, h)| {
+        let hit = *id == me && *f == key;
+        if hit {
+            cleared.push(*h);
+        }
+        !hit
+    });
+    for h in cleared {
+        world.clear_timer(h);
+    }
+}
+
+fn velocity_of(world: &World, id: ActorId) -> Vector {
+    if let Some(m) = world.component::<ProjectileMovementComponent>(id) {
+        m.velocity
+    } else if let Some(m) = world.component::<CharacterMovementComponent>(id) {
+        m.velocity
+    } else if let Some(b) = world.component::<RigidBodyComponent>(id) {
+        b.velocity
+    } else {
+        Vector::ZERO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expressions_follow_blueprint_types() {
+        let e = |s: &str| eval_const(&parse_expr(s).unwrap()).unwrap();
+        assert_eq!(e("7 / 2"), BpValue::Int(3));
+        assert_eq!(e("7.0 / 2"), BpValue::Float(3.5));
+        assert_eq!(e("1 + 2 * 3 - 4"), BpValue::Int(3));
+        assert_eq!(e("\"a\" + 1 + 2.5"), BpValue::Str("a12.5".into()));
+        assert_eq!(e("not (1 < 2) or 2 >= 2"), BpValue::Bool(true));
+        assert_eq!(
+            e("Vector(1, 2, 3) * 2 + Vector(0, 0, 1)"),
+            BpValue::Vector(Vector::new(2.0, 4.0, 7.0))
+        );
+        assert_eq!(e("ToString(90.0)"), BpValue::Str("90.0".into()));
+        assert_eq!(e("FormatFloat(3.14159, 1)"), BpValue::Str("3.1".into()));
+        assert_eq!(e("Length([1, 2, 3])"), BpValue::Int(3));
+    }
+
+    #[test]
+    fn a_class_parses_its_blocks_and_inherits_its_parents() {
+        let lines: Vec<String> = [
+            "  defaults radius=25",
+            "  var Points = 1",
+            "  function Double(x)",
+            "    if x > 10",
+            "      return x",
+            "    elif x < 0",
+            "      return 0",
+            "    else",
+            "      return x * 2",
+            "    end",
+            "  end",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let base = Arc::new(ScriptClass::parse("class Base : Actor", &lines, |_| None).unwrap());
+        assert_eq!(base.vars, vec![("Points".to_string(), BpValue::Int(1))]);
+        let child_lines = vec![
+            "  var Points = 5".to_string(),
+            "  var Extra = 1.5".to_string(),
+        ];
+        let b = base.clone();
+        let child =
+            ScriptClass::parse("class Child : Base", &child_lines, move |_| Some(b.clone()))
+                .unwrap();
+        assert_eq!(child.vars[0].1, BpValue::Int(5));
+        assert_eq!(child.vars.len(), 2);
+        assert!(child.routine("double").is_some());
+        assert_eq!(
+            child.defaults,
+            vec![("radius".to_string(), "25".to_string())]
+        );
+        let bad = vec!["  event Tick(".to_string()];
+        assert!(ScriptClass::parse("class X", &bad, |_| None).is_err());
+    }
+}

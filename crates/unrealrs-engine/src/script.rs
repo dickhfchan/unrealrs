@@ -19,6 +19,25 @@ pub const HELP: &str = concat!(
 One command per line; # starts a comment.
     set gravity_z=<cm/s2> kill_z=<cm> seed=<n>
                          seed: restarts the world's random stream (default 0)
+    class <Name> [: <Parent>] ... end    a Blueprint script class: game logic as text
+                         (see `unrealrs_engine::blueprint`), e.g.
+                           class Coin : Actor
+                             defaults radius=25 collision=overlap
+                             var Points = 1
+                             event ActorBeginOverlap(Other)
+                               if Other == GetPlayerPawn(0)
+                                 PrintString(\"Got \" + Points)
+                                 DestroyActor(self)
+                               end
+                             end
+                           end
+                         lines: defaults <spawn pairs>, var <Name> = <value>,
+                         event <BeginPlay|Tick(dt)|EndPlay(reason)|ActorBeginOverlap(o)|
+                         ActorEndOverlap(o)|Hit(o, loc, normal)|AnyDamage(d, by, causer)>
+                         ... end, function <Name>(<params>) ... end; statements let,
+                         =, +=, if/elif/else/end, while, for x in, return, break,
+                         continue; Blueprint functions by node name (GetActorLocation,
+                         SpawnActor, GetPlayerPawn, SetTimerByFunctionName, PrintString...)
     gamemode <Class> [pawn=<Class>] [delayedstart=true]
                          GameModeBase, or GameMode with match flow; delayedstart
                          waits for startmatch
@@ -264,6 +283,9 @@ pub struct Session {
     /// Animation sequences and montages defined so far.
     pub anim: crate::anim::AnimLibrary,
     /// A `tree` being read: its name, blackboard and lines so far.
+    /// A `class` block being read: its header, its lines and how deep in
+    /// nested blocks the next line is.
+    class_block: Option<(String, Vec<String>, i32)>,
     tree_block: Option<(
         String,
         Option<std::rc::Rc<crate::blackboard::BlackboardData>>,
@@ -435,6 +457,7 @@ impl Session {
             events_logged: 0,
             net: None,
             anim: crate::anim::AnimLibrary::default(),
+            class_block: None,
             tree_block: None,
             gas: crate::gas_script::GasLibrary::default(),
             ability_block: None,
@@ -497,6 +520,20 @@ impl Session {
 
     /// Runs one command and returns the lines it printed.
     pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        if self.class_block.is_some() {
+            return self.class_line(line);
+        }
+        if line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .next()
+            == Some("class")
+        {
+            self.class_block = Some((line.trim().to_string(), Vec::new(), 1));
+            return Ok(Vec::new());
+        }
         if self.tree_block.is_some() {
             return self.tree_line(line);
         }
@@ -810,17 +847,7 @@ impl Session {
         if key != "mesh" {
             return shape_arg(key, value);
         }
-        self.check_fs()?;
-        let path = match &self.base_dir {
-            Some(dir) => dir.join(value),
-            None => std::path::PathBuf::from(value),
-        };
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("mesh: cannot read '{}': {e}", path.display()))?;
-        let mesh = TriMesh::from_obj(&text).map_err(|e| format!("mesh: {value}: {e}"))?;
-        Ok(Some(ShapeComponent::new(Shape::Mesh(std::sync::Arc::new(
-            mesh,
-        )))))
+        read_mesh(self.allow_fs, self.base_dir.as_deref(), value).map(Some)
     }
 
     /// `on <world> <command>`: runs the command with that world as this session's.
@@ -1043,253 +1070,14 @@ impl Session {
             }
             return crate::nav_areas::spawn_command(&mut self.world, class, name, transform, &rest);
         }
-        let mut transform = Transform::IDENTITY;
-        let mut shape: Option<ShapeComponent> = None;
-        let mut response = None;
-        let mut movement: Option<ProjectileMovementComponent> = None;
-        let mut character: Option<Vector> = None;
-        let mut life_span = 0.0;
-        let mut physics = false;
-        let mut ai = false;
-        let mut team = None;
-        let mut player = false;
-        let mut anim = false;
-        let mut root_motion_mode = None;
-        let mut damageable = true;
-        let mut object = None;
-        let mut spin: Option<Vector> = None;
-        // Rigid-body settings, applied once the body exists: (key, value).
-        let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
-        let mut projectile_only = false;
-        let mut tags = Vec::new();
-        let mut tick_group = None;
-        let mut props = Vec::new();
-        let mut net_pairs = Vec::new();
-        let (mut dynamic_obstacle, mut obstacle_area) = (false, None);
-        let mut set_shape = |s: ShapeComponent| match shape.replace(s) {
-            Some(_) => Err("give only one of radius, box and capsule".to_string()),
-            None => Ok(()),
-        };
-        for &(k, v) in &args.pairs {
-            if transform_arg(&mut transform, k, v)? {
-                continue;
-            }
-            if let Some(s) = self.shape_arg(k, v)? {
-                set_shape(s)?;
-                continue;
-            }
-            match k {
-                "collision" => response = Some(collision_arg(v)?),
-                "spin" => spin = Some(vec3(k, v)?),
-                "vel" => moving(&mut movement).velocity = vec3(k, v)?,
-                "gravity" => {
-                    projectile_only = true;
-                    moving(&mut movement).gravity_scale = number(k, v)?;
-                }
-                "physics" => {
-                    physics = match v {
-                        "true" => true,
-                        "false" => false,
-                        _ => return Err(format!("physics: expected true or false, got '{v}'")),
-                    }
-                }
-                "angvel" => body.push((k, 0.0, Some(vec3(k, v)?))),
-                "mass" | "damping" | "angdamping" => {
-                    let n = number(k, v)?;
-                    if n < 0.0 || (k == "mass" && n == 0.0) {
-                        return Err(format!("{k}: must be positive"));
-                    }
-                    body.push((k, n, None));
-                }
-                "friction" | "restitution" => {
-                    let n = number(k, v)?;
-                    if n < 0.0 {
-                        return Err(format!("{k}: must not be negative"));
-                    }
-                    body.push((k, n, None));
-                }
-                "bounce" => {
-                    projectile_only = true;
-                    let b = number(k, v)?;
-                    if !(0.0..=1.0).contains(&b) {
-                        return Err("bounce: must be between 0 and 1".into());
-                    }
-                    let m = moving(&mut movement);
-                    m.should_bounce = true;
-                    m.bounciness = b;
-                }
-                "walk" => character = Some(walk_input(k, v)?),
-                "ai" => ai = flag(k, v)?,
-                "team" => {
-                    team = Some(crate::perception::TeamId(
-                        v.parse::<u8>()
-                            .map_err(|_| format!("team: expected 0 to 255, got '{v}'"))?,
-                    ))
-                }
-                "player" => player = flag(k, v)?,
-                "anim" => anim = flag(k, v)?,
-                "RootMotionMode" => {
-                    root_motion_mode = Some(
-                        crate::anim::RootMotionMode::parse(v)
-                            .ok_or_else(|| format!("RootMotionMode: unknown mode '{v}'"))?,
-                    )
-                }
-                "bCanBeDamaged" => damageable = flag(k, v)?,
-                "object" => {
-                    object = Some(
-                        crate::gameplay::ObjectType::parse(v)
-                            .ok_or_else(|| format!("object: unknown object type '{v}'"))?,
-                    )
-                }
-                "lifespan" => {
-                    life_span = number(k, v)?;
-                    if life_span < 0.0 {
-                        return Err("lifespan: must not be negative".into());
-                    }
-                }
-                "tag" => tags.push(v.to_string()),
-                "bDynamicObstacle" => dynamic_obstacle = flag(k, v)?,
-                "AreaClassOverride" => obstacle_area = Some(v),
-                _ if crate::net::is_net_key(k) => net_pairs.push((k, v)),
-                "tickgroup" => {
-                    tick_group = Some(
-                        crate::TickGroup::parse(v)
-                            .ok_or_else(|| format!("tickgroup: unknown tick group '{v}'"))?,
-                    )
-                }
-                _ => props.push((k, Value::parse(v))),
-            }
-        }
-        if character.is_some() {
-            if movement.is_some() {
-                return Err("walk: cannot be combined with vel, gravity or bounce".into());
-            }
-            if shape.is_none() || response != Some(CollisionResponse::Block) {
-                return Err("walk: needs a shape with collision=block".into());
-            }
-        }
-        if shape
-            .as_ref()
-            .is_some_and(|s| matches!(s.shape, Shape::Mesh(_)))
-            && (physics || character.is_some() || movement.is_some() || spin.is_some())
-        {
-            return Err(MESH_STATIC.into());
-        }
-        if ai && character.is_none() {
-            return Err("ai: needs a character (walk=)".into());
-        }
-        if (anim || root_motion_mode.is_some()) && character.is_none() {
-            return Err("anim: needs a character (walk=)".into());
-        }
-        if root_motion_mode.is_some() && !anim {
-            return Err("RootMotionMode: needs anim=true".into());
-        }
-        if player && (ai || character.is_none()) {
-            return Err("player: needs a character (walk=) without ai=".into());
-        }
-        if physics {
-            if projectile_only || character.is_some() {
-                return Err("physics: cannot be combined with gravity, bounce or walk".into());
-            }
-            // With no shape, its shapes are the blocking ones added to it.
-            if shape.is_some() && response != Some(CollisionResponse::Block) {
-                return Err("physics: needs a shape with collision=block".into());
-            }
-        } else if !body.is_empty() {
-            return Err(format!("{}: needs physics=true", body[0].0));
-        }
-        if response.is_some() && shape.is_none() {
-            return Err("collision: needs a shape (radius, box or capsule)".into());
-        }
-        if object.is_some() && shape.is_none() {
-            return Err("object: needs a shape (radius, box or capsule)".into());
-        }
-        let mass = shape
-            .as_ref()
-            .map_or(1.0, |s| RigidBodyComponent::mass_of(&s.shape));
-        let world = &mut self.world;
-        let id = world.spawn(class, transform, name)?;
-        // The shape goes first so a movement component finds it when it ticks.
-        if let Some(shape) = shape {
-            let mut shape = shape.with_response(response.unwrap_or(CollisionResponse::Overlap));
-            shape.object_type = object;
-            world.add_component(id, shape);
-        }
-        if physics {
-            let mut rigid = RigidBodyComponent::new(mass);
-            rigid.mass_from_shapes = !body.iter().any(|&(k, _, _)| k == "mass");
-            rigid.velocity = movement.take().map_or(Vector::ZERO, |m| m.velocity);
-            for &(k, n, vector) in &body {
-                match k {
-                    "angvel" => rigid.angular_velocity = vector.unwrap_or(Vector::ZERO),
-                    "mass" => rigid.mass = n,
-                    "friction" => rigid.friction = n,
-                    "restitution" => rigid.restitution = n,
-                    "damping" => rigid.linear_damping = n,
-                    _ => rigid.angular_damping = n,
-                }
-            }
-            world.add_component(id, rigid);
-        }
-        if let Some(rate) = spin {
-            world.add_component(id, RotatingMovementComponent::new(rate));
-        }
-        if let Some(movement) = movement {
-            world.add_component(id, movement);
-        }
-        if let Some(walk_input) = character {
-            let mut movement = CharacterMovementComponent::default();
-            movement.walk_input = walk_input;
-            movement.controlled = ai || player;
-            world.add_component(id, movement);
-            if anim {
-                let mut instance = crate::anim::AnimInstanceComponent::default();
-                if let Some(mode) = root_motion_mode {
-                    instance.root_motion_mode = mode;
-                }
-                world.add_component(id, instance);
-            }
-            if player {
-                // A player controller possesses it, ahead of its movement each frame.
-                let pc = world.spawn("PlayerController", Transform::IDENTITY, None)?;
-                if let Some(actor) = world.actor_mut(pc) {
-                    actor.transient = true;
-                }
-                crate::framework::possess_quietly(world, pc, id);
-            }
-            if ai {
-                crate::ai::possess(world, id)?;
-            }
-        }
-        if let Some(team) = team {
-            world.add_component(id, crate::perception::TeamAgentComponent { team });
-        }
-        if let Err(e) = crate::nav_areas::obstacle_props(world, id, dynamic_obstacle, obstacle_area)
-        {
-            world.destroy(id);
-            return Err(e);
-        }
-        if let Some(actor) = world.actor_mut(id) {
-            actor.life_span = life_span;
-            actor.can_be_damaged = damageable;
-            actor.tags = tags;
-            if let Some(group) = tick_group {
-                actor.tick_group = group;
-            }
-        }
-        if let Err(e) = crate::net::configure(world, id, &net_pairs) {
-            world.destroy(id);
-            return Err(e);
-        }
-        for (k, v) in props {
-            if !world.set_property(id, k, &v) && !world.set_component_property(id, k, &v) {
-                world.destroy(id);
-                return Err(format!(
-                    "class '{class}' has no property '{k}' accepting '{v:?}'"
-                ));
-            }
-        }
-        Ok(())
+        let base_dir = self.base_dir.clone();
+        let allow_fs = self.allow_fs;
+        let mesh = |file: &str| read_mesh(allow_fs, base_dir.as_deref(), file);
+        let mut pairs: Vec<(&str, &str)> = Vec::new();
+        let defaults = crate::blueprint::class_defaults(&self.world, class);
+        pairs.extend(defaults.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        pairs.extend(args.pairs.iter().copied());
+        spawn_actor(&mut self.world, class, name, &pairs, &mesh).map(|_| ())
     }
 
     fn match_command(&mut self, command: &str) -> Result<(), String> {
@@ -1634,6 +1422,29 @@ impl Session {
         Ok(Vec::new())
     }
 
+    /// A line inside `class ... end` (see `crate::blueprint`): the class is
+    /// defined at the `end` that closes it.
+    fn class_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        let Some((_, lines, depth)) = &mut self.class_block else {
+            return Ok(Vec::new());
+        };
+        *depth += crate::blueprint::block_depth_change(line);
+        if *depth > 0 {
+            lines.push(line.to_string());
+            return Ok(Vec::new());
+        }
+        let Some((header, lines, _)) = self.class_block.take() else {
+            return Ok(Vec::new());
+        };
+        let world = &self.world;
+        let class = crate::blueprint::ScriptClass::parse(&header, &lines, |parent| {
+            world.script_class(parent)
+        })?;
+        let name = class.name.clone();
+        self.world.register_script_class(class)?;
+        Ok(vec![format!("class {name} defined")])
+    }
+
     /// A line inside `ability ... end`.
     fn ability_line(&mut self, line: &str) -> Result<Vec<String>, String> {
         if line.split('#').next().unwrap_or("").trim() != "end" {
@@ -1901,4 +1712,286 @@ impl Session {
             None => "NoHit".to_string(),
         })
     }
+}
+
+/// `spawn <Class> [Name] key=value ...` on a world: the actor with the shape,
+/// movement, body and properties the pairs give (see the script reference).
+/// `mesh` reads `mesh=<file.obj>`.
+pub(crate) fn spawn_actor(
+    world: &mut World,
+    class: &str,
+    name: Option<&str>,
+    pairs: &[(&str, &str)],
+    mesh: &dyn Fn(&str) -> Result<ShapeComponent, String>,
+) -> Result<crate::ActorId, String> {
+    let mut transform = Transform::IDENTITY;
+    let mut shape: Option<ShapeComponent> = None;
+    let mut response = None;
+    let mut movement: Option<ProjectileMovementComponent> = None;
+    let mut character: Option<Vector> = None;
+    let mut life_span = 0.0;
+    let mut physics = false;
+    let mut ai = false;
+    let mut team = None;
+    let mut player = false;
+    let mut anim = false;
+    let mut root_motion_mode = None;
+    let mut damageable = true;
+    let mut object = None;
+    let mut spin: Option<Vector> = None;
+    // Rigid-body settings, applied once the body exists: (key, value).
+    let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
+    let mut projectile_only = false;
+    let mut tags = Vec::new();
+    let mut tick_group = None;
+    let mut props = Vec::new();
+    let mut net_pairs = Vec::new();
+    let (mut dynamic_obstacle, mut obstacle_area) = (false, None);
+    let mut set_shape = |s: ShapeComponent| match shape.replace(s) {
+        Some(_) => Err("give only one of radius, box and capsule".to_string()),
+        None => Ok(()),
+    };
+    for &(k, v) in pairs {
+        if transform_arg(&mut transform, k, v)? {
+            continue;
+        }
+        let s = if k == "mesh" {
+            Some(mesh(v)?)
+        } else {
+            shape_arg(k, v)?
+        };
+        if let Some(s) = s {
+            set_shape(s)?;
+            continue;
+        }
+        match k {
+            "collision" => response = Some(collision_arg(v)?),
+            "spin" => spin = Some(vec3(k, v)?),
+            "vel" => moving(&mut movement).velocity = vec3(k, v)?,
+            "gravity" => {
+                projectile_only = true;
+                moving(&mut movement).gravity_scale = number(k, v)?;
+            }
+            "physics" => {
+                physics = match v {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(format!("physics: expected true or false, got '{v}'")),
+                }
+            }
+            "angvel" => body.push((k, 0.0, Some(vec3(k, v)?))),
+            "mass" | "damping" | "angdamping" => {
+                let n = number(k, v)?;
+                if n < 0.0 || (k == "mass" && n == 0.0) {
+                    return Err(format!("{k}: must be positive"));
+                }
+                body.push((k, n, None));
+            }
+            "friction" | "restitution" => {
+                let n = number(k, v)?;
+                if n < 0.0 {
+                    return Err(format!("{k}: must not be negative"));
+                }
+                body.push((k, n, None));
+            }
+            "bounce" => {
+                projectile_only = true;
+                let b = number(k, v)?;
+                if !(0.0..=1.0).contains(&b) {
+                    return Err("bounce: must be between 0 and 1".into());
+                }
+                let m = moving(&mut movement);
+                m.should_bounce = true;
+                m.bounciness = b;
+            }
+            "walk" => character = Some(walk_input(k, v)?),
+            "ai" => ai = flag(k, v)?,
+            "team" => {
+                team = Some(crate::perception::TeamId(
+                    v.parse::<u8>()
+                        .map_err(|_| format!("team: expected 0 to 255, got '{v}'"))?,
+                ))
+            }
+            "player" => player = flag(k, v)?,
+            "anim" => anim = flag(k, v)?,
+            "RootMotionMode" => {
+                root_motion_mode = Some(
+                    crate::anim::RootMotionMode::parse(v)
+                        .ok_or_else(|| format!("RootMotionMode: unknown mode '{v}'"))?,
+                )
+            }
+            "bCanBeDamaged" => damageable = flag(k, v)?,
+            "object" => {
+                object = Some(
+                    crate::gameplay::ObjectType::parse(v)
+                        .ok_or_else(|| format!("object: unknown object type '{v}'"))?,
+                )
+            }
+            "lifespan" => {
+                life_span = number(k, v)?;
+                if life_span < 0.0 {
+                    return Err("lifespan: must not be negative".into());
+                }
+            }
+            "tag" => tags.push(v.to_string()),
+            "bDynamicObstacle" => dynamic_obstacle = flag(k, v)?,
+            "AreaClassOverride" => obstacle_area = Some(v),
+            _ if crate::net::is_net_key(k) => net_pairs.push((k, v)),
+            "tickgroup" => {
+                tick_group = Some(
+                    crate::TickGroup::parse(v)
+                        .ok_or_else(|| format!("tickgroup: unknown tick group '{v}'"))?,
+                )
+            }
+            _ => props.push((k, Value::parse(v))),
+        }
+    }
+    if character.is_some() {
+        if movement.is_some() {
+            return Err("walk: cannot be combined with vel, gravity or bounce".into());
+        }
+        if shape.is_none() || response != Some(CollisionResponse::Block) {
+            return Err("walk: needs a shape with collision=block".into());
+        }
+    }
+    if shape
+        .as_ref()
+        .is_some_and(|s| matches!(s.shape, Shape::Mesh(_)))
+        && (physics || character.is_some() || movement.is_some() || spin.is_some())
+    {
+        return Err(MESH_STATIC.into());
+    }
+    if ai && character.is_none() {
+        return Err("ai: needs a character (walk=)".into());
+    }
+    if (anim || root_motion_mode.is_some()) && character.is_none() {
+        return Err("anim: needs a character (walk=)".into());
+    }
+    if root_motion_mode.is_some() && !anim {
+        return Err("RootMotionMode: needs anim=true".into());
+    }
+    if player && (ai || character.is_none()) {
+        return Err("player: needs a character (walk=) without ai=".into());
+    }
+    if physics {
+        if projectile_only || character.is_some() {
+            return Err("physics: cannot be combined with gravity, bounce or walk".into());
+        }
+        // With no shape, its shapes are the blocking ones added to it.
+        if shape.is_some() && response != Some(CollisionResponse::Block) {
+            return Err("physics: needs a shape with collision=block".into());
+        }
+    } else if !body.is_empty() {
+        return Err(format!("{}: needs physics=true", body[0].0));
+    }
+    if response.is_some() && shape.is_none() {
+        return Err("collision: needs a shape (radius, box or capsule)".into());
+    }
+    if object.is_some() && shape.is_none() {
+        return Err("object: needs a shape (radius, box or capsule)".into());
+    }
+    let mass = shape
+        .as_ref()
+        .map_or(1.0, |s| RigidBodyComponent::mass_of(&s.shape));
+    let id = world.spawn(class, transform, name)?;
+    // The shape goes first so a movement component finds it when it ticks.
+    if let Some(shape) = shape {
+        let mut shape = shape.with_response(response.unwrap_or(CollisionResponse::Overlap));
+        shape.object_type = object;
+        world.add_component(id, shape);
+    }
+    if physics {
+        let mut rigid = RigidBodyComponent::new(mass);
+        rigid.mass_from_shapes = !body.iter().any(|&(k, _, _)| k == "mass");
+        rigid.velocity = movement.take().map_or(Vector::ZERO, |m| m.velocity);
+        for &(k, n, vector) in &body {
+            match k {
+                "angvel" => rigid.angular_velocity = vector.unwrap_or(Vector::ZERO),
+                "mass" => rigid.mass = n,
+                "friction" => rigid.friction = n,
+                "restitution" => rigid.restitution = n,
+                "damping" => rigid.linear_damping = n,
+                _ => rigid.angular_damping = n,
+            }
+        }
+        world.add_component(id, rigid);
+    }
+    if let Some(rate) = spin {
+        world.add_component(id, RotatingMovementComponent::new(rate));
+    }
+    if let Some(movement) = movement {
+        world.add_component(id, movement);
+    }
+    if let Some(walk_input) = character {
+        let mut movement = CharacterMovementComponent::default();
+        movement.walk_input = walk_input;
+        movement.controlled = ai || player;
+        world.add_component(id, movement);
+        if anim {
+            let mut instance = crate::anim::AnimInstanceComponent::default();
+            if let Some(mode) = root_motion_mode {
+                instance.root_motion_mode = mode;
+            }
+            world.add_component(id, instance);
+        }
+        if player {
+            // A player controller possesses it, ahead of its movement each frame.
+            let pc = world.spawn("PlayerController", Transform::IDENTITY, None)?;
+            if let Some(actor) = world.actor_mut(pc) {
+                actor.transient = true;
+            }
+            crate::framework::possess_quietly(world, pc, id);
+        }
+        if ai {
+            crate::ai::possess(world, id)?;
+        }
+    }
+    if let Some(team) = team {
+        world.add_component(id, crate::perception::TeamAgentComponent { team });
+    }
+    if let Err(e) = crate::nav_areas::obstacle_props(world, id, dynamic_obstacle, obstacle_area) {
+        world.destroy(id);
+        return Err(e);
+    }
+    if let Some(actor) = world.actor_mut(id) {
+        actor.life_span = life_span;
+        actor.can_be_damaged = damageable;
+        actor.tags = tags;
+        if let Some(group) = tick_group {
+            actor.tick_group = group;
+        }
+    }
+    if let Err(e) = crate::net::configure(world, id, &net_pairs) {
+        world.destroy(id);
+        return Err(e);
+    }
+    for (k, v) in props {
+        if !world.set_property(id, k, &v) && !world.set_component_property(id, k, &v) {
+            world.destroy(id);
+            return Err(format!(
+                "class '{class}' has no property '{k}' accepting '{v:?}'"
+            ));
+        }
+    }
+    Ok(id)
+}
+
+/// A triangle mesh read from a Wavefront OBJ file, relative to `base_dir`,
+/// where file access is allowed (`mesh=<file.obj>`).
+fn read_mesh(
+    allow_fs: bool,
+    base_dir: Option<&std::path::Path>,
+    file: &str,
+) -> Result<ShapeComponent, String> {
+    if !allow_fs {
+        return Err("file access is disabled in this session".to_string());
+    }
+    let path = match base_dir {
+        Some(dir) => dir.join(file),
+        None => std::path::PathBuf::from(file),
+    };
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("mesh: cannot read '{}': {e}", path.display()))?;
+    let mesh = TriMesh::from_obj(&text).map_err(|e| format!("mesh: {file}: {e}"))?;
+    Ok(ShapeComponent::new(Shape::Mesh(std::sync::Arc::new(mesh))))
 }
