@@ -153,6 +153,7 @@ probe/swim_volumes	0.0023	0
 probe/swim_wallrise	0.0001	0
 probe/swim_wallstep	141.4285	0
 probe/tick_prereq	0	0
+probe/tick_spawn_more	0	0
 probe/tick_spawn	0	0
 probe/tilted_buried_sizes	0.0000	0
 probe/tilted_buried	0.0000	0

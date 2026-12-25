@@ -1,0 +1,22 @@
+# Actors spawned while the frame ticks, in the cases tick_spawn.ues leaves out:
+# spawned during DuringPhysics (Da1 into PrePhysics, Db1 DuringPhysics, Dc1
+# PostPhysics) and during PostUpdateWork (Wa1 PrePhysics, Wb1 PostUpdateWork);
+# several spawned into one group in one frame (S, R during PrePhysics, both into
+# PrePhysics; Q, O during PostPhysics, both into PostPhysics); spawned during
+# PrePhysics into DuringPhysics (E1) and into PostUpdateWork (F1).
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe S tickgroup=PrePhysics spawnon=3 spawnname=S1 spawngroup=PrePhysics
+spawn TickProbe R tickgroup=PrePhysics spawnon=3 spawnname=R1 spawngroup=PrePhysics
+spawn TickProbe E tickgroup=PrePhysics spawnon=3 spawnname=E1 spawngroup=DuringPhysics
+spawn TickProbe F tickgroup=PrePhysics spawnon=3 spawnname=F1 spawngroup=PostUpdateWork
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe Da tickgroup=DuringPhysics spawnon=3 spawnname=Da1 spawngroup=PrePhysics
+spawn TickProbe Db tickgroup=DuringPhysics spawnon=3 spawnname=Db1 spawngroup=DuringPhysics
+spawn TickProbe Dc tickgroup=DuringPhysics spawnon=3 spawnname=Dc1 spawngroup=PostPhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe Q tickgroup=PostPhysics spawnon=3 spawnname=Q1 spawngroup=PostPhysics
+spawn TickProbe O tickgroup=PostPhysics spawnon=3 spawnname=O1 spawngroup=PostPhysics
+spawn TickProbe W tickgroup=PostUpdateWork
+spawn TickProbe Wa tickgroup=PostUpdateWork spawnon=3 spawnname=Wa1 spawngroup=PrePhysics
+spawn TickProbe Wb tickgroup=PostUpdateWork spawnon=3 spawnname=Wb1 spawngroup=PostUpdateWork
+run 6

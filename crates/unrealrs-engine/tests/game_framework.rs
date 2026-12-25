@@ -263,6 +263,28 @@ run 1",
     );
 }
 
+#[test]
+fn actors_spawned_during_prephysics_lead_only_prephysics_and_postphysics_after() {
+    let s = session(
+        "spawn TickProbe A
+spawn TickProbe S spawnon=1 spawnname=S1 spawngroup=PrePhysics
+spawn TickProbe R spawnon=1 spawnname=R1 spawngroup=PrePhysics
+spawn TickProbe T spawnon=1 spawnname=T1 spawngroup=PostPhysics
+spawn TickProbe E spawnon=1 spawnname=E1 spawngroup=DuringPhysics
+spawn TickProbe F spawnon=1 spawnname=F1 spawngroup=PostUpdateWork
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe W tickgroup=PostUpdateWork
+run 2",
+    );
+    // UE 5.8.4 (tick_spawn.ues, tick_spawn_more.ues), the frame after: S1 and
+    // R1 first in spawn order, T1 first in PostPhysics, E1 and F1 last.
+    assert_eq!(
+        tick_order(&s.world, 2),
+        ["S1", "R1", "A", "S", "R", "T", "E", "F", "D", "E1", "T1", "P", "W", "F1"]
+    );
+}
+
 /// The start the player's pawn was spawned at when it logged in.
 fn login_start(seed: u64, starts: usize, blocker: bool) -> String {
     let mut script = format!("set seed={seed}\ngamemode GameMode pawn=Pawn\n");

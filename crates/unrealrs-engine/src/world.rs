@@ -851,18 +851,25 @@ impl World {
     /// delayed to its prerequisites' groups (UE 5.8.4, `tick_prereq.ues`).
     ///
     /// The base order is spawn order, except that actors spawned while
-    /// PrePhysics ran go to the front (fitted to `tick_spawn.ues`: spawned
-    /// during PrePhysics they tick first in their group from the next frame
-    /// on, spawned during PostPhysics last). Each group is then walked in that
+    /// PrePhysics ran that tick in PrePhysics or PostPhysics go to the front,
+    /// in the order they were spawned (fitted to `tick_spawn.ues` and
+    /// `tick_spawn_more.ues`: from the next frame on, spawned during
+    /// PrePhysics they tick first in those groups, and last in DuringPhysics
+    /// and PostUpdateWork; spawned later, last). Each group is then walked in that
     /// order: an actor whose prerequisites in the same group have not ticked
     /// yet has them queued at once, ahead of the actors after it, and itself
     /// waits until the walk is done (A waiting for C, in A B C E, ticks C B E A).
     fn tick_schedule(&self, ids: &[ActorId]) -> (Vec<ActorId>, HashMap<ActorId, TickGroup>) {
         let mut base: Vec<ActorId> = ids.to_vec();
-        let front = |id: &ActorId| self.raw(*id).is_some_and(|a| a.ticks_first.is_some());
+        let front = |id: &ActorId| {
+            self.raw(*id).is_some_and(|a| {
+                a.ticks_first.is_some()
+                    && matches!(a.tick_group, TickGroup::PrePhysics | TickGroup::PostPhysics)
+            })
+        };
         if base.iter().any(front) {
             let (mut first, rest): (Vec<ActorId>, Vec<ActorId>) = base.into_iter().partition(front);
-            first.sort_by_key(|&id| std::cmp::Reverse(self.raw(id).and_then(|a| a.ticks_first)));
+            first.sort_by_key(|&id| self.raw(id).and_then(|a| a.ticks_first));
             first.extend(rest);
             base = first;
         }
