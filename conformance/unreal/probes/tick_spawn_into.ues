@@ -1,0 +1,10 @@
+# The first actors spawned mid-frame tick in DuringPhysics (E1) and PostUpdateWork
+# (F1): they lead those groups from the next frame; S1, the third, ticks last.
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe E tickgroup=PrePhysics spawnon=2 spawnname=E1 spawngroup=DuringPhysics
+spawn TickProbe F tickgroup=PrePhysics spawnon=2 spawnname=F1 spawngroup=PostUpdateWork
+spawn TickProbe S tickgroup=PrePhysics spawnon=2 spawnname=S1 spawngroup=PrePhysics
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe W tickgroup=PostUpdateWork
+run 5

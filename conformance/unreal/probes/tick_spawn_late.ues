@@ -1,0 +1,9 @@
+# Only actor spawned mid-frame in frame 4 (tick_spawn_frames.ues's Sa1 and Ta1 alone): do
+# the first two spawned in a run lead their groups, whenever they come?
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe Sa tickgroup=PrePhysics spawnon=4 spawnname=Sa1 spawngroup=PrePhysics
+spawn TickProbe Ta tickgroup=PrePhysics spawnon=4 spawnname=Ta1 spawngroup=PostPhysics
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe W tickgroup=PostUpdateWork
+run 6

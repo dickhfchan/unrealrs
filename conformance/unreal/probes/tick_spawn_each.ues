@@ -1,0 +1,11 @@
+# One actor spawned each frame 1-6 during PrePhysics into PrePhysics: the first two lead
+# the group (the later first), the rest tick last in spawn order.
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe S1 tickgroup=PrePhysics spawnon=1 spawnname=N1 spawngroup=PrePhysics
+spawn TickProbe S2 tickgroup=PrePhysics spawnon=2 spawnname=N2 spawngroup=PrePhysics
+spawn TickProbe S3 tickgroup=PrePhysics spawnon=3 spawnname=N3 spawngroup=PrePhysics
+spawn TickProbe S4 tickgroup=PrePhysics spawnon=4 spawnname=N4 spawngroup=PrePhysics
+spawn TickProbe S5 tickgroup=PrePhysics spawnon=5 spawnname=N5 spawngroup=PrePhysics
+spawn TickProbe S6 tickgroup=PrePhysics spawnon=6 spawnname=N6 spawngroup=PrePhysics
+spawn TickProbe D tickgroup=DuringPhysics
+run 9

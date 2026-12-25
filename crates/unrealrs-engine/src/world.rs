@@ -252,9 +252,11 @@ pub struct Actor {
     /// The tick group running when it was spawned, if it was spawned while the
     /// frame ticked, and the last group it has ticked in since.
     spawned_during: Option<(TickGroup, Option<TickGroup>)>,
-    /// Set (to its spawn number) if it was spawned while PrePhysics ran: it then
-    /// ticks ahead of the others in its group (see `World::tick_schedule`).
-    ticks_first: Option<u64>,
+    /// Set if it was one of the first `FRONT_SPAWNS` actors spawned while the
+    /// frame ticked: it then ticks ahead of the others in its group, the
+    /// latest frame's first and one frame's in spawn order (see
+    /// `World::tick_schedule`).
+    ticks_first: Option<(std::cmp::Reverse<u64>, u64)>,
     components: Vec<Option<Box<dyn Component>>>,
     behavior: Option<Box<dyn Behavior>>,
     begun: bool,
@@ -331,6 +333,15 @@ pub struct Event {
     pub message: String,
 }
 
+/// How many of the actors spawned while the frame ticks go to the front of
+/// their tick group from the frame after; the rest tick last, in spawn order.
+/// UE 5.8.4, every group (`tick_spawn*.ues`): the first two spawned in a run
+/// lead, whichever group spawned them and whichever they tick in, the later
+/// frame's first and one frame's in spawn order (`tick_spawn_frames.ues`:
+/// `N2` spawned the frame after `N1` ticks before it, `N3` on last). Why two
+/// is not known: it looks like a list's free places being filled.
+const FRONT_SPAWNS: u64 = 2;
+
 /// `UWorld`: owns every actor and drives the frame.
 pub struct World {
     slots: Vec<Slot>,
@@ -373,6 +384,8 @@ pub struct World {
     running_timers: bool,
     /// Actors spawned so far.
     spawn_count: u64,
+    /// Actors spawned so far while the frame ticked.
+    mid_frame_spawns: u64,
     /// Replication state: roles, owners and settings (see `crate::net`).
     pub(crate) net: crate::net::WorldNet,
 }
@@ -409,6 +422,7 @@ impl World {
             ticking: None,
             running_timers: false,
             spawn_count: 0,
+            mid_frame_spawns: 0,
             net: crate::net::WorldNet::default(),
         };
         gameplay::register_builtins(&mut world);
@@ -662,7 +676,7 @@ impl World {
             gameplay_tags: GameplayTagContainer::new(),
             tick_prerequisites: Vec::new(),
             spawned_during: self.ticking.map(|g| (g, None)),
-            ticks_first: (self.ticking == Some(TickGroup::PrePhysics)).then_some(self.spawn_count),
+            ticks_first: self.front_spawn(),
             components: Vec::new(),
             behavior: Some(behavior),
             begun: false,
@@ -847,26 +861,28 @@ impl World {
         false
     }
 
+    /// For an actor being spawned: whether it ticks ahead of its group from the
+    /// frame after (`ticks_first`), and the order among those that do.
+    fn front_spawn(&mut self) -> Option<(std::cmp::Reverse<u64>, u64)> {
+        if self.ticking.is_none() || self.mid_frame_spawns >= FRONT_SPAWNS {
+            return None;
+        }
+        self.mid_frame_spawns += 1;
+        Some((std::cmp::Reverse(self.frame), self.spawn_count))
+    }
+
     /// The order actors tick in and the group each actor's own tick runs in,
     /// delayed to its prerequisites' groups (UE 5.8.4, `tick_prereq.ues`).
     ///
-    /// The base order is spawn order, except that actors spawned while
-    /// PrePhysics ran that tick in PrePhysics or PostPhysics go to the front,
-    /// in the order they were spawned (fitted to `tick_spawn.ues` and
-    /// `tick_spawn_more.ues`: from the next frame on, spawned during
-    /// PrePhysics they tick first in those groups, and last in DuringPhysics
-    /// and PostUpdateWork; spawned later, last). Each group is then walked in that
+    /// The base order is spawn order, except that the first `FRONT_SPAWNS`
+    /// actors spawned while the frame ticked go to the front (`ticks_first`).
+    /// Each group is then walked in that
     /// order: an actor whose prerequisites in the same group have not ticked
     /// yet has them queued at once, ahead of the actors after it, and itself
     /// waits until the walk is done (A waiting for C, in A B C E, ticks C B E A).
     fn tick_schedule(&self, ids: &[ActorId]) -> (Vec<ActorId>, HashMap<ActorId, TickGroup>) {
         let mut base: Vec<ActorId> = ids.to_vec();
-        let front = |id: &ActorId| {
-            self.raw(*id).is_some_and(|a| {
-                a.ticks_first.is_some()
-                    && matches!(a.tick_group, TickGroup::PrePhysics | TickGroup::PostPhysics)
-            })
-        };
+        let front = |id: &ActorId| self.raw(*id).is_some_and(|a| a.ticks_first.is_some());
         if base.iter().any(front) {
             let (mut first, rest): (Vec<ActorId>, Vec<ActorId>) = base.into_iter().partition(front);
             first.sort_by_key(|&id| self.raw(id).and_then(|a| a.ticks_first));

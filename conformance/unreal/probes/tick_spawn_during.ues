@@ -1,0 +1,10 @@
+# The first actors spawned mid-frame are spawned during DuringPhysics (Da1, Db1):
+# they lead their groups; S1, spawned two frames later during PrePhysics, ticks last.
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe B tickgroup=PrePhysics
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe Da tickgroup=DuringPhysics spawnon=2 spawnname=Da1 spawngroup=PrePhysics
+spawn TickProbe Db tickgroup=DuringPhysics spawnon=2 spawnname=Db1 spawngroup=PostPhysics
+spawn TickProbe S tickgroup=PrePhysics spawnon=4 spawnname=S1 spawngroup=PrePhysics
+spawn TickProbe P tickgroup=PostPhysics
+run 6

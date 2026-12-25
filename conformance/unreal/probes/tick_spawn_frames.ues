@@ -1,0 +1,20 @@
+# Actors spawned while the frame ticks, in different frames: how do ones spawned
+# in frame 2 and frame 4 order from then on? During PrePhysics into PrePhysics
+# (Sa1 in frame 4 by Sa, Sb1 in frame 2 by Sb, spawned after Sa), into
+# PostPhysics (Ta1 4, Tb1 2) and into DuringPhysics (Ea1 4, Eb1 2); during
+# PostPhysics into PostPhysics (Qa1 4, Qb1 2) and into PrePhysics (Ua1 4, Ub1 2).
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe Sa tickgroup=PrePhysics spawnon=4 spawnname=Sa1 spawngroup=PrePhysics
+spawn TickProbe Sb tickgroup=PrePhysics spawnon=2 spawnname=Sb1 spawngroup=PrePhysics
+spawn TickProbe Ta tickgroup=PrePhysics spawnon=4 spawnname=Ta1 spawngroup=PostPhysics
+spawn TickProbe Tb tickgroup=PrePhysics spawnon=2 spawnname=Tb1 spawngroup=PostPhysics
+spawn TickProbe Ea tickgroup=PrePhysics spawnon=4 spawnname=Ea1 spawngroup=DuringPhysics
+spawn TickProbe Eb tickgroup=PrePhysics spawnon=2 spawnname=Eb1 spawngroup=DuringPhysics
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe Qa tickgroup=PostPhysics spawnon=4 spawnname=Qa1 spawngroup=PostPhysics
+spawn TickProbe Qb tickgroup=PostPhysics spawnon=2 spawnname=Qb1 spawngroup=PostPhysics
+spawn TickProbe Ua tickgroup=PostPhysics spawnon=4 spawnname=Ua1 spawngroup=PrePhysics
+spawn TickProbe Ub tickgroup=PostPhysics spawnon=2 spawnname=Ub1 spawngroup=PrePhysics
+spawn TickProbe W tickgroup=PostUpdateWork
+run 7

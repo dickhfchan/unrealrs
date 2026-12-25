@@ -1,0 +1,10 @@
+# The first actors spawned mid-frame are spawned during PostPhysics (Q1, U1, X1):
+# the first two lead their groups from the next frame, X1 ticks last.
+spawn TickProbe A tickgroup=PrePhysics
+spawn TickProbe D tickgroup=DuringPhysics
+spawn TickProbe P tickgroup=PostPhysics
+spawn TickProbe Q tickgroup=PostPhysics spawnon=2 spawnname=Q1 spawngroup=PostPhysics
+spawn TickProbe U tickgroup=PostPhysics spawnon=2 spawnname=U1 spawngroup=PrePhysics
+spawn TickProbe X tickgroup=PostPhysics spawnon=2 spawnname=X1 spawngroup=PostPhysics
+spawn TickProbe W tickgroup=PostUpdateWork
+run 5
