@@ -11,6 +11,7 @@ spawn Pawn Player loc=0,-1500,90.15 capsule=34,88 collision=block walk=0,0 playe
 camera Player arm=500 loc=0,0,80 pawncontrol=true
 inputdefaults Player
 input Player control=-20,90,0
+navmesh min=-2500,-2500,-100 max=2500,2500,400
 class LanternGame : Info
   var Collected = 0
   var Total = 5
@@ -23,6 +24,9 @@ class LanternGame : Info
   end
   event Tick(DeltaSeconds)
     if Over
+      if IsInputKeyDown(GetPlayerController(0), "R")
+        RestartLevel()
+      end
       return
     end
     TimeLeft -= DeltaSeconds
@@ -30,7 +34,7 @@ class LanternGame : Info
     if TimeLeft <= 0.0
       Over = true
       PlaySound2D("Lose")
-      SetWidgetText("Banner", "The night fell. Lanterns found: " + Collected, "center")
+      SetWidgetText("Banner", "The night fell. Lanterns found: " + Collected + ". Press R to play again.", "center")
     end
   end
   function Collect()
@@ -43,7 +47,7 @@ class LanternGame : Info
     if Collected >= Total
       Over = true
       PlaySound2D("Win")
-      SetWidgetText("Banner", "The village is lit! " + Ceil(TimeLeft) + " s to spare", "center")
+      SetWidgetText("Banner", "The village is lit! " + Ceil(TimeLeft) + " s to spare. Press R to play again.", "center")
     end
   end
   function Caught()
@@ -56,7 +60,7 @@ class LanternGame : Info
   end
 end
 class Lantern : Actor
-  defaults radius=30 collision=overlap tag=color:ffd24a tag=solid
+  defaults radius=30 collision=overlap model=/Engine/BasicShapes/Cylinder modelscale=0.35,0.35,0.6 tag=color:ffd24a
   var Base = 0.0
   event BeginPlay
     Base = GetActorLocation(self).Z
@@ -64,6 +68,7 @@ class Lantern : Actor
   event Tick(DeltaSeconds)
     let p = GetActorLocation(self)
     SetActorLocation(self, Vector(p.X, p.Y, Base + 15.0 * Sin(GetGameTimeInSeconds() * 3.0)))
+    AddActorWorldRotation(self, Rotator(0.0, 90.0 * DeltaSeconds, 0.0))
   end
   event ActorBeginOverlap(Other)
     if Other == GetPlayerPawn(0)
@@ -72,32 +77,41 @@ class Lantern : Actor
     end
   end
 end
-class Wisp : Actor
-  defaults radius=40 collision=overlap tag=color:bfe8ff tag=solid
-  var Speed = 230.0
+class Wisp : Pawn
+  defaults capsule=40,60 collision=block walk=0,0 ai=true MaxWalkSpeed=330 model=/Engine/BasicShapes/Sphere modelscale=0.8 tag=color:bfe8ff
   var Sight = 900.0
   var Home = Vector(0.0, 0.0, 0.0)
-  var Angle = 0.0
+  var Chasing = false
   event BeginPlay
     Home = GetActorLocation(self)
+    SetTimerByFunctionName("Think", 0.25, true)
+    Wander()
+  end
+  function Wander()
+    let a = RandomFloatInRange(0.0, 6.28)
+    MoveToLocation(self, Home + Vector(350.0 * Cos(a), 350.0 * Sin(a), 0.0))
+  end
+  function Think()
+    let player = GetPlayerPawn(0)
+    let near = Distance(GetActorLocation(self), GetActorLocation(player)) < Sight
+    if near and not Chasing
+      Chasing = true
+      MoveToActor(self, player, 10.0)
+    elif Chasing and not near
+      Chasing = false
+      Wander()
+    end
+  end
+  event MoveCompleted(Result)
+    if not Chasing
+      Wander()
+    end
   end
   event Tick(DeltaSeconds)
-    let me = GetActorLocation(self)
-    let player = GetActorLocation(GetPlayerPawn(0))
-    let target = player
-    if Distance(me, player) > Sight
-      Angle += DeltaSeconds
-      target = Home + Vector(300.0 * Cos(Angle), 300.0 * Sin(Angle), 0.0)
-    end
-    let to = target - me
-    to.Z = 0.0
-    if VectorLength(to) > 1.0
-      SetActorLocation(self, me + Normal(to) * Speed * DeltaSeconds)
-    end
-  end
-  event ActorBeginOverlap(Other)
-    if Other == GetPlayerPawn(0)
+    if Distance(GetActorLocation(self), GetActorLocation(GetPlayerPawn(0))) < 110.0
+      Chasing = false
       GetActorOfClass("LanternGame").Caught()
+      Wander()
     end
   end
 end
@@ -107,5 +121,5 @@ spawn Lantern L2 loc=-1100,200,60
 spawn Lantern L3 loc=300,1300,60
 spawn Lantern L4 loc=1500,900,60
 spawn Lantern L5 loc=-400,-1100,60
-spawn Wisp W1 loc=600,300,70
-spawn Wisp W2 loc=-700,700,70
+spawn Wisp W1 loc=600,300,60.15
+spawn Wisp W2 loc=-700,700,60.15

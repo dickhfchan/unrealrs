@@ -64,6 +64,15 @@ One command per line; # starts a comment.
                            SetWidgetVisibility(name, bool) RemoveWidget(name)
                            SetTimerByFunctionName(name, seconds, looping)
                            ClearTimerByFunctionName(name)
+                           IsInputKeyDown(GetPlayerController(0), \"R\")
+                           RestartLevel() builds the level again from the start
+                         AI (an ai=true pawn, a navmesh): AIMoveTo(pawn, loc | actor
+                           [, acceptance]) MoveToLocation(pawn, loc[, acceptance])
+                           MoveToActor(pawn, actor[, acceptance]) (follows it)
+                           StopMovement(pawn) GetMoveStatus(pawn) (Idle, Moving)
+                           FindPathToLocationSynchronously(from, to) (points);
+                           a move's end raises event MoveCompleted(Result)
+                           (Success, Blocked, Aborted, Invalid)
                          a run-time error is logged as ScriptError <Class>.<Event>
     gamemode <Class> [pawn=<Class>] [delayedstart=true]
                          GameModeBase, or GameMode with match flow; delayedstart
@@ -86,7 +95,9 @@ One command per line; # starts a comment.
                          Unreal's importer reads it (OBJ: y flipped, cm; glTF: m
                          to cm, y up to z up) with its materials' colours; the
                          actor shows it instead of its collision shapes. With no
-                         other shape it is also the actor's static triangle mesh
+                         other shape it is also the actor's static triangle mesh.
+                         model=/Engine/BasicShapes/Cube|Sphere|Cylinder|Cone|Plane
+                         needs no file: 100 cm across, in the actor's colour
           [modelloc=x,y,z] [modelrot=p,y,r] [modelscale=s|x,y,z]   the model's
                          place on the actor, such as its feet on a capsule's base
           [collision=overlap|block|ignore]      default overlap
@@ -550,6 +561,32 @@ impl Session {
             out.push('\n');
         }
         out
+    }
+
+    /// If a script called `RestartLevel`, builds the level again: a new world,
+    /// set up by the commands `scene_script` keeps. Returns whether it did.
+    pub fn restart_if_asked(&mut self) -> bool {
+        if !self.world.restart_requested {
+            return false;
+        }
+        let lines = std::mem::take(&mut self.transcript);
+        // The models read before are kept: a play server reads no files once
+        // its scene is built.
+        let models = std::mem::take(&mut self.world.models);
+        let before = std::mem::take(&mut self.world.presentation);
+        self.net = None;
+        self.world = (self.make_world)();
+        self.world.models = models;
+        self.events_reported = 0;
+        self.gas.clear();
+        self.has_run = false;
+        for line in &lines {
+            // Each ran once without error; the record is rebuilt as they run.
+            let _ = self.exec_line(line);
+        }
+        self.world.presentation.continue_from(&before);
+        self.world.log("RestartLevel".to_string());
+        true
     }
 
     /// Whether a top-level command belongs in `scene_script`.
@@ -2014,6 +2051,7 @@ impl Session {
                 Some(net) => net.step(&mut self.world, dt),
                 None => self.world.tick(dt),
             }
+            self.restart_if_asked();
             crate::gas::report_changes(&mut self.world);
             if self.frame_log.is_some() {
                 let mut line = self.world.frame_json_since(self.events_logged);

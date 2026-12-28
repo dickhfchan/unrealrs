@@ -1104,6 +1104,8 @@ pub struct ScriptBehavior {
     class: Arc<ScriptClass>,
     vars: Vec<(String, BpValue)>,
     native: Box<dyn Behavior>,
+    /// The last finished AI move a `MoveCompleted` event was raised for.
+    move_seen: Option<u64>,
 }
 
 impl ScriptBehavior {
@@ -1113,6 +1115,7 @@ impl ScriptBehavior {
             class,
             vars,
             native,
+            move_seen: None,
         }
     }
 
@@ -1619,6 +1622,19 @@ impl Behavior for ScriptBehavior {
     }
     fn tick(&mut self, me: ActorId, world: &mut World, dt: f64) {
         self.native.tick(me, world, dt);
+        // `MoveCompleted(Result)`: an AI move ended (the AI MoveTo node's
+        // OnSuccess / OnFail, `OnMoveCompleted` of its controller).
+        if let Some((n, result)) = crate::ai::last_move(world, me) {
+            if self.move_seen != Some(n) {
+                self.move_seen = Some(n);
+                self.event(
+                    me,
+                    world,
+                    "MoveCompleted",
+                    vec![BpValue::Str(result.into())],
+                );
+            }
+        }
         self.event(me, world, "Tick", vec![BpValue::Float(dt)]);
     }
     fn end_play(&mut self, me: ActorId, world: &mut World, reason: EndPlayReason) {
@@ -2077,6 +2093,60 @@ pub fn call_builtin(
             m.add_impulse(v - m.velocity, true);
             BpValue::None
         }
+        // AI: the pawn needs ai=true and the world a navmesh to path over.
+        "aimoveto"
+        | "movetolocation"
+        | "movetoactor"
+        | "simplemovetolocation"
+        | "simplemovetoactor" => {
+            use crate::ai::{MoveGoal, MoveRequest};
+            let pawn = actor(world, 0)?;
+            // AIMoveTo(Pawn, Destination, TargetActor, Acceptance, StopOnOverlap);
+            // the others (Pawn, Goal[, Acceptance]).
+            let (goal, rest) = match (n.as_str(), arg(&a, 1, name)?) {
+                (_, BpValue::Actor(id)) => (MoveGoal::Actor(id), 2),
+                ("aimoveto", v) => match a.get(2) {
+                    Some(BpValue::Actor(id)) if world.is_valid(*id) => (MoveGoal::Actor(*id), 3),
+                    _ => (MoveGoal::Location(v.vector()?), 3),
+                },
+                (_, v) => (MoveGoal::Location(v.vector()?), 2),
+            };
+            let mut request = MoveRequest::new(goal);
+            request.log_request = false;
+            if !n.starts_with("simple") {
+                if let Some(r) = a.get(rest) {
+                    request.acceptance_radius = r.number()?;
+                }
+                if let Some(o) = a.get(rest + 1) {
+                    request.stop_on_overlap = o.truthy()?;
+                }
+            }
+            BpValue::Str(crate::ai::move_to(world, pawn, request)?.name().into())
+        }
+        // The `RestartLevel` console command: the level starts again, once
+        // this frame is done.
+        "restartlevel" => {
+            world.restart_requested = true;
+            BpValue::None
+        }
+        "stopmovement" => {
+            crate::ai::stop_movement(world, actor(world, 0)?);
+            BpValue::None
+        }
+        "getmovestatus" => {
+            let moving = crate::ai::is_moving(world, actor(world, 0)?);
+            BpValue::Str(if moving { "Moving" } else { "Idle" }.into())
+        }
+        // FindPathToLocationSynchronously(start, end): the path's points, empty
+        // if there is none.
+        "findpathtolocationsynchronously" | "findpath" => {
+            let (from, to) = (arg(&a, 0, name)?.vector()?, arg(&a, 1, name)?.vector()?);
+            let path = world.navmesh().and_then(|m| m.find_path(from, to, true));
+            BpValue::Array(
+                path.map(|p| p.points.into_iter().map(BpValue::Vector).collect())
+                    .unwrap_or_default(),
+            )
+        }
         "destroyactor" => {
             let id = actor(world, 0)?;
             world.destroy(id);
@@ -2179,6 +2249,22 @@ pub fn call_builtin(
                         .filter(|&p| world.is_valid(p))
                 }))
             }
+        }
+        // IsInputKeyDown(PlayerController, Key): Key an EKeys name (W, R,
+        // SpaceBar, LeftMouseButton, ...).
+        "isinputkeydown" => {
+            let pc = actor(world, 0)?;
+            let key = arg(&a, 1, name)?;
+            let key = key.string()?;
+            let pc = world
+                .behavior::<crate::PlayerController>(pc)
+                .ok_or_else(|| {
+                    format!(
+                        "IsInputKeyDown: {} is not a player controller",
+                        world.actor_name(pc)
+                    )
+                })?;
+            BpValue::Bool(pc.input.is_down(key))
         }
         "getactorofclass" => {
             let class = arg(&a, 0, name)?;

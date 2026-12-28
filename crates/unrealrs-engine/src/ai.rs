@@ -509,6 +509,31 @@ pub fn move_to(
     Ok(MoveRequestResult::RequestSuccessful)
 }
 
+/// The last move a pawn finished, as (its request number, `EPathFollowingResult`
+/// name): a script's `MoveCompleted` event is raised from it.
+pub fn last_move(world: &World, pawn: ActorId) -> Option<(u64, &'static str)> {
+    let ai = world.component::<AIControllerComponent>(pawn)?;
+    ai.last_finished.map(|(n, r)| (n, result_name(r)))
+}
+
+/// Whether a pawn's AI controller is following a path (`GetMoveStatus`).
+pub fn is_moving(world: &World, pawn: ActorId) -> bool {
+    world
+        .component::<AIControllerComponent>(pawn)
+        .is_some_and(AIControllerComponent::is_moving)
+}
+
+impl MoveRequestResult {
+    /// `EPathFollowingRequestResult`'s name.
+    pub fn name(self) -> &'static str {
+        match self {
+            MoveRequestResult::Failed => "Failed",
+            MoveRequestResult::AlreadyAtGoal => "AlreadyAtGoal",
+            MoveRequestResult::RequestSuccessful => "RequestSuccessful",
+        }
+    }
+}
+
 /// `StopMovement`: ends the move under way as `Aborted` and stops the pawn dead.
 pub fn stop_movement(world: &mut World, pawn: ActorId) {
     if world

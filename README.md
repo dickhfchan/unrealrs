@@ -105,8 +105,12 @@ unrealrs mcp              # save/load disabled
 unrealrs mcp --allow-fs   # scripts may read and write scene files
 ```
 
-Newline-delimited JSON-RPC 2.0 on stdio, with four tools: `exec` (run script commands; the world persists
-between calls), `inspect` (world state as JSON), `screenshot` and `reset`.
+Newline-delimited JSON-RPC 2.0 on stdio, with five tools: `exec` (run script commands; the world persists
+between calls), `inspect` (world state as JSON), `screenshot`, `play` and `reset`.
+
+`play` serves the game the session built, for a person to play in a browser: the play server runs the
+scene script `savescene` would write, on a free port (or `port`), and the tool returns its URL. Calling it
+again serves the session's current game in its place; `stop=true` ends it.
 
 `screenshot` lets an agent see what it has built. It returns a PNG of the world, drawn in Rust as the play page
 draws it, together with the frame number, the view and the HUD text. Arguments: `width` and `height`
@@ -119,15 +123,24 @@ session as a scene script for `unrealrs play`. It keeps every command that ran w
 blocks included, but leaves out those that only look (`dump`, `trace`, `view`, `model`, ...), every `run`,
 and, after the first `run`, those that play rather than build (`input`, `press`, `impulse`, `damage`,
 `moveto`, ...), so the file starts the game from the beginning and not from where the playtest left it.
-`examples/lanterns.ues` was written this way. An agent built it through the four tools alone: a village of
-imported models, five lanterns to collect, two wisps that chase the player, a clock, widgets and sounds.
-`crates/unrealrs-engine/tests/agent_game.rs` plays it through to a win.
+`examples/lanterns.ues` was written this way. An agent built it through the MCP tools alone: a village of
+imported models, five lanterns to collect, two wisps that wander and chase the player over the navmesh,
+round the trees and the house, a clock, widgets, sounds, and R to play again when it ends.
+`crates/unrealrs-engine/tests/agent_game.rs` plays it through to a win, a loss, a catch and a restart.
 
 Building it showed what an agent was missing, and the gaps are closed:
 - the `exec` tool's help now lists the Blueprint functions and expressions, since an agent cannot read the
   Rust source;
 - `dump` and `inspect` count a model's triangle mesh (`"44 triangles"`) instead of listing every corner;
-- `tag=solid` draws an overlap shape opaque, for pickups, where a trigger stays translucent.
+- `tag=solid` draws an overlap shape opaque, for pickups, where a trigger stays translucent;
+- Blueprint AI moves: `AIMoveTo`, `MoveToLocation`, `MoveToActor` (which follows a moving actor),
+  `StopMovement`, `GetMoveStatus` and `FindPathToLocationSynchronously`, with a `MoveCompleted(Result)`
+  event when a move ends, so script pawns find their way over the navmesh;
+- `RestartLevel()` builds the level again from the start (the session's `savescene` record), in a session
+  and in the play server, and `IsInputKeyDown(GetPlayerController(0), "R")` lets a game offer it;
+- `model=/Engine/BasicShapes/Cube` (or `Sphere`, `Cylinder`, `Cone`, `Plane`) shows one of the engine's
+  basic shapes, 100 cm across, in the actor's colour, with no file to write;
+- the `play` tool above, so an agent can hand its game to a person.
 
 ## What exists
 

@@ -232,6 +232,14 @@ pub struct Presentation {
 }
 
 impl Presentation {
+    /// Carries on numbering from `before`, the presentation of a world this one
+    /// replaces (a restarted level), so a viewer that has heard `before`'s
+    /// sounds hears this one's, and fetches its sound definitions again.
+    pub fn continue_from(&mut self, before: &Presentation) {
+        self.next_seq = self.next_seq.max(before.next_seq);
+        self.sounds_version = self.sounds_version.max(before.sounds_version + 1);
+    }
+
     /// How many played sounds are kept for viewers to catch up on.
     pub const KEPT: usize = 64;
 

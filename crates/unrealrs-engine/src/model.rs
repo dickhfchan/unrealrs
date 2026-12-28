@@ -45,6 +45,9 @@ pub struct Material {
     pub texture: Option<Arc<Texture>>,
 }
 
+/// Where the engine's basic shapes are, as `model=` names them.
+pub const BASIC_SHAPES: &str = "/Engine/BasicShapes/";
+
 /// One triangle mesh, in cm and Unreal's axes, with a material per triangle.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
@@ -70,6 +73,11 @@ impl Model {
     /// Reads `file` by its extension (`.obj`, `.gltf` or `.glb`); `read` reads
     /// it and the files it names, relative to its folder.
     pub fn load(file: &str, read: &ReadFile) -> Result<Model, String> {
+        if let Some(shape) = file.strip_prefix(BASIC_SHAPES) {
+            return Model::basic_shape(shape).ok_or_else(|| {
+                format!("{file}: no such basic shape (Cube, Sphere, Cylinder, Cone, Plane)")
+            });
+        }
         let bytes = read(file)?;
         let dir = match file.rfind(['/', '\\']) {
             Some(i) => &file[..=i],
@@ -349,6 +357,120 @@ impl Model {
         let json = json.ok_or("glb: no JSON chunk")?;
         let text = std::str::from_utf8(json).map_err(|_| "glb: JSON chunk not UTF-8")?;
         Model::from_gltf(text, bin, read)
+    }
+
+    /// One of the engine's basic shapes (`/Engine/BasicShapes/<name>`), 100 cm
+    /// across and centred on its origin: `Cube`, `Sphere` (radius 50),
+    /// `Cylinder` and `Cone` (radius 50, 100 tall, the cone's tip up) and
+    /// `Plane` (100 by 100, facing up). They have no material, so they show
+    /// the actor's colour (`tag=color:rrggbb`).
+    pub fn basic_shape(name: &str) -> Option<Model> {
+        const SIDES: usize = 16;
+        let ring = |z: f64, r: f64| -> Vec<Vector> {
+            (0..SIDES)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * i as f64 / SIDES as f64;
+                    Vector::new(r * a.cos(), r * a.sin(), z)
+                })
+                .collect()
+        };
+        let mut points: Vec<Vector> = Vec::new();
+        let mut quads: Vec<Vec<usize>> = Vec::new();
+        let add = |points: &mut Vec<Vector>, p: &[Vector]| -> Vec<usize> {
+            let first = points.len();
+            points.extend_from_slice(p);
+            (first..points.len()).collect()
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "cube" => {
+                for i in 0..8 {
+                    let c = |bit: usize| if i & bit == 0 { -50.0 } else { 50.0 };
+                    points.push(Vector::new(c(1), c(2), c(4)));
+                }
+                for f in [
+                    [0, 1, 3, 2],
+                    [4, 5, 7, 6],
+                    [0, 1, 5, 4],
+                    [2, 3, 7, 6],
+                    [0, 2, 6, 4],
+                    [1, 3, 7, 5],
+                ] {
+                    quads.push(f.to_vec());
+                }
+            }
+            "plane" => {
+                let p = [(-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (-50.0, 50.0)];
+                let corners: Vec<Vector> = p.iter().map(|&(x, y)| Vector::new(x, y, 0.0)).collect();
+                quads.push(add(&mut points, &corners));
+            }
+            "cylinder" | "cone" => {
+                let top_r = if name.eq_ignore_ascii_case("cone") {
+                    0.0
+                } else {
+                    50.0
+                };
+                let bottom = add(&mut points, &ring(-50.0, 50.0));
+                quads.push(bottom.clone());
+                if top_r > 0.0 {
+                    let top = add(&mut points, &ring(50.0, top_r));
+                    quads.push(top.clone());
+                    for i in 0..SIDES {
+                        let j = (i + 1) % SIDES;
+                        quads.push(vec![bottom[i], bottom[j], top[j], top[i]]);
+                    }
+                } else {
+                    let tip = add(&mut points, &[Vector::new(0.0, 0.0, 50.0)])[0];
+                    for i in 0..SIDES {
+                        quads.push(vec![bottom[i], bottom[(i + 1) % SIDES], tip]);
+                    }
+                }
+            }
+            "sphere" => {
+                const RINGS: usize = 8;
+                let south = add(&mut points, &[Vector::new(0.0, 0.0, -50.0)])[0];
+                let rings: Vec<Vec<usize>> = (1..RINGS)
+                    .map(|k| {
+                        let a = std::f64::consts::PI * (k as f64 / RINGS as f64 - 0.5);
+                        add(&mut points, &ring(50.0 * a.sin(), 50.0 * a.cos()))
+                    })
+                    .collect();
+                let north = add(&mut points, &[Vector::new(0.0, 0.0, 50.0)])[0];
+                for i in 0..SIDES {
+                    let j = (i + 1) % SIDES;
+                    quads.push(vec![south, rings[0][i], rings[0][j]]);
+                    quads.push(vec![north, rings[RINGS - 2][i], rings[RINGS - 2][j]]);
+                    for r in rings.windows(2) {
+                        quads.push(vec![r[0][i], r[0][j], r[1][j], r[1][i]]);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        let mut model = Model {
+            points,
+            ..Model::default()
+        };
+        for face in quads {
+            for k in 1..face.len() - 1 {
+                let [a, mut b, mut c] = [face[0], face[k], face[k + 1]];
+                let (pa, pb, pc) = (model.points[a], model.points[b], model.points[c]);
+                // Wound so the face normal points out (up, for the plane).
+                let out = if name.eq_ignore_ascii_case("plane") {
+                    Vector::new(0.0, 0.0, 1.0)
+                } else {
+                    (pa + pb + pc) * (1.0 / 3.0)
+                };
+                if face_normal(pa, pb, pc).dot(out) < 0.0 {
+                    std::mem::swap(&mut b, &mut c);
+                }
+                let n = face_normal(model.points[a], model.points[b], model.points[c]);
+                model.triangles.push([a, b, c]);
+                model.normals.push([n; 3]);
+                model.uvs.push([[0.0; 2]; 3]);
+                model.triangle_material.push(None);
+            }
+        }
+        model.finish().ok()
     }
 
     /// Checks a model read from a file and works out its face colours.

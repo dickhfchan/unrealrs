@@ -398,6 +398,9 @@ pub struct World {
     /// Text game code shows the player (the stand-in for an `AHUD`'s text):
     /// listed in the frame JSON as `"hud"` when not empty.
     pub hud: String,
+    /// `RestartLevel` was called: the session builds the level again from the
+    /// start (see `Session::restart_if_asked`).
+    pub restart_requested: bool,
     /// Sounds played and on-screen widgets (see `crate::presentation`).
     pub presentation: crate::presentation::Presentation,
     /// Models read so far, by file name (see `crate::model`).
@@ -456,6 +459,7 @@ impl World {
             navigation: None,
             input_assets: crate::input::InputAssets::default(),
             hud: String::new(),
+            restart_requested: false,
             presentation: crate::presentation::Presentation::default(),
             models: crate::model::ModelCache::new(),
             nav_defs: crate::nav_areas::NavDefinitions::default(),

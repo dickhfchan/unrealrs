@@ -10,6 +10,12 @@ use unrealrs_engine::World;
 
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
 
+thread_local! {
+    /// The game the `play` tool serves, if it is running.
+    static PLAYING: std::cell::RefCell<Option<crate::play::Server>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub fn serve(allow_fs: bool, make_world: fn() -> World) -> ExitCode {
     let mut session = Session::new(make_world);
     session.allow_fs = allow_fs;
@@ -148,6 +154,28 @@ fn tools() -> Json {
                             "description",
                             Json::str("server (the default) or client<N>"),
                         ),
+                    ]),
+                ),
+            ],
+            &[],
+        ),
+        tool(
+            "play",
+            "Serve the game this session built for a person to play in a browser: the \
+             scene script savescene would write (the world as built, before any playtest), \
+             run by the play server as `unrealrs play` runs a file. Returns the URL. \
+             Calling it again replaces the game with the session's current one; stop=true \
+             ends it.",
+            vec![
+                (
+                    "port",
+                    number_arg("the port on 127.0.0.1 (default: any free one)"),
+                ),
+                (
+                    "stop",
+                    Json::obj(vec![
+                        ("type", Json::str("boolean")),
+                        ("description", Json::str("stop the game being served")),
                     ]),
                 ),
             ],
@@ -308,6 +336,43 @@ fn call_tool(session: &mut Session, params: Option<&Json>) -> Result<Json, Strin
             Ok(result) => Ok(result),
             Err(e) => Ok(text_result(e, true)),
         },
+        "play" => {
+            let stop = arguments
+                .and_then(|a| a.get("stop"))
+                .is_some_and(|v| matches!(v, Json::Bool(true)));
+            let port = match arguments.and_then(|a| a.get("port")).and_then(Json::as_f64) {
+                Some(p) if (0.0..=65535.0).contains(&p) && p.fract() == 0.0 => p as u16,
+                Some(p) => return Ok(text_result(format!("port: not a port number: {p}"), true)),
+                None => 0,
+            };
+            if let Some(old) = PLAYING.with(|p| p.borrow_mut().take()) {
+                old.stop();
+            }
+            if stop {
+                return Ok(text_result("The game is stopped".to_string(), false));
+            }
+            let script = session.scene_script();
+            match crate::play::start(
+                &script,
+                session.base_dir.clone(),
+                session.allow_fs,
+                port,
+                session.world_factory(),
+            ) {
+                Ok(server) => {
+                    let text = format!(
+                        "Playing at http://{}/ ({} lines of scene script). Open it in a \
+                         browser: WASD or the arrows move, the mouse looks (click to capture \
+                         it), space jumps.",
+                        server.address,
+                        script.lines().filter(|l| !l.starts_with('#')).count()
+                    );
+                    PLAYING.with(|p| *p.borrow_mut() = Some(server));
+                    Ok(text_result(text, false))
+                }
+                Err(e) => Ok(text_result(format!("play: {e}"), true)),
+            }
+        }
         "reset" => {
             let allow_fs = session.allow_fs;
             *session = Session::new(session.world_factory());
@@ -407,7 +472,56 @@ mod tests {
             .iter()
             .filter_map(|t| t.get("name")?.as_str())
             .collect();
-        assert_eq!(names, ["exec", "inspect", "screenshot", "reset"]);
+        assert_eq!(names, ["exec", "inspect", "screenshot", "play", "reset"]);
+    }
+
+    #[test]
+    fn play_serves_the_game_the_session_built() {
+        use std::io::{Read, Write};
+        let mut s = Session::new(World::new);
+        s.allow_fs = false;
+        call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exec","arguments":{"script":"spawn Actor Floor box=500,500,10 collision=block\nspawn Pawn P loc=0,0,100 capsule=34,88 collision=block walk=0,0 player=true\nrun 30\nimpulse P 0,0,500"}}}"#,
+        );
+        let reply = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"play","arguments":{}}}"#,
+        );
+        let (text, is_error) = tool_text(&reply);
+        assert!(!is_error, "{text}");
+        let address = text
+            .strip_prefix("Playing at http://")
+            .and_then(|t| t.split('/').next())
+            .unwrap()
+            .to_string();
+        assert!(text.contains("(2 lines of scene script)"), "{text}");
+        let get = |path: &str| {
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            let mut body = String::new();
+            stream.read_to_string(&mut body).unwrap();
+            body
+        };
+        let frame = get("/frame");
+        assert!(frame.starts_with("HTTP/1.1 200"), "{frame}");
+        assert!(
+            frame.contains("\"actor\":\"P\"") || frame.contains("\"P\""),
+            "{frame}"
+        );
+        let reply = call(
+            &mut s,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"play","arguments":{"stop":true}}}"#,
+        );
+        assert_eq!(tool_text(&reply), ("The game is stopped", false));
+        assert!(
+            std::net::TcpStream::connect(&address).is_err(),
+            "the port is closed"
+        );
     }
 
     #[test]

@@ -65,13 +65,25 @@ impl Game {
     /// (a `player=true` pawn's, or the one a game mode logs in) gets the
     /// default input mappings unless the scene gave it some.
     /// Files the scene names (`mesh=`) are found in `base_dir`.
+    #[cfg(test)]
     pub fn new(
         source: &str,
         make_world: fn() -> World,
         base_dir: Option<std::path::PathBuf>,
     ) -> Result<Self, String> {
+        Self::with_access(source, make_world, base_dir, true)
+    }
+
+    /// [`Game::new`], reading files only if `allow_fs`.
+    pub fn with_access(
+        source: &str,
+        make_world: fn() -> World,
+        base_dir: Option<std::path::PathBuf>,
+        allow_fs: bool,
+    ) -> Result<Self, String> {
         let mut session = Session::new(make_world);
         session.base_dir = base_dir;
+        session.allow_fs = allow_fs;
         let (output, error) = session.run_script(source);
         if let Some(e) = error {
             return Err(e);
@@ -103,6 +115,7 @@ impl Game {
     /// Runs one fixed step.
     pub fn step(&mut self, dt: f64) {
         self.session.world.tick(dt);
+        self.session.restart_if_asked();
         let lines = self.session.drain_events();
         self.log
             .extend(lines.into_iter().filter(|l| worth_showing(l)));
@@ -295,45 +308,106 @@ pub fn serve(path: &str, port: u16, make_world: fn() -> World) -> ExitCode {
         }
     };
     let base_dir = std::path::Path::new(path).parent().map(|d| d.to_path_buf());
-    let mut game = match Game::new(&source, make_world, base_dir) {
-        Ok(g) => g,
+    match start(&source, base_dir, true, port, make_world) {
+        Ok(server) => {
+            println!(
+                "unrealrs play: {path} at http://{}/  (Ctrl-C to stop)",
+                server.address
+            );
+            let _ = server.game.join();
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             eprintln!("error: {path}: {e}");
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
-    };
-    let listener = match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("error: cannot listen on 127.0.0.1:{port}: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
+    }
+}
+
+/// A play server running in the background.
+pub struct Server {
+    /// `127.0.0.1:<port>`.
+    pub address: String,
+    shared: Arc<Shared>,
+    game: thread::JoinHandle<()>,
+}
+
+impl Server {
+    /// Stops the game and closes the port.
+    pub fn stop(self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        // Wake the listener so it sees the stop.
+        let _ = TcpStream::connect(&self.address);
+        let _ = self.game.join();
+    }
+}
+
+/// Builds the game from a scene script and serves it on `port` (0 for any free
+/// one), on threads of its own. Files the scene names are read from
+/// `base_dir`, if `allow_fs`.
+pub fn start(
+    source: &str,
+    base_dir: Option<std::path::PathBuf>,
+    allow_fs: bool,
+    port: u16,
+    make_world: fn() -> World,
+) -> Result<Server, String> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
     let address = listener
         .local_addr()
         .map_or(format!("127.0.0.1:{port}"), |a| a.to_string());
-    println!("unrealrs play: {path} at http://{address}/  (Ctrl-C to stop)");
     let shared = Arc::new(Shared::new());
     let (sender, commands) = mpsc::channel();
+    // A world stays on one thread: the game is built on the thread it plays on.
+    let (built, ready) = mpsc::channel();
+    let game_shared = Arc::clone(&shared);
+    let source = source.to_string();
+    let game = thread::spawn(move || {
+        let shared = game_shared;
+        let mut game = match Game::with_access(&source, make_world, base_dir, allow_fs) {
+            Ok(g) => {
+                let _ = built.send(Ok(()));
+                g
+            }
+            Err(e) => {
+                let _ = built.send(Err(e));
+                return;
+            }
+        };
+        let mut clock = FixedStepClock::new(1.0 / 60.0, 5);
+        clock.accumulate_now();
+        while !shared.stop.load(Ordering::SeqCst) {
+            game.pump(&mut clock, &commands, &shared);
+            let wait = clock.until_next_step();
+            thread::sleep(wait.clamp(Duration::from_millis(1), Duration::from_millis(17)));
+        }
+    });
+    if let Err(e) = ready
+        .recv()
+        .unwrap_or_else(|_| Err("the game stopped".into()))
+    {
+        let _ = game.join();
+        return Err(e);
+    }
     {
         let shared = Arc::clone(&shared);
         thread::spawn(move || accept(listener, &shared, &sender));
     }
-    // The world plays on this thread.
-    let mut clock = FixedStepClock::new(1.0 / 60.0, 5);
-    clock.accumulate_now();
-    while !shared.stop.load(Ordering::SeqCst) {
-        game.pump(&mut clock, &commands, &shared);
-        let wait = clock.until_next_step();
-        thread::sleep(wait.clamp(Duration::from_millis(1), Duration::from_millis(17)));
-    }
-    ExitCode::SUCCESS
+    Ok(Server {
+        address,
+        shared,
+        game,
+    })
 }
 
 /// Serves each connection on its own thread.
 fn accept(listener: TcpListener, shared: &Arc<Shared>, commands: &Sender<Command>) {
     let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
+        if shared.stop.load(Ordering::SeqCst) {
+            return;
+        }
         let Ok(mut stream) = stream else { continue };
         if open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
             let _ = respond(
