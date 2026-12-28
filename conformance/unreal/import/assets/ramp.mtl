@@ -1,0 +1,5 @@
+# Two materials for ramp.obj
+newmtl Red
+Kd 0.8 0.1 0.1
+newmtl Blue
+Kd 0.1 0.2 0.9

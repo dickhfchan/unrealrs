@@ -621,9 +621,11 @@ hud hello
             ("collector.ues", 40, "press W"),
             ("arena.ues", 90, "press D"),
             ("collector_bp.ues", 200, "press A"),
+            ("garden.ues", 60, "press W"),
         ] {
             let text = std::fs::read_to_string(format!("{examples}{scene}")).unwrap();
-            let mut game = Game::new(&text, crate::make_world, None).unwrap();
+            let base = Some(std::path::PathBuf::from(examples));
+            let mut game = Game::new(&text, crate::make_world, base).unwrap();
             game.input(input).unwrap();
             for _ in 0..frames {
                 game.step(1.0 / 60.0);

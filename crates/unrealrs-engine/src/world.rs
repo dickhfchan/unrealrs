@@ -400,6 +400,8 @@ pub struct World {
     pub hud: String,
     /// Sounds played and on-screen widgets (see `crate::presentation`).
     pub presentation: crate::presentation::Presentation,
+    /// Models read so far, by file name (see `crate::model`).
+    pub models: crate::model::ModelCache,
     /// Navigation area classes and query filters (`navarea`, `navfilter`).
     pub(crate) nav_defs: crate::nav_areas::NavDefinitions,
     /// The valid gameplay tags (`UGameplayTagsManager`).
@@ -455,6 +457,7 @@ impl World {
             input_assets: crate::input::InputAssets::default(),
             hud: String::new(),
             presentation: crate::presentation::Presentation::default(),
+            models: crate::model::ModelCache::new(),
             nav_defs: crate::nav_areas::NavDefinitions::default(),
             gameplay_tag_registry: GameplayTagRegistry::default(),
             ai: crate::bt::AILibrary::default(),

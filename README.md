@@ -492,6 +492,34 @@ never change the world; the play page plays the sounds with Web Audio and lays o
 `examples/collector_bp.ues` plays sounds when you collect a coin, a turret fires, a bolt hits you or the
 game ends. It also shows a time bar and an end message.
 
+### Models
+
+A scene can show models from files: Wavefront OBJ with its MTL materials, and glTF 2.0 as `.gltf`
+(with data URIs or `.bin` files) or `.glb`. `model=<file>` on `spawn` reads one relative to the
+script's folder, the way Unreal's own importer (Interchange, default settings) reads it. The test
+`crates/unrealrs-engine/tests/models.rs` checks this against what UE 5.8.4 imported from the same files.
+
+- **OBJ:** a point `x y z` lands at `(x, -y, z)` in cm. Polygons are ear-clipped as Unreal cuts
+  them, concave ones included.
+- **glTF:** metres become cm and y-up becomes z-up: `(x, y, z)` lands at `(100x, 100z, 100y)`.
+  Every node's transform is baked in, and all the scene's meshes are combined into one model.
+- **Colours:** each triangle takes its material's colour, from an MTL's `Kd` or a glTF
+  `baseColorFactor`.
+- **An actor with a model draws the model, not its collision shapes.** Unreal hides collision in
+  game the same way. `modelloc=`, `modelrot=` and `modelscale=` place the model on the actor, such
+  as a character's feet at its capsule's base: `spawn Pawn Hero capsule=34,88 ... model=hero.glb
+  modelloc=0,0,-88`.
+- **An actor with no other shape** also collides with the model's triangles, as a static triangle
+  mesh (Unreal's "complex as simple"), so it cannot move. A moving actor needs a shape of its own
+  (`radius=`, `box=`, `capsule=`) beside its model.
+- `model <file>` prints a model's triangle count, bounds and materials, so an agent can size and
+  place it.
+- A Blueprint class may name a model in its `defaults`. The model is read when the class is
+  defined, so `SpawnActor` needs no file access. `save` and `load` keep models, by file name.
+
+Textures, normals, UVs, skinned meshes and animation are not read. `examples/garden.ues` is a scene
+built this way, with a GLB hero, OBJ trees and glTF crates (`examples/models/`).
+
 ### Game logic in Rust
 
 Implement `Behavior` (the overridable actor events) and register it as a class. The `properties!` macro
@@ -585,8 +613,9 @@ not "a drop-in replacement for Unreal".
   materials, and a body touching one uses the deepest triangle's contacts merged with those
   of triangles along the same normal, solved round their outline as UE 5.8.4 solves a
   triangle's; a box landing across the seam of two triangles tilts differently from UE 5.8.4
-  (open difference 12 in `conformance/unreal/README.md`). OBJ files give positions and
-  faces only (no groups, materials, or axis or unit conversion).
+  (open difference 12 in `conformance/unreal/README.md`). `mesh=` reads an OBJ's positions
+  and faces as written (no materials, or axis or unit conversion); `model=` reads it as Unreal
+  imports it (see "Models").
 - Bounces use one restitution and one friction factor; a sliding projectile does not roll or turn.
   Rolling off a slope's side edge differs from UE 5.8.4 after the first few frames, and with
   `MinFrictionFraction` a slide on a slope brakes every frame where Unreal brakes in only some

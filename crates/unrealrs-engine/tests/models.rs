@@ -1,0 +1,267 @@
+//! Model import against Unreal's: every file in `conformance/unreal/import/assets`,
+//! read by unrealrs, against what UE 5.8.4's importers made of it
+//! (`conformance/unreal/import/recordings/imports.jsonl`, written by
+//! `conformance/unreal/import/import.sh`): the same triangles, corner order
+//! included, in the same places, with the same materials and colours.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use unrealrs_core::Json;
+use unrealrs_engine::model::Model;
+
+fn import_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/unreal/import")
+}
+
+/// A triangle as text, its corners rounded to 1e-3 cm and rotated to start at
+/// the smallest, so the same triangle with the same winding reads the same.
+fn canonical(tri: [[f64; 3]; 3]) -> String {
+    let corner = |c: [f64; 3]| {
+        let r = |x: f64| {
+            let v = (x * 1000.0).round() / 1000.0;
+            if v == 0.0 {
+                0.0
+            } else {
+                v
+            }
+        };
+        format!("{:.3},{:.3},{:.3}", r(c[0]), r(c[1]), r(c[2]))
+    };
+    let c: Vec<String> = tri.iter().map(|&p| corner(p)).collect();
+    let start = (0..3).min_by_key(|&i| c[i].clone()).unwrap_or(0);
+    (0..3)
+        .map(|k| c[(start + k) % 3].clone())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn numbers(j: &Json) -> Vec<f64> {
+    j.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(Json::as_f64)
+        .collect()
+}
+
+#[test]
+fn models_import_as_unreal_imports_them() {
+    let dir = import_dir();
+    let text = std::fs::read_to_string(dir.join("recordings/imports.jsonl"))
+        .expect("the import recording");
+    // Per file: material name -> sorted triangles; and material name -> colour.
+    let mut unreal: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    let mut colours: BTreeMap<(String, String), [f64; 3]> = BTreeMap::new();
+    for line in text.lines() {
+        let rec = Json::parse(line).expect("a JSON line");
+        let file = rec.get("file").and_then(Json::as_str).unwrap().to_string();
+        match rec.get("class").and_then(Json::as_str) {
+            Some("StaticMesh") => {
+                let slots: Vec<String> = rec
+                    .get("materials")
+                    .and_then(Json::as_array)
+                    .unwrap()
+                    .iter()
+                    .map(|m| m.as_str().unwrap().to_string())
+                    .collect();
+                let sections = rec.get("sections").and_then(Json::as_array).unwrap();
+                for (slot, section) in slots.iter().zip(sections) {
+                    let entry = unreal
+                        .entry(file.clone())
+                        .or_default()
+                        .entry(slot.clone())
+                        .or_default();
+                    for tri in section.as_array().unwrap() {
+                        let c: Vec<Vec<f64>> =
+                            tri.as_array().unwrap().iter().map(numbers).collect();
+                        entry.push(canonical([
+                            [c[0][0], c[0][1], c[0][2]],
+                            [c[1][0], c[1][1], c[1][2]],
+                            [c[2][0], c[2][1], c[2][2]],
+                        ]));
+                    }
+                }
+            }
+            Some("MaterialInstanceConstant") => {
+                let name = rec
+                    .get("asset")
+                    .and_then(Json::as_str)
+                    .unwrap()
+                    .rsplit('.')
+                    .next()
+                    .unwrap()
+                    .to_string();
+                let vectors = rec.get("vectors").unwrap();
+                let colour = ["DiffuseColor", "BaseColorFactor"]
+                    .iter()
+                    .find_map(|k| vectors.get(k))
+                    .map_or(vec![1.0, 1.0, 1.0], numbers);
+                colours.insert((file, name), [colour[0], colour[1], colour[2]]);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(unreal.len(), 6, "six files were recorded");
+    for (file, slots) in &unreal {
+        let assets = dir.join("assets");
+        let read =
+            |name: &str| std::fs::read(assets.join(name)).map_err(|e| format!("{name}: {e}"));
+        let model = Model::load(file, &read).unwrap_or_else(|e| panic!("{e}"));
+        let mut ours: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (i, tri) in model.triangles.iter().enumerate() {
+            // Unreal names a triangle with no material WorldGridMaterial (OBJ)
+            // or -1 (glTF).
+            let slot = match model.triangle_material[i] {
+                Some(m) => model.materials[m].name.clone(),
+                None if file.ends_with(".obj") => "WorldGridMaterial".into(),
+                None => "-1".into(),
+            };
+            let p = |k: usize| {
+                let v = model.points[tri[k]];
+                [v.x, v.y, v.z]
+            };
+            ours.entry(slot)
+                .or_default()
+                .push(canonical([p(0), p(1), p(2)]));
+        }
+        let mut theirs = slots.clone();
+        for list in theirs.values_mut().chain(ours.values_mut()) {
+            list.sort();
+        }
+        assert_eq!(ours, theirs, "{file}: triangles by material");
+        for m in &model.materials {
+            let want = colours
+                .get(&(file.clone(), m.name.clone()))
+                .unwrap_or_else(|| panic!("{file}: Unreal made no material {}", m.name));
+            for k in 0..3 {
+                assert!(
+                    (m.colour[k] - want[k]).abs() < 1e-6,
+                    "{file}: {} colour {:?}, Unreal {:?}",
+                    m.name,
+                    m.colour,
+                    want
+                );
+            }
+        }
+    }
+}
+
+mod scenes {
+    use unrealrs_engine::render::{draw_list, DrawGeometry};
+    use unrealrs_engine::script::Session;
+    use unrealrs_engine::World;
+
+    fn examples() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
+    }
+
+    fn run(script: &str) -> Result<Session, String> {
+        let mut s = Session::new(World::new);
+        s.base_dir = Some(examples());
+        match s.run_script(script) {
+            (_, Some(e)) => Err(e),
+            (_, None) => Ok(s),
+        }
+    }
+
+    fn models(s: &Session) -> Vec<(String, usize)> {
+        draw_list(&s.world)
+            .into_iter()
+            .filter_map(|d| match d.geometry {
+                DrawGeometry::Model { faces, .. } => Some((d.actor, faces.len())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_model_is_a_static_mesh_that_blocks_and_is_drawn_in_colour() {
+        let s = run(
+            "spawn Actor Floor box=1000,1000,10 loc=0,0,-10 collision=block
+spawn Actor Tree model=models/tree.obj loc=300,0,0 collision=block
+spawn Pawn Hero capsule=34,88 collision=block walk=1,0 loc=0,0,90
+run 120",
+        )
+        .unwrap();
+        let hero = s.world.find_actor("Hero").unwrap();
+        let x = s.world.location(hero).x;
+        // The lower cone of leaves (radius 90, from 90 cm up) stops the
+        // capsule (radius 34, 178 cm tall) before the trunk would: 300 - 90 - 34.
+        assert!((170.0..180.0).contains(&x), "{x}");
+        let drawn = draw_list(&s.world);
+        let tree: Vec<_> = drawn.iter().filter(|d| d.actor == "Tree").collect();
+        assert_eq!(tree.len(), 1, "drawn once, as the model");
+        let DrawGeometry::Model { colours, .. } = &tree[0].geometry else {
+            panic!("not a model: {:?}", tree[0].geometry);
+        };
+        assert!(colours.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_moving_actor_shows_its_model_instead_of_its_capsule() {
+        let s = run("spawn Actor Floor box=1000,1000,10 loc=0,0,-10 collision=block
+spawn Pawn Hero capsule=34,88 collision=block walk=1,0 loc=0,0,90 model=models/hero.glb modelloc=0,0,-88
+run 30")
+        .unwrap();
+        assert_eq!(models(&s), vec![("Hero".to_string(), 84)]);
+        let hero = draw_list(&s.world)
+            .into_iter()
+            .find(|d| d.actor == "Hero")
+            .unwrap();
+        let loc = s.world.location(s.world.find_actor("Hero").unwrap());
+        assert!(loc.x > 10.0);
+        // Its feet at the capsule's base.
+        assert!((hero.centre.z - (loc.z - 88.0)).abs() < 1e-9);
+        assert!((hero.centre.x - loc.x).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_class_default_model_is_read_when_the_class_is_defined() {
+        let s = run("class Crate : Actor
+  defaults box=50,50,50 model=models/crate.gltf collision=block
+end
+class Spawner : Actor
+  event BeginPlay
+    SpawnActor(\"Crate\", Vector(0, 0, 50))
+  end
+end
+spawn Spawner S
+run 1")
+        .unwrap();
+        let shown = models(&s);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].1, 24);
+    }
+
+    #[test]
+    fn save_and_load_keep_a_model() {
+        let dir = std::env::temp_dir().join(format!("unrealrs_models_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("scene.json");
+        let file = file.to_str().unwrap();
+        run(&format!(
+            "spawn Actor Crate box=50,50,50 model=models/crate.gltf modelrot=0,30,0 collision=block
+save {file}"
+        ))
+        .unwrap();
+        let s = run(&format!("load {file}")).unwrap();
+        assert_eq!(models(&s), vec![("Crate".to_string(), 24)]);
+        let crate_ = draw_list(&s.world)
+            .into_iter()
+            .find(|d| d.actor == "Crate")
+            .unwrap();
+        assert!((crate_.rotation.rotator().yaw - 30.0).abs() < 1e-6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_mistakes_are_explained() {
+        let err = |script: &str| run(script).err().unwrap_or_default();
+        assert!(err("spawn Pawn P model=models/hero.glb walk=1,0").contains("shape of its own"));
+        assert!(err("spawn Actor A box=10,10,10 modelloc=0,0,1").contains("need model="));
+        assert!(err("spawn Actor A model=models/tree.mtl").contains("unknown model format"));
+        assert!(err("spawn Actor A model=models/gone.glb").contains("cannot read"));
+        let out = run("model models/hero.glb").map(|_| ());
+        assert_eq!(out, Ok(()));
+    }
+}

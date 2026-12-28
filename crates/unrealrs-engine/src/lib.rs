@@ -27,6 +27,7 @@ pub mod gas;
 pub mod gas_script;
 pub mod input;
 mod mass;
+pub mod model;
 pub mod nav;
 pub mod nav_areas;
 pub mod net;

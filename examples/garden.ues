@@ -1,0 +1,25 @@
+# Garden: models imported from files, for `unrealrs play examples/garden.ues`.
+# Walk the hero (a glTF binary, hero.glb) among trees (a Wavefront OBJ with an
+# MTL of bark and leaves, tree.obj) and push the crates (glTF, crate.gltf).
+# Each model is read as Unreal's importer reads it: an OBJ in cm with y flipped,
+# a glTF in metres with y up, turned to Unreal's z up and cm.
+set kill_z=-100000
+spawn Actor Floor loc=0,0,-50 box=1500,1500,50 collision=block tag=color:5d7d4f
+
+# Trees: the model is each one's own static collision mesh.
+spawn Actor Tree1 model=models/tree.obj loc=600,300,0 collision=block
+spawn Actor Tree2 model=models/tree.obj loc=-500,700,0 rot=0,40,0 scale=1.3 collision=block
+spawn Actor Tree3 model=models/tree.obj loc=-300,-800,0 rot=0,75,0 scale=0.8 collision=block
+spawn Actor Tree4 model=models/tree.obj loc=900,-600,0 rot=0,10,0 scale=1.1 collision=block
+
+# Crates: simulated boxes that show the crate model (1 m, so half extent 50).
+spawn Actor Crate1 box=50,50,50 model=models/crate.gltf loc=300,-200,50 collision=block physics=true mass=40
+spawn Actor Crate2 box=50,50,50 model=models/crate.gltf loc=300,-80,50 rot=0,20,0 collision=block physics=true mass=40
+spawn Actor Crate3 box=50,50,50 model=models/crate.gltf loc=310,-140,150 rot=0,-10,0 collision=block physics=true mass=40
+
+# The hero: a capsule character showing the hero model, its feet at the capsule's base.
+spawn Pawn Player loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 player=true model=models/hero.glb modelloc=0,0,-88 bOrientRotationToMovement=true bUseControllerRotationYaw=false RotationRate=0,720,0
+camera Player arm=450 loc=0,0,60 pawncontrol=true
+inputdefaults Player
+input Player control=-15,0,0
+hud Walk with WASD, jump with Space; push the crates.

@@ -1,0 +1,156 @@
+{
+ "asset": {
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    1
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "A",
+   "mesh": 0,
+   "matrix": [
+    2,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0.5,
+    -1,
+    2,
+    1
+   ]
+  },
+  {
+   "name": "B",
+   "mesh": 0,
+   "translation": [
+    0,
+    0,
+    -3
+   ],
+   "rotation": [
+    0.3826834323650898,
+    0,
+    0,
+    0.9238795325112867
+   ],
+   "children": [
+    2
+   ]
+  },
+  {
+   "name": "C",
+   "mesh": 1,
+   "scale": [
+    1,
+    3,
+    1
+   ]
+  }
+ ],
+ "meshes": [
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0
+     },
+     "indices": 1,
+     "mode": 5,
+     "material": 0
+    }
+   ]
+  },
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 2
+     }
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Plain"
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "nodes.bin",
+   "byteLength": 116
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 72
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 72,
+   "byteLength": 6
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 80,
+   "byteLength": 36
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 6,
+   "type": "VEC3",
+   "min": [
+    0,
+    0,
+    0
+   ],
+   "max": [
+    1,
+    2,
+    0.5
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5121,
+   "count": 6,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 3,
+   "type": "VEC3",
+   "min": [
+    0,
+    0,
+    1
+   ],
+   "max": [
+    2,
+    0,
+    3
+   ]
+  }
+ ]
+}

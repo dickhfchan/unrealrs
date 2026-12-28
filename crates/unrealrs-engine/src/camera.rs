@@ -547,6 +547,20 @@ pub fn draw_list_json(world: &World) -> String {
                     num(*half_height)
                 ),
                 DrawGeometry::Faces(faces) => faces_json(faces),
+                DrawGeometry::Model { faces, colours } => {
+                    let colours: Vec<String> = colours
+                        .iter()
+                        .map(|c| match c {
+                            Some([r, g, b]) => format!("[{r},{g},{b}]"),
+                            None => "null".into(),
+                        })
+                        .collect();
+                    format!(
+                        "{},\"fc\":[{}]",
+                        faces_json(faces).replace("\"k\":\"convex\"", "\"k\":\"model\""),
+                        colours.join(",")
+                    )
+                }
             };
             let q = s.rotation;
             format!(

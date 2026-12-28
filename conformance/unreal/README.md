@@ -280,6 +280,36 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 - `gamemode GameModeBase`, `trace` and `dump` are skipped (logged); anything else unsupported stops
   the run with an error.
 
+## Model import
+
+`import/import.sh <out.jsonl> <file>...` imports model files with UE 5.8.4's own importers
+(Interchange, default settings), headless. It runs `import/dump_import.py` through the Python
+plugin in a content-only project, so nothing is built. For each static mesh it makes, it writes the
+triangles in Unreal units, corner order included, by material slot; for each material, the colour
+parameters. `import/recordings/imports.jsonl` holds the recorded imports of `import/assets/`:
+- OBJ with MTL materials, quads, polygons of five and six corners, concave polygons, `v/vt/vn`
+  corners and negative indices;
+- glTF and GLB with data URIs and a `.bin` file, TRS and matrix nodes, a mesh used by two nodes,
+  a triangle strip, byte and short indices, and primitives with and without materials.
+
+`crates/unrealrs-engine/tests/models.rs` reads the same files with `unrealrs_engine::model` and
+checks the same triangles, winding and places, by material, with the same colours. All six files
+match. What the recordings showed:
+
+- OBJ points land at `(x, -y, z)` with no scaling. A triangle keeps its corners. A polygon is
+  ear-clipped: the clipper starts at corner 0. If that corner is an ear (convex, with no other
+  corner inside its triangle or on its edges), it is cut off as `(previous, corner, next)` and the
+  clipper steps back to the previous corner; otherwise it steps on to the next corner. Material
+  slots follow the order of first use, and a face with no material gets `WorldGridMaterial`. An
+  OBJ with no `vt` lines makes Interchange log a handled ensure about UVs; the import is unaffected.
+- glTF points land at `100 * (x, z, y)`, with every node's world transform baked into the
+  vertices. One mesh node gives one static mesh named after the file; several give one static mesh
+  per node, all in the scene's frame, which unrealrs combines into one model. Strips follow the
+  glTF rule (odd triangles swap their first two corners). A primitive with no material gets slot
+  `-1`.
+- Colours: an MTL's `Kd` becomes `DiffuseColor`, and `baseColorFactor` becomes `BaseColorFactor`
+  (white if absent).
+
 ## Level exporter
 
 `export/export.sh <map> <out.ues>` plays a map headless with the conformance game mode and writes

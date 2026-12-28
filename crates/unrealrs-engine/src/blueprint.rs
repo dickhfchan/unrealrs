@@ -2102,9 +2102,10 @@ pub fn call_builtin(
                     .filter(|(k, _)| !matches!(k.as_str(), "loc" | "rot"))
                     .map(|(k, v)| (k.as_str(), v.as_str())),
             );
-            let no_mesh =
-                |_: &str| Err("SpawnActor: a class's defaults cannot read meshes".to_string());
-            let id = crate::script::spawn_actor(world, class, None, &pairs, &no_mesh)?;
+            // Files are read when the class is defined; its models are in the world's cache.
+            let no_files =
+                |_: &str| Err("SpawnActor: a class's defaults cannot read files".to_string());
+            let id = crate::script::spawn_actor(world, class, None, &pairs, &no_files)?;
             BpValue::Actor(id)
         }
         "setlifespan" => {

@@ -31,6 +31,12 @@ pub enum DrawGeometry {
     },
     /// Convex faces (a hull's, or a mesh's triangles).
     Faces(Vec<Vec<Vector>>),
+    /// A model's triangles, each with its material's colour (sRGB) if it has
+    /// one; drawn from both sides, without outlines.
+    Model {
+        faces: Vec<Vec<Vector>>,
+        colours: Vec<Option<[u8; 3]>>,
+    },
 }
 
 /// One collision shape to draw, in world space.
@@ -71,8 +77,21 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
         } else {
             "static".into()
         };
+        let model = world
+            .component::<crate::model::ModelComponent>(id)
+            .filter(|c| c.model.is_some());
+        let mut model_overlaps = false;
         for (shape, t) in world.shapes(id) {
             let Some(t) = t else { continue };
+            if let Some(c) = model {
+                // An actor showing a model shows it, not its collision (as
+                // Unreal hides collision shapes in game); one whose own shape
+                // is the model's mesh draws it translucent if that overlaps.
+                if c.collides && shape.name.is_empty() && matches!(shape.shape, Shape::Mesh(_)) {
+                    model_overlaps = shape.response == CollisionResponse::Overlap;
+                }
+                continue;
+            }
             if shape.response == CollisionResponse::Ignore {
                 continue;
             }
@@ -107,6 +126,25 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
                 scale: t.scale,
                 kind: kind.clone(),
                 overlap: shape.response == CollisionResponse::Overlap,
+            });
+        }
+        if let Some((c, m)) = model.and_then(|c| Some((c, c.model.as_ref()?))) {
+            let t = c.relative.compose(&world.world_transform(id));
+            items.push(DrawShape {
+                actor: actor.name.clone(),
+                geometry: DrawGeometry::Model {
+                    faces: m
+                        .triangles
+                        .iter()
+                        .map(|tri| tri.iter().map(|&i| m.points[i]).collect())
+                        .collect(),
+                    colours: (0..m.triangles.len()).map(|i| m.colour(i)).collect(),
+                },
+                centre: t.translation,
+                rotation: t.rotation,
+                scale: t.scale,
+                kind: kind.clone(),
+                overlap: model_overlaps,
             });
         }
     }
@@ -450,7 +488,7 @@ fn mesh_of(g: &DrawGeometry) -> Vec<Vec<V3>> {
             radius,
             half_height,
         } => round_mesh(*radius, *half_height),
-        DrawGeometry::Faces(faces) => faces
+        DrawGeometry::Faces(faces) | DrawGeometry::Model { faces, .. } => faces
             .iter()
             .map(|f| f.iter().map(|&p| v3(p)).collect())
             .collect(),
@@ -511,12 +549,22 @@ pub fn render(shapes: &[DrawShape], view: &ViewInfo, width: usize, height: usize
     };
     let light = norm([0.35, 0.25, 0.9]);
     let outline = w >= 320;
-    let mut translucent: Vec<(f64, Vec<V3>, [f64; 3], f64)> = Vec::new();
+    // (depth, corners, colour, alpha, outlined), drawn far to near at the end.
+    type Translucent = (f64, Vec<V3>, [f64; 3], f64, bool);
+    let mut translucent: Vec<Translucent> = Vec::new();
     for s in shapes {
-        let col = base_colour(&s.kind);
+        let base = base_colour(&s.kind);
         let alpha = if s.overlap { 0.55 } else { 1.0 };
         let centre = v3(s.centre);
-        for face in mesh_of(&s.geometry) {
+        let colours = match &s.geometry {
+            DrawGeometry::Model { colours, .. } => Some(colours),
+            _ => None,
+        };
+        for (fi, face) in mesh_of(&s.geometry).into_iter().enumerate() {
+            let col = match colours.and_then(|c| c[fi]) {
+                Some(c) => [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])],
+                None => base,
+            };
             let wpts: Vec<V3> = face
                 .iter()
                 .map(|p| {
@@ -549,12 +597,20 @@ pub fn render(shapes: &[DrawShape], view: &ViewInfo, width: usize, height: usize
                 wpts.iter().fold([0.0; 3], |a, &b| add(a, b)),
                 1.0 / wpts.len() as f64,
             );
-            if dot(n, sub(mid, centre)) < 0.0 {
-                n = mul(n, -1.0);
+            if colours.is_some() {
+                // Two-sided: the side towards the eye.
+                if dot(n, sub(mid, eye)) > 0.0 {
+                    n = mul(n, -1.0);
+                }
+            } else {
+                if dot(n, sub(mid, centre)) < 0.0 {
+                    n = mul(n, -1.0);
+                }
+                if dot(n, sub(mid, eye)) >= 0.0 {
+                    continue;
+                }
             }
-            if dot(n, sub(mid, eye)) >= 0.0 {
-                continue;
-            }
+            let edged = outline && colours.is_none();
             let cam = clip(&wpts.iter().map(|&p| to_cam(p)).collect::<Vec<_>>());
             if cam.len() < 3 {
                 continue;
@@ -568,9 +624,9 @@ pub fn render(shapes: &[DrawShape], view: &ViewInfo, width: usize, height: usize
             let pts: Vec<V3> = cam.iter().map(|&c| project(c)).collect();
             if alpha < 1.0 {
                 let depth = cam.iter().map(|c| c[2]).fold(f64::NEG_INFINITY, f64::max);
-                translucent.push((depth, pts, rgb, alpha));
+                translucent.push((depth, pts, rgb, alpha, edged));
             } else {
-                raster.polygon(&pts, rgb, 1.0, outline);
+                raster.polygon(&pts, rgb, 1.0, edged);
             }
         }
     }
@@ -603,8 +659,8 @@ pub fn render(shapes: &[DrawShape], view: &ViewInfo, width: usize, height: usize
         i += step as i32;
     }
     translucent.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (_, pts, rgb, alpha) in &translucent {
-        raster.polygon(pts, *rgb, *alpha, outline);
+    for (_, pts, rgb, alpha, edged) in &translucent {
+        raster.polygon(pts, *rgb, *alpha, *edged);
     }
     Image {
         width: w,

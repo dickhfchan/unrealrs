@@ -55,6 +55,13 @@ One command per line; # starts a comment.
                                       relative to the script's folder
            | tris=x,y,z;x,y,z;x,y,z;...]   a static triangle mesh, three corners
                                       per triangle
+          [model=<file.obj|.gltf|.glb>]   a model shown on the actor, read as
+                         Unreal's importer reads it (OBJ: y flipped, cm; glTF: m
+                         to cm, y up to z up) with its materials' colours; the
+                         actor shows it instead of its collision shapes. With no
+                         other shape it is also the actor's static triangle mesh
+          [modelloc=x,y,z] [modelrot=p,y,r] [modelscale=s|x,y,z]   the model's
+                         place on the actor, such as its feet on a capsule's base
           [collision=overlap|block|ignore]      default overlap
           [vel=x,y,z] [gravity=<scale>] [bounce=<bounciness>]   projectile movement
           [spin=pitch,yaw,roll]   rotating movement, deg/s in the actor's own frame
@@ -220,6 +227,8 @@ One command per line; # starts a comment.
                          ReportDamageEvent (loc defaults to the instigator's location)
     reporttouch <Receiver> <Other> [loc=x,y,z]   ReportTouchEvent
     navdump              print the navmesh's polygons, by tile
+    model <file>         read a model and print its triangles, bounds (cm, as
+                         imported) and materials
     tags register <Tag> ...              make gameplay tags (and their parents) valid
     tags add|remove|addleaf <Actor> <Tag> ...   change an actor's gameplay tags
     tags check <Actor> has|hasexact <Tag>
@@ -725,6 +734,12 @@ impl Session {
             ("navfilter", [name]) => {
                 crate::nav_areas::filter_command(&mut self.world, name, &args.pairs)?
             }
+            ("model", [file]) => {
+                args.no_pairs()?;
+                let read = |f: &str| read_file(self.allow_fs, self.base_dir.as_deref(), f);
+                let m = load_model(&mut self.world, &read, file)?;
+                out.push(format!("model {file}: {}", m.describe()));
+            }
             ("navdump", []) => {
                 args.no_pairs()?;
                 let mesh = self.world.navmesh().ok_or("navdump: no navmesh")?;
@@ -914,6 +929,7 @@ impl Session {
                 let text = std::fs::read_to_string(path)
                     .map_err(|e| format!("cannot read '{path}': {e}"))?;
                 let count = self.world.load_json(&text)?;
+                self.reload_models()?;
                 out.push(format!("Loaded {count} actors"));
             }
             ("net", []) => self.net(&args)?,
@@ -965,10 +981,34 @@ impl Session {
     /// A shape argument (see `shape_arg`), or `mesh=<file.obj>`: a triangle
     /// mesh read from a Wavefront OBJ file, relative to `base_dir`.
     fn shape_arg(&self, key: &str, value: &str) -> Result<Option<ShapeComponent>, String> {
+        if key == "model" {
+            return Err("model: give it on spawn, not add".into());
+        }
         if key != "mesh" {
             return shape_arg(key, value);
         }
-        read_mesh(self.allow_fs, self.base_dir.as_deref(), value).map(Some)
+        let read = |file: &str| read_file(self.allow_fs, self.base_dir.as_deref(), file);
+        mesh_from_obj(&read, value).map(Some)
+    }
+
+    /// Reads the models a loaded scene's actors show, where they are not read yet.
+    fn reload_models(&mut self) -> Result<(), String> {
+        let read = |file: &str| read_file(self.allow_fs, self.base_dir.as_deref(), file);
+        for id in self.world.actor_ids() {
+            let Some(file) = self
+                .world
+                .component::<crate::model::ModelComponent>(id)
+                .filter(|c| c.model.is_none() && !c.file.is_empty())
+                .map(|c| c.file.clone())
+            else {
+                continue;
+            };
+            let m = load_model(&mut self.world, &read, &file)?;
+            if let Some(c) = self.world.component_mut::<crate::model::ModelComponent>(id) {
+                c.model = Some(m);
+            }
+        }
+        Ok(())
     }
 
     /// `on <world> <command>`: runs the command with that world as this session's.
@@ -1193,12 +1233,12 @@ impl Session {
         }
         let base_dir = self.base_dir.clone();
         let allow_fs = self.allow_fs;
-        let mesh = |file: &str| read_mesh(allow_fs, base_dir.as_deref(), file);
+        let read = |file: &str| read_file(allow_fs, base_dir.as_deref(), file);
         let mut pairs: Vec<(&str, &str)> = Vec::new();
         let defaults = crate::blueprint::class_defaults(&self.world, class);
         pairs.extend(defaults.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         pairs.extend(args.pairs.iter().copied());
-        spawn_actor(&mut self.world, class, name, &pairs, &mesh).map(|_| ())
+        spawn_actor(&mut self.world, class, name, &pairs, &read).map(|_| ())
     }
 
     fn match_command(&mut self, command: &str) -> Result<(), String> {
@@ -1562,6 +1602,11 @@ impl Session {
             world.script_class(parent)
         })?;
         let name = class.name.clone();
+        // Its models are read now, so SpawnActor (which reads no files) finds them.
+        let read = |file: &str| read_file(self.allow_fs, self.base_dir.as_deref(), file);
+        for (_, file) in class.defaults.iter().filter(|(k, _)| k == "model") {
+            load_model(&mut self.world, &read, file)?;
+        }
         self.world.register_script_class(class)?;
         Ok(vec![format!("class {name} defined")])
     }
@@ -1837,15 +1882,17 @@ impl Session {
 
 /// `spawn <Class> [Name] key=value ...` on a world: the actor with the shape,
 /// movement, body and properties the pairs give (see the script reference).
-/// `mesh` reads `mesh=<file.obj>`.
+/// `read` reads the files `mesh=` and `model=` name.
 pub(crate) fn spawn_actor(
     world: &mut World,
     class: &str,
     name: Option<&str>,
     pairs: &[(&str, &str)],
-    mesh: &dyn Fn(&str) -> Result<ShapeComponent, String>,
+    read: &crate::model::ReadFile,
 ) -> Result<crate::ActorId, String> {
     let mut transform = Transform::IDENTITY;
+    let mut model_file: Option<&str> = None;
+    let mut model_relative = Transform::IDENTITY;
     let mut shape: Option<ShapeComponent> = None;
     let mut response = None;
     let mut movement: Option<ProjectileMovementComponent> = None;
@@ -1876,8 +1923,17 @@ pub(crate) fn spawn_actor(
         if transform_arg(&mut transform, k, v)? {
             continue;
         }
+        if k == "model" {
+            model_file = Some(v);
+            continue;
+        }
+        if let Some(part) = k.strip_prefix("model") {
+            if transform_arg(&mut model_relative, part, v)? {
+                continue;
+            }
+        }
         let s = if k == "mesh" {
-            Some(mesh(v)?)
+            Some(mesh_from_obj(read, v)?)
         } else {
             shape_arg(k, v)?
         };
@@ -1966,6 +2022,26 @@ pub(crate) fn spawn_actor(
             }
             _ => props.push((k, Value::parse(v))),
         }
+    }
+    if model_file.is_none() && model_relative != Transform::IDENTITY {
+        return Err("modelloc, modelrot and modelscale: need model=".into());
+    }
+    let model = match model_file {
+        Some(file) => Some((file, load_model(world, read, file)?)),
+        None => None,
+    };
+    // An actor whose only shape is its model collides with the model's triangles.
+    let model_collides = model.is_some() && shape.is_none();
+    if let (Some((_, m)), true) = (&model, model_collides) {
+        let moving = physics || character.is_some() || movement.is_some() || spin.is_some();
+        if moving {
+            return Err(format!(
+                "model: a moving actor needs a shape of its own (radius=, box=, capsule=); {MESH_STATIC}"
+            ));
+        }
+        let mut s = ShapeComponent::new(Shape::Mesh(std::sync::Arc::new(m.trimesh()?)));
+        s.relative = model_relative;
+        shape = Some(s);
     }
     if character.is_some() {
         if movement.is_some() {
@@ -2067,6 +2143,11 @@ pub(crate) fn spawn_actor(
             crate::ai::possess(world, id)?;
         }
     }
+    if let Some((file, m)) = model {
+        let mut c = crate::model::ModelComponent::new(file, m, model_relative);
+        c.collides = model_collides;
+        world.add_component(id, c);
+    }
     if let Some(team) = team {
         world.add_component(id, crate::perception::TeamAgentComponent { team });
     }
@@ -2097,13 +2178,12 @@ pub(crate) fn spawn_actor(
     Ok(id)
 }
 
-/// A triangle mesh read from a Wavefront OBJ file, relative to `base_dir`,
-/// where file access is allowed (`mesh=<file.obj>`).
-fn read_mesh(
+/// A file's bytes, relative to `base_dir`, where file access is allowed.
+pub(crate) fn read_file(
     allow_fs: bool,
     base_dir: Option<&std::path::Path>,
     file: &str,
-) -> Result<ShapeComponent, String> {
+) -> Result<Vec<u8>, String> {
     if !allow_fs {
         return Err("file access is disabled in this session".to_string());
     }
@@ -2111,8 +2191,30 @@ fn read_mesh(
         Some(dir) => dir.join(file),
         None => std::path::PathBuf::from(file),
     };
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("mesh: cannot read '{}': {e}", path.display()))?;
+    std::fs::read(&path).map_err(|e| format!("cannot read '{}': {e}", path.display()))
+}
+
+/// `mesh=<file.obj>`: the OBJ's points as they are written, as a static
+/// triangle mesh.
+fn mesh_from_obj(read: &crate::model::ReadFile, file: &str) -> Result<ShapeComponent, String> {
+    let bytes = read(file).map_err(|e| format!("mesh: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("mesh: {file}: not UTF-8 text"))?;
     let mesh = TriMesh::from_obj(&text).map_err(|e| format!("mesh: {file}: {e}"))?;
     Ok(ShapeComponent::new(Shape::Mesh(std::sync::Arc::new(mesh))))
+}
+
+/// `model=<file>`: the model read before in this world, else read now.
+pub(crate) fn load_model(
+    world: &mut World,
+    read: &crate::model::ReadFile,
+    file: &str,
+) -> Result<std::sync::Arc<crate::model::Model>, String> {
+    if let Some(m) = world.models.get(file) {
+        return Ok(m.clone());
+    }
+    let m = std::sync::Arc::new(
+        crate::model::Model::load(file, read).map_err(|e| format!("model: {e}"))?,
+    );
+    world.models.insert(file.to_string(), m.clone());
+    Ok(m)
 }
