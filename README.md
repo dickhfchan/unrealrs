@@ -114,6 +114,21 @@ draws it, together with the frame number, the view and the HUD text. Arguments: 
 or `location`, `rotation` and `fov` for any view; and `world=client<N>`. `unrealrs_engine::render` holds
 the renderer and a PNG encoder with its own deflate, and a test checks it draws the same pixels as the page.
 
+**From session to game.** `savescene <file.ues>` (with `--allow-fs`) writes the game an agent built in its
+session as a scene script for `unrealrs play`. It keeps every command that ran without error, class and tree
+blocks included, but leaves out those that only look (`dump`, `trace`, `view`, `model`, ...), every `run`,
+and, after the first `run`, those that play rather than build (`input`, `press`, `impulse`, `damage`,
+`moveto`, ...), so the file starts the game from the beginning and not from where the playtest left it.
+`examples/lanterns.ues` was written this way. An agent built it through the four tools alone: a village of
+imported models, five lanterns to collect, two wisps that chase the player, a clock, widgets and sounds.
+`crates/unrealrs-engine/tests/agent_game.rs` plays it through to a win.
+
+Building it showed what an agent was missing, and the gaps are closed:
+- the `exec` tool's help now lists the Blueprint functions and expressions, since an agent cannot read the
+  Rust source;
+- `dump` and `inspect` count a model's triangle mesh (`"44 triangles"`) instead of listing every corner;
+- `tag=solid` draws an overlap shape opaque, for pickups, where a trigger stays translucent.
+
 ## What exists
 
 | Crate | Contents |

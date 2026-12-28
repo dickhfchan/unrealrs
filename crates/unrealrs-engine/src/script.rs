@@ -36,8 +36,35 @@ One command per line; # starts a comment.
                          ActorEndOverlap(o)|Hit(o, loc, normal)|AnyDamage(d, by, causer)>
                          ... end, function <Name>(<params>) ... end; statements let,
                          =, +=, if/elif/else/end, while, for x in, return, break,
-                         continue; Blueprint functions by node name (GetActorLocation,
-                         SpawnActor, GetPlayerPawn, SetTimerByFunctionName, PrintString...)
+                         continue; expressions: numbers (1 int, 1.0 float), \"text\",
+                         true, false, None, self, [a, b], + - * / %, == != < <= > >=,
+                         and, or, not, v.X / r.Yaw / actor.Var, a[i]; my functions
+                         as Name(...), another actor's as actor.Name(...)
+                         Blueprint functions, by node name:
+                         math: Vector(x,y,z) Rotator(p,y,r) Abs Min Max Clamp Sqrt
+                           Sin Cos Tan (radians) DegSin DegCos Atan2 Pi Floor Ceil
+                           Round Truncate ToFloat Lerp VectorLength Normal Dot Cross
+                           Distance GetForwardVector(rot) FindLookAtRotation(a, b)
+                           ToString FormatFloat(x, digits) Length Contains Add(arr, x)
+                         actors: GetActorLocation SetActorLocation GetActorRotation
+                           SetActorRotation AddActorWorldOffset AddActorWorldRotation
+                           GetActorForwardVector GetVelocity SetVelocity
+                           AddImpulse(a, v, velchange) LaunchCharacter(a, v, xy, z)
+                           DestroyActor SpawnActor(class, loc[, rot]) SetLifeSpan
+                           ActorHasTag AddTag RemoveTag GetObjectName GetClassName
+                           IsA(a, class) IsValid ApplyDamage(target, amount[, by, causer])
+                         world: GetPlayerPawn(0) GetPlayerController(0)
+                           GetActorOfClass(class) GetAllActorsOfClass
+                           GetAllActorsWithTag GetGameTimeInSeconds RandomFloat
+                           RandomFloatInRange RandomIntegerInRange PrintString
+                           SetHUDText PlaySound2D(sound[, vol, pitch])
+                           PlaySoundAtLocation(sound, loc[, vol, pitch])
+                           SetWidgetText(name, text[, anchor]) SetWidgetPercent(name,
+                           0..1[, anchor]) SetWidgetColor(name, \"rrggbb\")
+                           SetWidgetVisibility(name, bool) RemoveWidget(name)
+                           SetTimerByFunctionName(name, seconds, looping)
+                           ClearTimerByFunctionName(name)
+                         a run-time error is logged as ScriptError <Class>.<Event>
     gamemode <Class> [pawn=<Class>] [delayedstart=true]
                          GameModeBase, or GameMode with match flow; delayedstart
                          waits for startmatch
@@ -75,6 +102,8 @@ One command per line; # starts a comment.
           [object=worldstatic|worlddynamic|physicsbody|pawn]   its shape's object type;
                          radial damage reaches only the dynamic ones
           [lifespan=<s>] [tag=<t>] [tickgroup=PrePhysics|DuringPhysics|PostPhysics|PostUpdateWork]
+          (tags: tag=color:rrggbb draws it in that colour; tag=solid draws its
+           overlap shapes opaque, as for a pickup, not translucent as for a trigger)
           [<Property>=<value> ...]
                          a property of the actor, else of its first component
                          that has it (such as MaxAcceleration=1000)
@@ -268,6 +297,10 @@ One command per line; # starts a comment.
     flushdormancy <Actor>            FlushNetDormancy
     netstat                          roles, remote roles and owners in this world
     save <file> | load <file>        scene JSON; load only before the first run
+    savescene <file.ues>             write the game built so far as a scene script
+                         for `unrealrs play`: every command that ran, but for
+                         looking ones (dump, trace, ...), run, and after the first
+                         run, playing ones (input, press, impulse, damage, ...)
     reset                            start again with an empty world
 "
 );
@@ -314,6 +347,12 @@ pub struct Session {
     pub gas: crate::gas_script::GasLibrary,
     /// An `ability` being read: its name, options and step lines so far.
     ability_block: Option<AbilityBlock>,
+    /// The commands that set the game up, for `savescene` (see `scene_script`).
+    transcript: Vec<String>,
+    /// The lines of a block (`class`, `tree`, `ability`) being read.
+    pending_block: Vec<String>,
+    /// Whether a `run` has advanced the world yet.
+    has_run: bool,
 }
 
 struct Args<'a> {
@@ -489,7 +528,103 @@ impl Session {
             tree_block: None,
             gas: crate::gas_script::GasLibrary::default(),
             ability_block: None,
+            transcript: Vec::new(),
+            pending_block: Vec::new(),
+            has_run: false,
         }
+    }
+
+    /// The scene script that sets up the game this session built: every
+    /// command that ran without error, in order, except those that only look
+    /// (`dump`, `trace`, `view`, `model`, ...), `run`, and, after the first
+    /// `run`, those that play the game rather than build it (`input`,
+    /// `press`, `impulse`, `damage`, `moveto`, ...). `savescene` writes it,
+    /// for `unrealrs play`.
+    pub fn scene_script(&self) -> String {
+        let mut out = String::from(
+            "# A game built in an unrealrs session (savescene): run it with\n\
+             # `unrealrs play <this file>`. Model and mesh files are relative to this file's folder.\n",
+        );
+        for line in &self.transcript {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Whether a top-level command belongs in `scene_script`.
+    fn builds_the_game(&self, line: &str) -> bool {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let mut words = line.split_whitespace();
+        let Some(first) = words.next() else {
+            return false;
+        };
+        const LOOKS: &[&str] = &[
+            "run",
+            "dump",
+            "trace",
+            "view",
+            "actions",
+            "navdump",
+            "model",
+            "players",
+            "netstat",
+            "save",
+            "load",
+            "savescene",
+            "reset",
+            "on",
+            "findplayerstart",
+        ];
+        const PLAYS: &[&str] = &[
+            "input",
+            "press",
+            "release",
+            "impulse",
+            "radialimpulse",
+            "damage",
+            "pointdamage",
+            "radialdamage",
+            "moveto",
+            "stopmove",
+            "focus",
+            "clearfocus",
+            "playsound",
+            "bbset",
+            "bbclear",
+            "runtree",
+            "stoptree",
+            "playmontage",
+            "stopmontage",
+            "jumpsection",
+            "nextsection",
+            "montagerate",
+            "rootmotion",
+            "noise",
+            "reportdamage",
+            "reporttouch",
+            "startmatch",
+            "endmatch",
+            "abortmatch",
+            "restartgame",
+            "restartplayer",
+            "setscore",
+            "rpc",
+            "flushdormancy",
+        ];
+        if LOOKS.contains(&first) {
+            return false;
+        }
+        if first == "tags" {
+            return matches!(
+                words.next(),
+                Some("register" | "add" | "remove" | "addleaf")
+            );
+        }
+        if first == "gas" && self.has_run {
+            return matches!(words.next(), Some("init" | "grant"));
+        }
+        !(self.has_run && PLAYS.contains(&first))
     }
 
     /// A world by name: `server` (this session's world) or `client<N>`.
@@ -640,6 +775,42 @@ impl Session {
 
     /// Runs one command and returns the lines it printed.
     pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        let in_block = |s: &Self| {
+            s.class_block.is_some() || s.tree_block.is_some() || s.ability_block.is_some()
+        };
+        let was_in_block = in_block(self);
+        let keep = was_in_block || self.builds_the_game(line);
+        let result = self.exec_line_inner(line);
+        let now_in_block = in_block(self);
+        if now_in_block {
+            if result.is_ok() {
+                self.pending_block.push(line.to_string());
+            }
+        } else if was_in_block {
+            // The block's last line: keep the whole block if it was defined.
+            let block = std::mem::take(&mut self.pending_block);
+            if result.is_ok() {
+                self.transcript.extend(block);
+                self.transcript.push(line.to_string());
+            }
+        } else if result.is_ok() && keep && !line.trim().is_empty() {
+            self.transcript.push(line.to_string());
+        }
+        let command = line.split_whitespace().next();
+        if result.is_ok() && !was_in_block {
+            match command {
+                Some("run") => self.has_run = true,
+                Some("reset") => {
+                    self.transcript.clear();
+                    self.has_run = false;
+                }
+                _ => {}
+            }
+        }
+        result
+    }
+
+    fn exec_line_inner(&mut self, line: &str) -> Result<Vec<String>, String> {
         if self.class_block.is_some() {
             return self.class_line(line);
         }
@@ -917,6 +1088,16 @@ impl Session {
                 args.no_pairs()?;
                 out.push(self.world.to_json());
             }
+            ("savescene", [path]) => {
+                args.no_pairs()?;
+                self.check_fs()?;
+                let script = self.scene_script();
+                std::fs::write(path, &script).map_err(|e| format!("cannot write '{path}': {e}"))?;
+                out.push(format!(
+                    "wrote {} lines to {path}; play it with `unrealrs play {path}`",
+                    script.lines().count()
+                ));
+            }
             ("save", [path]) => {
                 args.no_pairs()?;
                 self.check_fs()?;
@@ -1021,7 +1202,10 @@ impl Session {
             return self.exec_line(command);
         }
         let first = command.split_whitespace().next().unwrap_or("");
-        if matches!(first, "run" | "net" | "on" | "reset" | "save" | "load") {
+        if matches!(
+            first,
+            "run" | "net" | "on" | "reset" | "save" | "load" | "savescene"
+        ) {
             return Err(format!("on: '{first}' cannot run in one world alone"));
         }
         let index = target

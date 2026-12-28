@@ -670,6 +670,7 @@ hud hello
             ("arena.ues", 90, "press D"),
             ("collector_bp.ues", 200, "press A"),
             ("garden.ues", 60, "press W"),
+            ("lanterns.ues", 90, "press W"),
         ] {
             let text = std::fs::read_to_string(format!("{examples}{scene}")).unwrap();
             let base = Some(std::path::PathBuf::from(examples));

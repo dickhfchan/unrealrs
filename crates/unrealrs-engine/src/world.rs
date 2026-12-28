@@ -2524,7 +2524,17 @@ impl World {
         let props = |list: Vec<(&'static str, Value)>| -> String {
             let items: Vec<String> = list
                 .iter()
-                .map(|(k, v)| format!("{}:{}", json_str(k), v.to_json()))
+                .map(|(k, v)| match (k, v) {
+                    // A triangle mesh's corners are kept for `save`; to look at
+                    // (`dump`, `inspect`), a long list is only counted.
+                    (&"MeshTriangles", Value::Str(soup))
+                        if include_transient && soup.len() > 600 =>
+                    {
+                        let n = soup.split(';').count() / 3;
+                        format!("{}:{}", json_str(k), json_str(&format!("{n} triangles")))
+                    }
+                    _ => format!("{}:{}", json_str(k), v.to_json()),
+                })
                 .collect();
             format!("{{{}}}", items.join(","))
         };

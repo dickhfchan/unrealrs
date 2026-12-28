@@ -51,7 +51,7 @@ pub struct DrawShape {
     /// `player`, `pawn`, `body`, `proj` or `static`, or `#rrggbb` from a
     /// `color:rrggbb` tag.
     pub kind: String,
-    /// An overlap shape: drawn translucent.
+    /// An overlap shape: drawn translucent, unless its actor is tagged `solid`.
     pub overlap: bool,
 }
 
@@ -78,6 +78,8 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
         } else {
             "static".into()
         };
+        // A pickup or the like, tagged `solid`, is drawn opaque though it only overlaps.
+        let solid = actor.tags.iter().any(|t| t == "solid");
         let model = world
             .component::<crate::model::ModelComponent>(id)
             .filter(|c| c.model.is_some());
@@ -126,7 +128,7 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
                 rotation: t.rotation,
                 scale: t.scale,
                 kind: kind.clone(),
-                overlap: shape.response == CollisionResponse::Overlap,
+                overlap: shape.response == CollisionResponse::Overlap && !solid,
             });
         }
         if let Some((c, m)) = model.and_then(|c| Some((c, c.model.as_ref()?))) {
@@ -141,7 +143,7 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
                 rotation: t.rotation,
                 scale: t.scale,
                 kind: kind.clone(),
-                overlap: model_overlaps,
+                overlap: model_overlaps && !solid,
             });
         }
     }

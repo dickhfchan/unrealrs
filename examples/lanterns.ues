@@ -1,0 +1,111 @@
+# A game built in an unrealrs session (savescene): run it with
+# `unrealrs play <this file>`. Model and mesh files are relative to this file's folder.
+set kill_z=-2000
+spawn Actor Ground loc=0,0,-50 box=2500,2500,50 collision=block tag=color:4f6b3f
+spawn Actor House model=models/house.obj loc=0,600,0 rot=0,180,0 collision=block
+spawn Actor Tree1 model=models/tree.obj loc=900,500,0 collision=block
+spawn Actor Tree2 model=models/tree.obj loc=-900,-300,0 rot=0,40,0 scale=1.3 collision=block
+spawn Actor Tree3 model=models/tree.obj loc=500,-1000,0 rot=0,75,0 collision=block
+spawn Actor Tree4 model=models/tree.obj loc=-600,1100,0 scale=1.2 collision=block
+spawn Pawn Player loc=0,-1500,90.15 capsule=34,88 collision=block walk=0,0 player=true model=models/hero.glb modelloc=0,0,-88 bOrientRotationToMovement=true bUseControllerRotationYaw=false RotationRate=0,720,0
+camera Player arm=500 loc=0,0,80 pawncontrol=true
+inputdefaults Player
+input Player control=-20,90,0
+class LanternGame : Info
+  var Collected = 0
+  var Total = 5
+  var TimeLeft = 90.0
+  var Over = false
+  event BeginPlay
+    SetWidgetText("Count", "Lanterns 0 / 5", "top-left")
+    SetWidgetText("Clock", "90", "top-right")
+    SetHUDText("Find the five lanterns before the night ends. Keep away from the wisps.")
+  end
+  event Tick(DeltaSeconds)
+    if Over
+      return
+    end
+    TimeLeft -= DeltaSeconds
+    SetWidgetText("Clock", ToString(Ceil(TimeLeft)), "top-right")
+    if TimeLeft <= 0.0
+      Over = true
+      PlaySound2D("Lose")
+      SetWidgetText("Banner", "The night fell. Lanterns found: " + Collected, "center")
+    end
+  end
+  function Collect()
+    if Over
+      return
+    end
+    Collected += 1
+    PlaySound2D("Coin")
+    SetWidgetText("Count", "Lanterns " + Collected + " / " + Total, "top-left")
+    if Collected >= Total
+      Over = true
+      PlaySound2D("Win")
+      SetWidgetText("Banner", "The village is lit! " + Ceil(TimeLeft) + " s to spare", "center")
+    end
+  end
+  function Caught()
+    if Over
+      return
+    end
+    PlaySound2D("Hit")
+    TimeLeft -= 10.0
+    SetActorLocation(GetPlayerPawn(0), Vector(0.0, -1500.0, 90.15))
+  end
+end
+class Lantern : Actor
+  defaults radius=30 collision=overlap tag=color:ffd24a tag=solid
+  var Base = 0.0
+  event BeginPlay
+    Base = GetActorLocation(self).Z
+  end
+  event Tick(DeltaSeconds)
+    let p = GetActorLocation(self)
+    SetActorLocation(self, Vector(p.X, p.Y, Base + 15.0 * Sin(GetGameTimeInSeconds() * 3.0)))
+  end
+  event ActorBeginOverlap(Other)
+    if Other == GetPlayerPawn(0)
+      GetActorOfClass("LanternGame").Collect()
+      DestroyActor(self)
+    end
+  end
+end
+class Wisp : Actor
+  defaults radius=40 collision=overlap tag=color:bfe8ff tag=solid
+  var Speed = 230.0
+  var Sight = 900.0
+  var Home = Vector(0.0, 0.0, 0.0)
+  var Angle = 0.0
+  event BeginPlay
+    Home = GetActorLocation(self)
+  end
+  event Tick(DeltaSeconds)
+    let me = GetActorLocation(self)
+    let player = GetActorLocation(GetPlayerPawn(0))
+    let target = player
+    if Distance(me, player) > Sight
+      Angle += DeltaSeconds
+      target = Home + Vector(300.0 * Cos(Angle), 300.0 * Sin(Angle), 0.0)
+    end
+    let to = target - me
+    to.Z = 0.0
+    if VectorLength(to) > 1.0
+      SetActorLocation(self, me + Normal(to) * Speed * DeltaSeconds)
+    end
+  end
+  event ActorBeginOverlap(Other)
+    if Other == GetPlayerPawn(0)
+      GetActorOfClass("LanternGame").Caught()
+    end
+  end
+end
+spawn LanternGame Game
+spawn Lantern L1 loc=700,-600,60
+spawn Lantern L2 loc=-1100,200,60
+spawn Lantern L3 loc=300,1300,60
+spawn Lantern L4 loc=1500,900,60
+spawn Lantern L5 loc=-400,-1100,60
+spawn Wisp W1 loc=600,300,70
+spawn Wisp W2 loc=-700,700,70
