@@ -1,0 +1,46 @@
+# 50 cm boxes (37.4 kg) resting on the floor, set sliding along +x by an
+# impulse at their centre one frame (0 to 9000 kg cm/s: at rest, then about
+# 6.7, 26.7, 80, 160 and 240 cm/s less a frame's friction), then given 12500
+# kg cm/s along +x the next frame: at the centre's height (C*, no torque) or at
+# z 22.15 (L*, the capsule's lower hemisphere, as rigid_push_point.ues pushes
+# Z22 and Seq). How the push's first frames depend on the box already
+# sliding: Unreal's Seq keeps 3 cm/s more of the push than Z22 at rest.
+set kill_z=-1000
+spawn Actor Floor loc=0,0,-10 box=20000,20000,10 collision=block
+spawn Actor C0 loc=0,-6000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor L0 loc=0,-5000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor C250 loc=0,-4000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor L250 loc=0,-3000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor C1000 loc=0,-2000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor L1000 loc=0,-1000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor C3000 loc=0,0,25.01 box=25,25,25 collision=block physics=true
+spawn Actor L3000 loc=0,1000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor C6000 loc=0,2000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor L6000 loc=0,3000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor C9000 loc=0,4000,25.01 box=25,25,25 collision=block physics=true
+spawn Actor L9000 loc=0,5000,25.01 box=25,25,25 collision=block physics=true
+run 10
+impulse C250 250,0,0 at=0,-4000,25
+impulse L250 250,0,0 at=0,-3000,25
+impulse C1000 1000,0,0 at=0,-2000,25
+impulse L1000 1000,0,0 at=0,-1000,25
+impulse C3000 3000,0,0 at=0,0,25
+impulse L3000 3000,0,0 at=0,1000,25
+impulse C6000 6000,0,0 at=0,2000,25
+impulse L6000 6000,0,0 at=0,3000,25
+impulse C9000 9000,0,0 at=0,4000,25
+impulse L9000 9000,0,0 at=0,5000,25
+run 1
+impulse C0 12500,0,0 at=-25,-6000,25
+impulse L0 12500,0,0 at=-25,-5000,22.15
+impulse C250 12500,0,0 at=-25,-4000,25
+impulse L250 12500,0,0 at=-25,-3000,22.15
+impulse C1000 12500,0,0 at=-25,-2000,25
+impulse L1000 12500,0,0 at=-25,-1000,22.15
+impulse C3000 12500,0,0 at=-25,0,25
+impulse L3000 12500,0,0 at=-25,1000,22.15
+impulse C6000 12500,0,0 at=-25,2000,25
+impulse L6000 12500,0,0 at=-25,3000,22.15
+impulse C9000 12500,0,0 at=-25,4000,25
+impulse L9000 12500,0,0 at=-25,5000,22.15
+run 40

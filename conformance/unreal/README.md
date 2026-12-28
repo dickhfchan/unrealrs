@@ -484,6 +484,7 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rigid_box_slide.ues` | boxes sliding along the floor at 100–500 cm/s with friction 0, 0.3, default and 1: resting on it, or landing on it from 0.5 cm; a slab and a tall 20 × 20 × 80 box | a box resting on its face slides flat even with friction 1 (within 0.14°); landing while sliding, the bounce's friction pitches it forward, about −0.92° by frame 3 with friction 1 whatever its speed, −0.52° with the default and none with 0.35, enough to tip it over at 300 and 500 cm/s |
 | `rock_slide.ues`, `yaw_slide.ues` | 50 cm boxes (and a 40 cm one) sliding on the floor at 320 cm/s, started rocking at 10 or 30 deg/s about pitch or roll, or turning at ±2 or 10 deg/s in yaw | a rocking box settles within two frames and slides on without turning (`R10`, rolled, keeps the −1.7° its first frames give it); every box stops at x 71.73; a yaw spin is braked by friction like a slide |
 | `rigid_push_point.ues` | 50 cm boxes resting on the floor given 12500 kg cm/s along +x at a point of their back face (z 5, 22.15, 25, 40, 49.99), 6000 at 22.15, and 250 then 12500 the next frame, as a character pushes `push_walk.ues`'s `BoxD_B` | a push at the capsule's height, the centre's or 40 cm is matched to 1 cm/s; one at the top edge tips the box over its front edge; one 20 cm below the centre digs the back edge in and the box turns 3.5° that frame; after a 250 nudge the full push lifts the box faster (4.69 cm/s, unrealrs 3.87) and it brakes less while it rocks |
+| `rigid_push_moving.ues` | 50 cm boxes set sliding at 0 to 229 cm/s by a push at their centre, then given 12500 kg cm/s the next frame at the centre's height (`C*`) or at z 22.15 (`L*`) | a push at the centre's height is matched to 0.03 cm/s at every speed, so a box already sliding takes a push as one at rest does; one at 22.15 keeps 320.4–320.9 cm/s at every speed (unrealrs 319.6–320.0), pivoting on its back edge (pitch 0.29°, rising 3.3 cm/s; unrealrs 0.16° and 4.6) |
 | `inertia_roll.ues` | balls of 2-60 cm thrown along a floor at 200 cm/s, and 5-18 cm balls of 1-1000 kg | a free ball under 20 cm rolls on as if its moment were 0.4 m r · 20 (a 15 cm ball at 129.6 cm/s, not a solid sphere's 141.8), whatever its mass, until its moment reaches 10000 kg cm² (a 10 cm ball of 249 kg is conditioned, one of 250 kg not): Unreal's inertia conditioning, which `GetBodyInertiaTensor` does not show |
 | `mesh_roll.ues` | 15 cm balls rolling down triangle-mesh slopes (`meshes/slope10.obj`, `slope20`, `slope45`, and `slope30`) and box slopes of 10-45°; 5 and 30 cm balls and a 100 kg ball on the 30° mesh; a ball thrown along a flat mesh panel and a flat box | on a mesh and on a box a ball rolls alike: 0.649 g sin θ for 15 cm, 0.383 for 5 cm, 5/7 for 30 cm (inertia conditioning, as `inertia_roll.ues`) |
 | `box_land_yaw.ues` | 40 cm cubes dropped flat from 40 cm, turned 0-45° about the vertical, onto a box floor (`B*`) and onto a floor of two triangles, on its seam (`M0`, `M30`, `M45`) and off it (`M30O`) | on a box a cube lands tilting a little (`B30` 0.17° pitch, −0.58° roll the frame after) as unrealrs's ordered push-out gives; on a triangle it tilts less (`M30O` −0.18° roll) and bounces higher (21.25 cm against 21.22), and across the seam at 30° not at all: a triangle's corners are solved round its outline |
@@ -742,6 +743,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rock_slide.ues` | 0.059 cm | none; `R10` turns −1.81° (Unreal −1.72°), the rest within 0.06° (they turned up to 7° with the bounce threshold at 20) |
 | `probes/yaw_slide.ues` | 0.063 cm | none |
 | `probes/rigid_push_point.ues` | 49.8 cm | none; `Z22` 0.10 (was 0.40), `Z25` 0.07, `Half` 0.19; `Z5` 2.8 (was 13.7: the push near the floor digs its back edge in, and it turns 4.5° its first frame where Unreal's turns 3.5°, 6.8° before each end of the edge rubbed as it was pushed out); `Z40` 7.7 and `Z50` 49.8 after tumbling; `Seq` 1.76 (was 2.2), the nudged box of open difference 11 |
+| `probes/rigid_push_moving.ues` | 0.18 cm | none; `C*` 0.004–0.18 (their push frames to 0.03 cm/s), `L*` 0.04–0.15 (from the low push's first frame, open difference 11) |
 | `probes/inertia_roll.ues` | 0.17 cm | none |
 | `probes/mesh_roll.ues` | 3.7 cm | none; the 15 cm balls 0.2 cm on the 10° slopes to 3.0 on the 45°, the 5 cm ball 3.7 (was 182 before free bodies were conditioned) |
 | `probes/box_land_yaw.ues` | 2.6 cm (was 5.3) | none; the box floor's lanes 0.47 cm or less (identical through the bounce); `M30O`, on one triangle, 0.45 (was 2.3) now a triangle's corners are solved round its outline; across the seam `M45` 1.1, `M30` 1.3, `M0` 2.6 (open difference 12) |
@@ -1152,7 +1154,13 @@ Open differences:
    (`push_*.ues`); the balls, the glancing and angled lanes, riding and the see-saw's first frames
    match to a few millimetres. Left open:
    - a box pushed hard tips, slides and tumbles differently, as boxes landing do (open
-     difference 5), so the box lanes drift by tens of centimetres, and the character with them;
+     difference 5), so the box lanes drift by tens of centimetres, and the character with them.
+     A push low on the face is where it starts (`rigid_push_moving.ues`): pushed at z 22.15,
+     Unreal's box pivots on its back edge (pitch 0.29° and rising 3.3 cm/s that frame) and keeps
+     0.85 cm/s more than unrealrs's, which rises more and turns less (4.6 cm/s, 0.16°), at every
+     speed it was already sliding at; pushed at the centre's height, both match at every speed.
+     So `rigid_push_point.ues` `Seq`'s extra 3 cm/s in Unreal (against `Z22`) comes from its first
+     nudge, also low on the face, not from its sliding;
      in unrealrs a box at rest needs nudging into motion before full pushes count (static
      friction stops the 250 kg cm/s first push), which is fitted, not measured: half of each
      initial push's speed is remembered for the next frame's test;
