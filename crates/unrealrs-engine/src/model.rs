@@ -10,25 +10,39 @@
 //! * glTF: every node's transform is baked into the one mesh (the scene's
 //!   meshes combined), and a point `(x, y, z)` m becomes `(100x, 100z, 100y)` cm.
 //! * Materials: an MTL's `Kd` and a glTF material's `baseColorFactor` are the
-//!   colour (linear), in the order the triangles first use them.
+//!   colour (linear), in the order the triangles first use them. An MTL's
+//!   `map_Kd` texture replaces its `Kd` (Unreal's `DiffuseColorMap`); a glTF
+//!   `baseColorTexture` is multiplied by its factor. Textures are PNG or
+//!   JPEG ([`crate::image`]).
+//! * UVs: an OBJ's `vt u v` becomes `(u, 1 - v)`; a glTF's `TEXCOORD_0` stays.
+//! * Normals: a glTF's `NORMAL` stays (in Unreal's axes); without one each
+//!   triangle is flat. An OBJ's are made, whatever its `vn` lines say: each
+//!   corner's is the mean of the face normals around its point, weighted by
+//!   the faces' areas and their angles there, over the faces it reaches
+//!   across soft edges: an edge is hard where the faces' `vn` indices differ
+//!   at either end. `s` lines and UV seams change nothing.
 //!
-//! Textures, normals, UVs, skins and animation are not read.
+//! A triangle is drawn in one colour: its material's, times its texture
+//! averaged over the triangle. Skins and animation are not read.
 
 use std::sync::Arc;
 
 use unrealrs_core::{Json, Rotator, Transform, Value, Vector};
 
+use crate::image::Texture;
 use crate::trimesh::TriMesh;
 use crate::world::{ActorId, Component, World};
 
 /// The most triangles one model may have.
 pub const MAX_TRIANGLES: usize = 200_000;
 
-/// A material: its name and its base colour, linear RGB 0..1.
+/// A material: its name, its base colour (linear RGB 0..1) and the texture
+/// that colour multiplies, if it has one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub name: String,
     pub colour: [f64; 3],
+    pub texture: Option<Arc<Texture>>,
 }
 
 /// One triangle mesh, in cm and Unreal's axes, with a material per triangle.
@@ -39,6 +53,13 @@ pub struct Model {
     pub materials: Vec<Material>,
     /// Per triangle: its material, if it has one.
     pub triangle_material: Vec<Option<usize>>,
+    /// Per triangle, per corner: its UV, `(0, 0)` the texture's top-left
+    /// corner; `(0, 0)` where the file gives none.
+    pub uvs: Vec<[[f64; 2]; 3]>,
+    /// Per triangle, per corner: its unit normal.
+    pub normals: Vec<[Vector; 3]>,
+    /// Per triangle: its display colour (sRGB), if it has a material.
+    face_colours: Vec<Option<[u8; 3]>>,
 }
 
 /// Reads a file a model names (an OBJ's `mtllib`, a glTF's buffers), relative
@@ -73,11 +94,17 @@ impl Model {
         model.map_err(|e| format!("{file}: {e}"))
     }
 
-    /// A Wavefront OBJ (`v`, `f`, `usemtl`, `mtllib`); `read` reads its MTL files.
+    /// A Wavefront OBJ (`v`, `vt`, `vn`, `f`, `usemtl`, `mtllib`); `read`
+    /// reads its MTL files and their textures.
     pub fn from_obj(text: &str, read: &ReadFile) -> Result<Model, String> {
         let mut points = Vec::new();
+        let mut texcoords: Vec<[f64; 2]> = Vec::new();
+        let mut normal_count = 0usize;
         let mut triangles = Vec::new();
         let mut triangle_material = Vec::new();
+        let mut uvs = Vec::new();
+        // Per triangle, per corner: its vn index, which splits smoothing.
+        let mut corner_normal: Vec<[Option<usize>; 3]> = Vec::new();
         let mut library: Vec<Material> = Vec::new();
         let mut used: Vec<Material> = Vec::new();
         let mut current: Option<usize> = None;
@@ -97,15 +124,36 @@ impl Model {
                         _ => return Err(bad("expected v x y z")),
                     }
                 }
+                Some("vt") => {
+                    let uv: Vec<f64> = words
+                        .take(2)
+                        .map(str::parse)
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| bad("expected vt u v"))?;
+                    match uv[..] {
+                        [u, v] => texcoords.push([u, 1.0 - v]),
+                        [u] => texcoords.push([u, 1.0]),
+                        _ => return Err(bad("expected vt u v")),
+                    }
+                }
+                Some("vn") => normal_count += 1,
                 Some("f") => {
                     let corners = words
-                        .map(|w| obj_index(w, points.len()).ok_or_else(|| bad("bad face corner")))
+                        .map(|w| {
+                            obj_corner(w, points.len(), texcoords.len(), normal_count)
+                                .ok_or_else(|| bad("bad face corner"))
+                        })
                         .collect::<Result<Vec<_>, _>>()?;
                     if corners.len() < 3 {
                         return Err(bad("a face needs three corners"));
                     }
-                    for t in ear_clip(&points, &corners) {
-                        triangles.push(t);
+                    let ring: Vec<Vector> = corners.iter().map(|c| points[c.0]).collect();
+                    let slots: Vec<usize> = (0..corners.len()).collect();
+                    for t in ear_clip(&ring, &slots) {
+                        let c = t.map(|k| corners[k]);
+                        triangles.push(c.map(|c| c.0));
+                        uvs.push(c.map(|c| c.1.map_or([0.0; 2], |i| texcoords[i])));
+                        corner_normal.push(c.map(|c| c.2));
                         triangle_material.push(current);
                     }
                     if triangles.len() > MAX_TRIANGLES {
@@ -116,19 +164,25 @@ impl Model {
                     let name = words.collect::<Vec<_>>().join(" ");
                     let bytes = read(&name).map_err(|e| bad(&format!("mtllib: {e}")))?;
                     let text = String::from_utf8(bytes).map_err(|_| bad("mtl: not UTF-8"))?;
-                    library.extend(parse_mtl(&text)?);
+                    // Its textures are named relative to the MTL file.
+                    let dir = match name.rfind(['/', '\\']) {
+                        Some(i) => &name[..=i],
+                        None => "",
+                    };
+                    let near = |file: &str| read(&format!("{dir}{file}"));
+                    library.extend(parse_mtl(&text, &near).map_err(|e| format!("{name}: {e}"))?);
                 }
                 Some("usemtl") => {
                     let name = words.collect::<Vec<_>>().join(" ");
                     current = Some(match used.iter().position(|m| m.name == name) {
                         Some(i) => i,
                         None => {
-                            let colour = library
-                                .iter()
-                                .rev()
-                                .find(|m| m.name == name)
-                                .map_or([0.5; 3], |m| m.colour);
-                            used.push(Material { name, colour });
+                            let found = library.iter().rev().find(|m| m.name == name);
+                            used.push(Material {
+                                name,
+                                colour: found.map_or([0.5; 3], |m| m.colour),
+                                texture: found.and_then(|m| m.texture.clone()),
+                            });
                             used.len() - 1
                         }
                     });
@@ -136,7 +190,17 @@ impl Model {
                 _ => {}
             }
         }
-        Model::new(points, triangles, used, triangle_material)
+        let normals = obj_normals(&points, &triangles, &corner_normal);
+        Model {
+            points,
+            triangles,
+            materials: used,
+            triangle_material,
+            uvs,
+            normals,
+            face_colours: Vec::new(),
+        }
+        .finish()
     }
 
     /// A glTF 2.0 document; `bin` is a `.glb`'s binary chunk, and `read`
@@ -232,11 +296,19 @@ impl Model {
             .iter()
             .map(|&i| {
                 let m = materials.get(i).ok_or("gltf: no such material")?;
-                let factor = m
-                    .get("pbrMetallicRoughness")
+                let pbr = m.get("pbrMetallicRoughness");
+                let factor = pbr
                     .and_then(|p| p.get("baseColorFactor"))
                     .map(numbers)
                     .unwrap_or_default();
+                let texture = match pbr
+                    .and_then(|p| p.get("baseColorTexture"))
+                    .and_then(|t| t.get("index"))
+                    .and_then(Json::as_f64)
+                {
+                    Some(t) => Some(Arc::new(gltf_texture(&doc, &buffers, t as usize, read)?)),
+                    None => None,
+                };
                 Ok(Material {
                     name: m
                         .get("name")
@@ -246,16 +318,11 @@ impl Model {
                         [r, g, b, ..] => [r, g, b],
                         _ => [1.0; 3],
                     },
+                    texture,
                 })
             })
             .collect::<Result<_, String>>()?;
-        let Model {
-            points,
-            triangles,
-            materials,
-            triangle_material,
-        } = out;
-        Model::new(points, triangles, materials, triangle_material)
+        out.finish()
     }
 
     /// A binary glTF (`.glb`): its JSON chunk and binary chunk.
@@ -284,30 +351,41 @@ impl Model {
         Model::from_gltf(text, bin, read)
     }
 
-    fn new(
-        points: Vec<Vector>,
-        triangles: Vec<[usize; 3]>,
-        materials: Vec<Material>,
-        triangle_material: Vec<Option<usize>>,
-    ) -> Result<Model, String> {
-        if triangles.is_empty() {
+    /// Checks a model read from a file and works out its face colours.
+    fn finish(mut self) -> Result<Model, String> {
+        if self.triangles.is_empty() {
             return Err("no triangles".into());
         }
-        if triangles.len() > MAX_TRIANGLES {
+        if self.triangles.len() > MAX_TRIANGLES {
             return Err(format!("more than {MAX_TRIANGLES} triangles"));
         }
-        if points
-            .iter()
-            .any(|p| !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()))
-        {
+        let finite = |v: &Vector| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        if !self.points.iter().all(finite) {
             return Err("a point that is not a finite number".into());
         }
-        Ok(Model {
-            points,
-            triangles,
-            materials,
-            triangle_material,
-        })
+        let n = self.triangles.len();
+        if self.uvs.len() != n || self.normals.len() != n || self.triangle_material.len() != n {
+            return Err("per-triangle data of the wrong length".into());
+        }
+        if !self.uvs.iter().flatten().flatten().all(|u| u.is_finite())
+            || !self.normals.iter().flatten().all(finite)
+        {
+            return Err("a UV or normal that is not a finite number".into());
+        }
+        self.face_colours = (0..n)
+            .map(|i| {
+                let m = self.materials.get(self.triangle_material[i]?)?;
+                let mut c = m.colour;
+                if let Some(t) = &m.texture {
+                    let mean = texture_mean(t, &self.uvs[i]);
+                    for k in 0..3 {
+                        c[k] *= mean[k];
+                    }
+                }
+                Some([srgb(c[0]), srgb(c[1]), srgb(c[2])])
+            })
+            .collect();
+        Ok(self)
     }
 
     /// Its triangles as a static collision mesh.
@@ -315,16 +393,15 @@ impl Model {
         TriMesh::new(self.points.clone(), &self.triangles)
     }
 
-    /// The display colour (sRGB) of triangle `i`, if it has a material.
+    /// The display colour (sRGB) of triangle `i`, if it has a material: the
+    /// material's colour times its texture averaged over the triangle.
     pub fn colour(&self, i: usize) -> Option<[u8; 3]> {
-        let m = self.triangle_material.get(i).copied().flatten()?;
-        let c = self.materials.get(m)?.colour;
-        Some([srgb(c[0]), srgb(c[1]), srgb(c[2])])
+        self.face_colours.get(i).copied().flatten()
     }
 
     /// Every triangle's display colour, as [`Model::colour`] gives it.
-    pub fn colours(&self) -> Vec<Option<[u8; 3]>> {
-        (0..self.triangles.len()).map(|i| self.colour(i)).collect()
+    pub fn colours(&self) -> &[Option<[u8; 3]>] {
+        &self.face_colours
     }
 
     /// The model for a renderer, as JSON: `{"p":[[x,y,z],...] points,
@@ -370,7 +447,14 @@ impl Model {
     /// One line about it: triangles, bounds and materials.
     pub fn describe(&self) -> String {
         let (lo, hi) = self.bounds();
-        let materials: Vec<&str> = self.materials.iter().map(|m| m.name.as_str()).collect();
+        let materials: Vec<String> = self
+            .materials
+            .iter()
+            .map(|m| match &m.texture {
+                Some(t) => format!("{} (texture {}x{})", m.name, t.width, t.height),
+                None => m.name.clone(),
+            })
+            .collect();
         format!(
             "{} triangles, bounds {:.1},{:.1},{:.1} to {:.1},{:.1},{:.1}, materials [{}]",
             self.triangles.len(),
@@ -397,12 +481,14 @@ impl Model {
         if !matches!(mode, 4..=6) {
             return Ok(()); // points and lines have no faces
         }
-        let position = prim
-            .get("attributes")
-            .and_then(|a| a.get("POSITION"))
-            .and_then(Json::as_f64)
-            .ok_or("gltf: a primitive without POSITION")?;
-        let corners = reader.floats(position as usize, 3)?;
+        let attribute = |name: &str| {
+            prim.get("attributes")
+                .and_then(|a| a.get(name))
+                .and_then(Json::as_f64)
+                .map(|i| i as usize)
+        };
+        let position = attribute("POSITION").ok_or("gltf: a primitive without POSITION")?;
+        let corners = reader.floats(position, 3)?;
         let base = self.points.len();
         for p in corners.as_chunks::<3>().0 {
             let q = transform_point(world, [p[0], p[1], p[2]]);
@@ -410,6 +496,37 @@ impl Model {
                 .push(Vector::new(q[0] * 100.0, q[2] * 100.0, q[1] * 100.0));
         }
         let count = self.points.len() - base;
+        // Normals turn with the node (by its inverse transpose) into Unreal's axes.
+        let normals: Option<Vec<Vector>> = match attribute("NORMAL") {
+            Some(a) => {
+                let n = reader.floats(a, 3)?;
+                if n.len() != count * 3 {
+                    return Err("gltf: NORMAL and POSITION counts differ".into());
+                }
+                let inv = normal_matrix(world);
+                Some(
+                    n.as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|v| {
+                            let w = mul3(&inv, [v[0], v[1], v[2]]);
+                            unit(Vector::new(w[0], w[2], w[1]))
+                        })
+                        .collect(),
+                )
+            }
+            None => None,
+        };
+        let uvs: Option<Vec<[f64; 2]>> = match attribute("TEXCOORD_0") {
+            Some(a) => {
+                let t = reader.normalized(a, 2)?;
+                if t.len() != count * 2 {
+                    return Err("gltf: TEXCOORD_0 and POSITION counts differ".into());
+                }
+                Some(t.as_chunks::<2>().0.to_vec())
+            }
+            None => None,
+        };
         let index: Vec<usize> = match prim.get("indices").and_then(Json::as_f64) {
             Some(i) => reader.indices(i as usize)?,
             None => (0..count).collect(),
@@ -417,9 +534,21 @@ impl Model {
         if index.iter().any(|&i| i >= count) {
             return Err("gltf: an index past the primitive's points".into());
         }
+        let points = &self.points;
+        let (triangles, triangle_material) = (&mut self.triangles, &mut self.triangle_material);
+        let (out_uvs, out_normals) = (&mut self.uvs, &mut self.normals);
         let mut push = |a: usize, b: usize, c: usize| {
-            self.triangles.push([base + a, base + b, base + c]);
-            self.triangle_material.push(material);
+            let tri = [base + a, base + b, base + c];
+            triangles.push(tri);
+            triangle_material.push(material);
+            out_uvs.push(match &uvs {
+                Some(t) => [t[a], t[b], t[c]],
+                None => [[0.0; 2]; 3],
+            });
+            out_normals.push(match &normals {
+                Some(n) => [n[a], n[b], n[c]],
+                None => [face_normal(points[tri[0]], points[tri[1]], points[tri[2]]); 3],
+            });
         };
         match mode {
             4 => index
@@ -449,33 +578,48 @@ impl Model {
     }
 }
 
-/// An MTL file's materials (`newmtl`, `Kd`).
-pub fn parse_mtl(text: &str) -> Result<Vec<Material>, String> {
+/// An MTL file's materials (`newmtl`, `Kd`, `map_Kd`); `read` reads the
+/// textures it names. A material with a `map_Kd` texture shows the texture
+/// alone, its `Kd` dropped, as Unreal's import makes it.
+pub fn parse_mtl(text: &str, read: &ReadFile) -> Result<Vec<Material>, String> {
     let mut out: Vec<Material> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("");
         let mut words = line.split_whitespace();
+        let bad = |what: &str| format!("mtl line {}: {what}", n + 1);
         match words.next() {
             Some("newmtl") => out.push(Material {
                 name: words.collect::<Vec<_>>().join(" "),
                 colour: [0.5; 3],
+                texture: None,
             }),
             Some("Kd") => {
                 let rgb: Vec<f64> = words
                     .take(3)
                     .map(str::parse)
                     .collect::<Result<_, _>>()
-                    .map_err(|_| format!("mtl line {}: expected Kd r g b", n + 1))?;
-                let m = out
-                    .last_mut()
-                    .ok_or_else(|| format!("mtl line {}: Kd before newmtl", n + 1))?;
+                    .map_err(|_| bad("expected Kd r g b"))?;
+                let m = out.last_mut().ok_or_else(|| bad("Kd before newmtl"))?;
                 m.colour = match rgb[..] {
                     [r, g, b] => [r, g, b],
                     [v] => [v; 3],
-                    _ => return Err(format!("mtl line {}: expected Kd r g b", n + 1)),
+                    _ => return Err(bad("expected Kd r g b")),
                 };
             }
+            Some("map_Kd") => {
+                // Options (-s 1 1 1 and the like) come first; the file is last.
+                let file = words.last().ok_or_else(|| bad("map_Kd needs a file"))?;
+                let m = out.last_mut().ok_or_else(|| bad("map_Kd before newmtl"))?;
+                let bytes = read(file).map_err(|e| bad(&format!("map_Kd: {e}")))?;
+                let texture = Texture::decode(&bytes).map_err(|e| bad(&format!("{file}: {e}")))?;
+                m.texture = Some(Arc::new(texture));
+            }
             _ => {}
+        }
+    }
+    for m in &mut out {
+        if m.texture.is_some() {
+            m.colour = [1.0; 3];
         }
     }
     Ok(out)
@@ -550,6 +694,234 @@ fn obj_index(word: &str, count: usize) -> Option<usize> {
         _ => return None,
     };
     (resolved >= 0 && (resolved as usize) < count).then_some(resolved as usize)
+}
+
+/// An OBJ face corner's point, `vt` and `vn` indices (`v`, `v/vt`, `v//vn`,
+/// `v/vt/vn`; a negative index counts back from the last).
+fn obj_corner(
+    word: &str,
+    points: usize,
+    texcoords: usize,
+    normals: usize,
+) -> Option<(usize, Option<usize>, Option<usize>)> {
+    let mut parts = word.split('/');
+    let p = obj_index(parts.next()?, points)?;
+    let optional = |part: Option<&str>, count: usize| match part {
+        None | Some("") => Some(None),
+        Some(w) => obj_index(w, count).map(Some),
+    };
+    let t = optional(parts.next(), texcoords)?;
+    let n = optional(parts.next(), normals)?;
+    Some((p, t, n))
+}
+
+/// A triangle's unit normal as Unreal sees it (its corners clockwise from
+/// the front, in Unreal's left-handed axes); `+z` if it has no area.
+fn face_normal(a: Vector, b: Vector, c: Vector) -> Vector {
+    let n = (c - a).cross(b - a);
+    if n.size() > 0.0 {
+        n * (1.0 / n.size())
+    } else {
+        Vector::new(0.0, 0.0, 1.0)
+    }
+}
+
+fn unit(v: Vector) -> Vector {
+    if v.size() > 0.0 {
+        v * (1.0 / v.size())
+    } else {
+        Vector::new(0.0, 0.0, 1.0)
+    }
+}
+
+/// An OBJ's corner normals. An edge two faces share is soft if, at both its
+/// ends, their corners have the same `vn` index (every edge, without `vn`
+/// lines); a corner's normal is the mean of the face normals of the faces
+/// around its point that it reaches across soft edges, weighted by their
+/// areas and their angles there.
+fn obj_normals(
+    points: &[Vector],
+    triangles: &[[usize; 3]],
+    corner_normal: &[[Option<usize>; 3]],
+) -> Vec<[Vector; 3]> {
+    use std::collections::HashMap;
+    // Union-find over corners (triangle * 3 + k).
+    let mut parent: Vec<usize> = (0..triangles.len() * 3).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    // An edge's sides: (triangle, its corner at the smaller point, at the larger).
+    type Side = (usize, usize, usize);
+    let mut edges: HashMap<(usize, usize), Vec<Side>> = HashMap::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (tri[k], tri[(k + 1) % 3]);
+            if a == b {
+                continue;
+            }
+            let (ka, kb) = if a < b {
+                (k, (k + 1) % 3)
+            } else {
+                ((k + 1) % 3, k)
+            };
+            edges
+                .entry((a.min(b), a.max(b)))
+                .or_default()
+                .push((t, ka, kb));
+        }
+    }
+    for faces in edges.values() {
+        for (i, &(t1, a1, b1)) in faces.iter().enumerate() {
+            for &(t2, a2, b2) in &faces[i + 1..] {
+                if corner_normal[t1][a1] == corner_normal[t2][a2]
+                    && corner_normal[t1][b1] == corner_normal[t2][b2]
+                {
+                    for (x, y) in [(t1 * 3 + a1, t2 * 3 + a2), (t1 * 3 + b1, t2 * 3 + b2)] {
+                        let (rx, ry) = (root(&mut parent, x), root(&mut parent, y));
+                        parent[rx] = ry;
+                    }
+                }
+            }
+        }
+    }
+    let flat: Vec<Vector> = triangles
+        .iter()
+        .map(|tri| face_normal(points[tri[0]], points[tri[1]], points[tri[2]]))
+        .collect();
+    let mut sums = vec![Vector::ZERO; triangles.len() * 3];
+    for (t, tri) in triangles.iter().enumerate() {
+        let p = tri.map(|i| points[i]);
+        // The face normal scaled by twice the face's area.
+        let area_normal = (p[2] - p[0]).cross(p[1] - p[0]);
+        if area_normal.size() == 0.0 {
+            continue;
+        }
+        for k in 0..3 {
+            let (e1, e2) = (p[(k + 1) % 3] - p[k], p[(k + 2) % 3] - p[k]);
+            let (l1, l2) = (e1.size(), e2.size());
+            if l1 == 0.0 || l2 == 0.0 {
+                continue;
+            }
+            let angle = (e1.dot(e2) / (l1 * l2)).clamp(-1.0, 1.0).acos();
+            let r = root(&mut parent, t * 3 + k);
+            sums[r] = sums[r] + area_normal * angle;
+        }
+    }
+    (0..triangles.len())
+        .map(|t| {
+            [0, 1, 2].map(|k| {
+                let s = sums[root(&mut parent, t * 3 + k)];
+                if s.size() > 1e-12 {
+                    s * (1.0 / s.size())
+                } else {
+                    flat[t]
+                }
+            })
+        })
+        .collect()
+}
+
+/// The mean linear colour of a texture over a triangle's UVs: nearest
+/// texels at a lattice of points across it.
+fn texture_mean(t: &Texture, uv: &[[f64; 2]; 3]) -> [f64; 3] {
+    const N: usize = 4;
+    let mut sum = [0.0; 3];
+    let mut count = 0.0;
+    for i in 0..N {
+        for j in 0..N - i {
+            let (a, b) = (
+                (2 * i + 1) as f64 / (2 * N) as f64,
+                (2 * j + 1) as f64 / (2 * N) as f64,
+            );
+            let c = 1.0 - a - b;
+            let u = uv[0][0] * c + uv[1][0] * a + uv[2][0] * b;
+            let v = uv[0][1] * c + uv[1][1] * a + uv[2][1] * b;
+            let px = t.sample(u, v);
+            for k in 0..3 {
+                sum[k] += linear(px[k]);
+            }
+            count += 1.0;
+        }
+    }
+    sum.map(|s| s / count)
+}
+
+/// An 8-bit sRGB channel to linear 0..1.
+fn linear(c: u8) -> f64 {
+    let c = f64::from(c) / 255.0;
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// A glTF texture's image, decoded: from a data URI, a file, or a buffer view.
+fn gltf_texture(
+    doc: &Json,
+    buffers: &[Vec<u8>],
+    index: usize,
+    read: &ReadFile,
+) -> Result<Texture, String> {
+    let texture = list(doc, "textures")
+        .get(index)
+        .ok_or("gltf: no such texture")?;
+    let source = texture
+        .get("source")
+        .and_then(Json::as_f64)
+        .ok_or("gltf: a texture without a source (only PNG and JPEG images are read)")?;
+    let image = list(doc, "images")
+        .get(source as usize)
+        .ok_or("gltf: no such image")?;
+    let bytes = if let Some(uri) = image.get("uri").and_then(Json::as_str) {
+        match uri.strip_prefix("data:") {
+            Some(data) => {
+                let (_, encoded) = data
+                    .split_once(";base64,")
+                    .ok_or("gltf: an image data URI that is not base64")?;
+                base64_decode(encoded).ok_or("gltf: bad base64")?
+            }
+            None => read(&percent_decode(uri))?,
+        }
+    } else {
+        let num = |j: &Json, k: &str| j.get(k).and_then(Json::as_f64).unwrap_or(0.0) as usize;
+        let view = list(doc, "bufferViews")
+            .get(num(image, "bufferView"))
+            .ok_or("gltf: an image without a uri or buffer view")?;
+        let buffer = buffers
+            .get(num(view, "buffer"))
+            .ok_or("gltf: no such buffer")?;
+        let start = num(view, "byteOffset");
+        buffer
+            .get(start..start + num(view, "byteLength"))
+            .ok_or("gltf: an image runs past its buffer")?
+            .to_vec()
+    };
+    Texture::decode(&bytes).map_err(|e| format!("gltf: image {source}: {e}"))
+}
+
+/// The inverse transpose of a matrix's 3x3 part (it turns normals), as rows.
+fn normal_matrix(m: &Mat4) -> [[f64; 3]; 3] {
+    // a[r][c] = m[c][r]
+    let a = |r: usize, c: usize| m[c][r];
+    let cof = |r: usize, c: usize| {
+        let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
+        let (c1, c2) = ((c + 1) % 3, (c + 2) % 3);
+        a(r1, c1) * a(r2, c2) - a(r1, c2) * a(r2, c1)
+    };
+    // The inverse transpose is the cofactor matrix over the determinant; the
+    // scale does not matter for a normal, but its sign does.
+    let det = a(0, 0) * cof(0, 0) + a(0, 1) * cof(0, 1) + a(0, 2) * cof(0, 2);
+    let s = if det < 0.0 { -1.0 } else { 1.0 };
+    [0, 1, 2].map(|r| [0, 1, 2].map(|c| cof(r, c) * s))
+}
+
+fn mul3(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
 }
 
 /// Linear 0..1 to an 8-bit sRGB channel.
@@ -639,7 +1011,7 @@ impl Accessors<'_> {
     fn floats(&self, index: usize, components: usize) -> Result<Vec<f64>, String> {
         let (data, count, stride, ty) = self.view(index, components)?;
         if ty != 5126 {
-            return Err("gltf: positions that are not floats are not read".into());
+            return Err("gltf: positions and normals must be floats".into());
         }
         let mut out = Vec::with_capacity(count * components);
         for e in 0..count {
@@ -649,6 +1021,30 @@ impl Accessors<'_> {
                     .try_into()
                     .map_err(|_| "gltf: short data")?;
                 out.push(f64::from(f32::from_le_bytes(raw)));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A float or normalised-integer accessor (as UVs may be), flattened.
+    fn normalized(&self, index: usize, components: usize) -> Result<Vec<f64>, String> {
+        let (data, count, stride, ty) = self.view(index, components)?;
+        if ty == 5126 {
+            return self.floats(index, components);
+        }
+        let mut out = Vec::with_capacity(count * components);
+        for e in 0..count {
+            for c in 0..components {
+                out.push(match ty {
+                    5121 => f64::from(data[e * stride + c]) / 255.0,
+                    5123 => {
+                        let at = e * stride + c * 2;
+                        f64::from(u16::from_le_bytes([data[at], data[at + 1]])) / 65535.0
+                    }
+                    _ => {
+                        return Err("gltf: UVs must be floats or normalised bytes or shorts".into())
+                    }
+                });
             }
         }
         Ok(out)
@@ -926,6 +1322,78 @@ mod tests {
     fn a_missing_material_library_is_an_error() {
         let e = Model::from_obj("mtllib gone.mtl\n", &no_files).unwrap_err();
         assert!(e.contains("gone.mtl"), "{e}");
+    }
+
+    fn assets(name: &str) -> Result<Vec<u8>, String> {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../conformance/unreal/import/assets/"
+        );
+        std::fs::read(format!("{dir}{name}")).map_err(|e| format!("{name}: {e}"))
+    }
+
+    #[test]
+    fn a_textured_face_shows_its_texture_averaged_over_it() {
+        // quads.png: red top-left, green top-right, blue bottom-left, white
+        // bottom-right. A Kd beside a map_Kd is dropped.
+        let mtl = "newmtl T\nKd 0.1 0.1 0.1\nmap_Kd -s 1 1 1 quads.png\n";
+        let read = |name: &str| match name {
+            "t.mtl" => Ok(mtl.as_bytes().to_vec()),
+            _ => assets(name),
+        };
+        // vt v counts up from the bottom: v 0.9 is near the top.
+        let obj = "mtllib t.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n\
+                   vt 0.6 0.9\nvt 0.9 0.9\nvt 0.6 0.6\nvt 0.1 0.1\nvt 0.4 0.1\nvt 0.1 0.4\n\
+                   usemtl T\nf 1/1 2/2 3/3\nf 1/4 2/5 3/6\n";
+        let m = Model::from_obj(obj, &read).unwrap();
+        assert_eq!(m.materials[0].colour, [1.0; 3]);
+        assert_eq!(m.colour(0), Some([0, 255, 0]), "inside the green quarter");
+        assert_eq!(m.colour(1), Some([0, 0, 255]), "inside the blue quarter");
+        assert_eq!(m.uvs[0][0], [0.6, 1.0 - 0.9]);
+        // A face across the texture (twice, wrapping) shows a mix of it.
+        let obj = "mtllib t.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 1\nvt 2 1\nvt 0 -1\nusemtl T\nf 1/1 2/2 3/3\n";
+        let mix = Model::from_obj(obj, &read).unwrap().colour(0).unwrap();
+        assert!(mix.iter().all(|&c| (120..240).contains(&c)), "{mix:?}");
+    }
+
+    #[test]
+    fn a_gltf_texture_is_multiplied_by_its_factor() {
+        let m = Model::load("textured.gltf", &assets).unwrap();
+        let t = m.materials[0].texture.as_ref().expect("a texture");
+        assert_eq!((t.width, t.height), (16, 16));
+        assert_eq!(m.materials[0].colour, [1.0, 0.5, 0.5]);
+        // Green and blue halved (linear), red as the texture has it.
+        let plain = Model::load("textured.gltf", &|n: &str| {
+            let bytes = assets(n)?;
+            if !n.ends_with(".gltf") {
+                return Ok(bytes);
+            }
+            let doc = String::from_utf8(bytes).unwrap();
+            Ok(doc.replace("baseColorFactor", "unreadFactor").into_bytes())
+        })
+        .unwrap();
+        assert_eq!(
+            plain.materials[0].colour, [1.0; 3],
+            "the factor was removed"
+        );
+        for i in 0..2 {
+            let (a, b) = (m.colour(i).unwrap(), plain.colour(i).unwrap());
+            assert_eq!(a[0], b[0]);
+            assert!(a[1] < b[1] && a[2] < b[2], "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_or_bad_texture_is_an_error() {
+        let read = |name: &str| match name {
+            "t.mtl" => Ok(b"newmtl T\nmap_Kd gone.png\n".to_vec()),
+            "bad.mtl" => Ok(b"newmtl T\nmap_Kd t.mtl\n".to_vec()),
+            _ => Err(format!("no file '{name}'")),
+        };
+        let e = Model::from_obj("mtllib t.mtl\n", &read).unwrap_err();
+        assert!(e.contains("gone.png"), "{e}");
+        let e = Model::from_obj("mtllib bad.mtl\n", &read).unwrap_err();
+        assert!(e.contains("neither PNG nor JPEG"), "{e}");
     }
 
     #[test]

@@ -563,7 +563,6 @@ pub fn render(shapes: &[DrawShape], view: &ViewInfo, width: usize, height: usize
             _ => None,
         };
         let colours = model.map(|m| m.colours());
-        let colours = colours.as_deref();
         for (fi, face) in mesh_of(&s.geometry).into_iter().enumerate() {
             let col = match colours.and_then(|c| c[fi]) {
                 Some(c) => [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])],

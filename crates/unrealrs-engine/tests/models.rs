@@ -2,7 +2,8 @@
 //! read by unrealrs, against what UE 5.8.4's importers made of it
 //! (`conformance/unreal/import/recordings/imports.jsonl`, written by
 //! `conformance/unreal/import/import.sh`): the same triangles, corner order
-//! included, in the same places, with the same materials and colours.
+//! included, in the same places, with the same normals and UVs at each corner,
+//! the same materials and colours, and the same textures.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,35 @@ use unrealrs_engine::model::Model;
 
 fn import_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/unreal/import")
+}
+
+/// What a triangle's corners carry, in the order `canonical` turns them to.
+#[derive(Clone, Debug)]
+struct Corners {
+    normals: [[f64; 3]; 3],
+    uvs: [[f64; 2]; 3],
+}
+
+/// Where `canonical` starts a triangle.
+fn start(tri: [[f64; 3]; 3]) -> usize {
+    let c: Vec<String> = tri.iter().map(|&p| corner_text(p)).collect();
+    (0..3).min_by_key(|&i| c[i].clone()).unwrap_or(0)
+}
+
+fn corner_text(c: [f64; 3]) -> String {
+    let r = |x: f64| {
+        let v = (x * 1000.0).round() / 1000.0;
+        if v == 0.0 {
+            0.0
+        } else {
+            v
+        }
+    };
+    format!("{:.3},{:.3},{:.3}", r(c[0]), r(c[1]), r(c[2]))
+}
+
+fn turned<T: Copy>(a: [T; 3], from: usize) -> [T; 3] {
+    [a[from], a[(from + 1) % 3], a[(from + 2) % 3]]
 }
 
 /// A triangle as text, its corners rounded to 1e-3 cm and rotated to start at
@@ -52,6 +82,11 @@ fn models_import_as_unreal_imports_them() {
     // Per file: material name -> sorted triangles; and material name -> colour.
     let mut unreal: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
     let mut colours: BTreeMap<(String, String), [f64; 3]> = BTreeMap::new();
+    // Per file: triangle -> its corners' normals and UVs, as Unreal made them.
+    let mut corners: BTreeMap<String, Vec<(String, Corners)>> = BTreeMap::new();
+    // Per file: material name -> its texture's asset name; texture -> size.
+    let mut textured: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut sizes: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for line in text.lines() {
         let rec = Json::parse(line).expect("a JSON line");
         let file = rec.get("file").and_then(Json::as_str).unwrap().to_string();
@@ -65,6 +100,31 @@ fn models_import_as_unreal_imports_them() {
                     .map(|m| m.as_str().unwrap().to_string())
                     .collect();
                 let sections = rec.get("sections").and_then(Json::as_array).unwrap();
+                let normals = rec.get("normals").and_then(Json::as_array).unwrap();
+                let uvs = rec.get("uvs").and_then(Json::as_array).unwrap();
+                for (s, section) in sections.iter().enumerate() {
+                    let tris = section.as_array().unwrap();
+                    let n = normals[s].as_array().unwrap();
+                    let t = uvs[s].as_array().unwrap();
+                    for (i, tri) in tris.iter().enumerate() {
+                        let three = |j: &Json| -> Vec<Vec<f64>> {
+                            j.as_array().unwrap().iter().map(numbers).collect()
+                        };
+                        let (p, n, t) = (three(tri), three(&n[i]), three(&t[i]));
+                        let pos = [0, 1, 2].map(|k| [p[k][0], p[k][1], p[k][2]]);
+                        let from = start(pos);
+                        corners.entry(file.clone()).or_default().push((
+                            canonical(pos),
+                            Corners {
+                                normals: turned(
+                                    [0, 1, 2].map(|k| [n[k][0], n[k][1], n[k][2]]),
+                                    from,
+                                ),
+                                uvs: turned([0, 1, 2].map(|k| [t[k][0], t[k][1]]), from),
+                            },
+                        ));
+                    }
+                }
                 for (slot, section) in slots.iter().zip(sections) {
                     let entry = unreal
                         .entry(file.clone())
@@ -96,12 +156,26 @@ fn models_import_as_unreal_imports_them() {
                     .iter()
                     .find_map(|k| vectors.get(k))
                     .map_or(vec![1.0, 1.0, 1.0], numbers);
-                colours.insert((file, name), [colour[0], colour[1], colour[2]]);
+                colours.insert(
+                    (file.clone(), name.clone()),
+                    [colour[0], colour[1], colour[2]],
+                );
+                let textures = rec.get("textures").unwrap();
+                if let Some(t) = ["DiffuseColorMap", "BaseColorTexture"]
+                    .iter()
+                    .find_map(|k| textures.get(k).and_then(Json::as_str))
+                {
+                    textured.insert((file, name), t.to_string());
+                }
+            }
+            Some("Texture2D") => {
+                let asset = rec.get("asset").and_then(Json::as_str).unwrap().to_string();
+                sizes.insert(asset, rec.get("size").map(numbers).unwrap());
             }
             _ => {}
         }
     }
-    assert_eq!(unreal.len(), 6, "six files were recorded");
+    assert_eq!(unreal.len(), 16, "sixteen files were recorded");
     for (file, slots) in &unreal {
         let assets = dir.join("assets");
         let read =
@@ -129,10 +203,69 @@ fn models_import_as_unreal_imports_them() {
             list.sort();
         }
         assert_eq!(ours, theirs, "{file}: triangles by material");
+        // Each corner's normal (Unreal packs normals in 8 bits a component)
+        // and, where the file has UVs (Unreal makes some up for an OBJ
+        // without), its UV.
+        let source = std::fs::read_to_string(assets.join(file)).unwrap_or_default();
+        let has_uvs = !file.ends_with(".obj") || source.lines().any(|l| l.starts_with("vt "));
+        for (key, want) in &corners[file] {
+            let i = (0..model.triangles.len())
+                .find(|&i| {
+                    let p = model.triangles[i].map(|k| {
+                        let v = model.points[k];
+                        [v.x, v.y, v.z]
+                    });
+                    canonical(p) == *key
+                })
+                .unwrap_or_else(|| panic!("{file}: no triangle {key}"));
+            let p = model.triangles[i].map(|k| {
+                let v = model.points[k];
+                [v.x, v.y, v.z]
+            });
+            let from = start(p);
+            let normals = turned(model.normals[i].map(|n| [n.x, n.y, n.z]), from);
+            let uvs = turned(model.uvs[i], from);
+            for k in 0..3 {
+                for c in 0..3 {
+                    assert!(
+                        (normals[k][c] - want.normals[k][c]).abs() < 0.01,
+                        "{file}: {key} corner {k} normal {:?}, Unreal {:?}",
+                        normals[k],
+                        want.normals[k]
+                    );
+                }
+                if has_uvs {
+                    for c in 0..2 {
+                        assert!(
+                            (uvs[k][c] - want.uvs[k][c]).abs() < 1e-4,
+                            "{file}: {key} corner {k} UV {:?}, Unreal {:?}",
+                            uvs[k],
+                            want.uvs[k]
+                        );
+                    }
+                }
+            }
+        }
         for m in &model.materials {
             let want = colours
                 .get(&(file.clone(), m.name.clone()))
                 .unwrap_or_else(|| panic!("{file}: Unreal made no material {}", m.name));
+            let texture = textured.get(&(file.clone(), m.name.clone()));
+            assert_eq!(
+                m.texture.is_some(),
+                texture.is_some(),
+                "{file}: {} has a texture in one and not the other",
+                m.name
+            );
+            if let (Some(ours), Some(theirs)) = (&m.texture, texture) {
+                let size = &sizes[theirs];
+                assert_eq!(
+                    [ours.width as f64, ours.height as f64],
+                    [size[0], size[1]],
+                    "{file}: {} texture size",
+                    m.name
+                );
+            }
             for k in 0..3 {
                 assert!(
                     (m.colour[k] - want[k]).abs() < 1e-6,

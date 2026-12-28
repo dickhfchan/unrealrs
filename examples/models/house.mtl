@@ -1,0 +1,4 @@
+# One material: colours from palette.png, a texture of four cells.
+newmtl Palette
+Kd 1 1 1
+map_Kd palette.png

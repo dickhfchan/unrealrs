@@ -285,16 +285,23 @@ components each frame, and writes the recording. `-benchmark -fps=60` fixes the 
 `import/import.sh <out.jsonl> <file>...` imports model files with UE 5.8.4's own importers
 (Interchange, default settings), headless. It runs `import/dump_import.py` through the Python
 plugin in a content-only project, so nothing is built. For each static mesh it makes, it writes the
-triangles in Unreal units, corner order included, by material slot; for each material, the colour
-parameters. `import/recordings/imports.jsonl` holds the recorded imports of `import/assets/`:
+triangles in Unreal units, corner order included, by material slot, with each corner's normal and
+UV; for each material, its colour, texture and scalar parameters; for each texture, its size.
+`import/recordings/imports.jsonl` holds the recorded imports of `import/assets/`:
 - OBJ with MTL materials, quads, polygons of five and six corners, concave polygons, `v/vt/vn`
   corners and negative indices;
 - glTF and GLB with data URIs and a `.bin` file, TRS and matrix nodes, a mesh used by two nodes,
-  a triangle strip, byte and short indices, and primitives with and without materials.
+  a triangle strip, byte and short indices, and primitives with and without materials;
+- textures: an OBJ with `vt`, `vn` and a `map_Kd` PNG beside a `Kd`, and a glTF with `NORMAL`,
+  `TEXCOORD_0` and a JPEG `baseColorTexture` beside a `baseColorFactor`;
+- normals: two faces bent at a shared edge, as an OBJ without `vn`, with `s 1`, with `vn` indices
+  that differ along the edge, with ones that agree, with a UV seam along it, and as a fan of three
+  faces; and as a glTF without `NORMAL`.
 
 `crates/unrealrs-engine/tests/models.rs` reads the same files with `unrealrs_engine::model` and
-checks the same triangles, winding and places, by material, with the same colours. All six files
-match. What the recordings showed:
+checks the same triangles, winding and places, by material, with the same normals (within
+Unreal's 8-bit packing) and UVs at every corner, the same colours, and textures of the same size.
+All sixteen files match. What the recordings showed:
 
 - OBJ points land at `(x, -y, z)` with no scaling. A triangle keeps its corners. A polygon is
   ear-clipped: the clipper starts at corner 0. If that corner is an ear (convex, with no other
@@ -309,6 +316,16 @@ match. What the recordings showed:
   `-1`.
 - Colours: an MTL's `Kd` becomes `DiffuseColor`, and `baseColorFactor` becomes `BaseColorFactor`
   (white if absent).
+- Textures: an MTL's `map_Kd` becomes `DiffuseColorMap` (weight 1) and its `Kd` is dropped. A glTF
+  `baseColorTexture` becomes `BaseColorTexture` beside `BaseColorFactor`. Both import as sRGB.
+- UVs: an OBJ's `vt u v` becomes `(u, 1 - v)`; a glTF's `TEXCOORD_0` stays as written (0 where
+  there is none). Interchange makes up UVs for an OBJ without `vt` lines; unrealrs leaves them 0,
+  and the test skips them.
+- Normals: a glTF's `NORMAL` stays, in Unreal's axes; without one, each triangle is flat. An OBJ's
+  `vn` values are never used. Each corner's normal is made instead: an edge between two faces is
+  hard where their corners' `vn` indices differ at either end (never, without `vn`); the normal is
+  the mean of the face normals around the point that the corner reaches across soft edges, weighted
+  by each face's area times its angle there. `s` lines and UV seams change nothing.
 
 ## Level exporter
 

@@ -504,8 +504,16 @@ script's folder, the way Unreal's own importer (Interchange, default settings) r
   them, concave ones included.
 - **glTF:** metres become cm and y-up becomes z-up: `(x, y, z)` lands at `(100x, 100z, 100y)`.
   Every node's transform is baked in, and all the scene's meshes are combined into one model.
-- **Colours:** each triangle takes its material's colour, from an MTL's `Kd` or a glTF
-  `baseColorFactor`.
+- **Colours and textures:** each triangle takes its material's colour, from an MTL's `Kd` or a
+  glTF `baseColorFactor`. A texture (PNG or JPEG, decoded without any library) multiplies it: an
+  MTL's `map_Kd` replaces its `Kd`, as Unreal's import does, and a glTF's `baseColorTexture` is
+  multiplied by its factor. A triangle is drawn in one colour, its texture averaged over its UVs.
+  This suits low-poly models coloured from a palette texture; a detailed texture shows only as
+  each face's mean colour.
+- **UVs and normals** are read as Unreal makes them: an OBJ's `vt` with v flipped, a glTF's
+  `TEXCOORD_0` as written, a glTF's `NORMAL` in Unreal's axes. An OBJ's normals are made from its
+  faces, smoothed across edges whose `vn` indices agree (`model.normals`). The page shades each
+  face flat.
 - **An actor with a model draws the model, not its collision shapes.** Unreal hides collision in
   game the same way. `modelloc=`, `modelrot=` and `modelscale=` place the model on the actor, such
   as a character's feet at its capsule's base: `spawn Pawn Hero capsule=34,88 ... model=hero.glb
@@ -518,8 +526,9 @@ script's folder, the way Unreal's own importer (Interchange, default settings) r
 - A Blueprint class may name a model in its `defaults`. The model is read when the class is
   defined, so `SpawnActor` needs no file access. `save` and `load` keep models, by file name.
 
-Textures, normals, UVs, skinned meshes and animation are not read. `examples/garden.ues` is a scene
-built this way, with a GLB hero, OBJ trees and glTF crates (`examples/models/`).
+Skinned meshes and animation are not read. `examples/garden.ues` is a scene built this way, with a
+GLB hero, OBJ trees, an OBJ house coloured by a palette texture and glTF crates
+(`examples/models/`).
 
 ### Game logic in Rust
 

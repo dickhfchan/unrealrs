@@ -1,0 +1,19 @@
+mtllib textured.mtl
+v 0 0 0
+v 100 0 0
+v 100 100 0
+v 0 100 0
+v 0 0 100
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+vt 0.25 0.75
+vn 0 0 1
+vn 0.6 0 0.8
+vn 0 0.6 0.8
+vn 0 -1 0
+usemtl Tex
+f 1/1/1 2/2/2 3/3/3 4/4/1
+usemtl Plain
+f 1/1/4 2/2/4 5/5/4

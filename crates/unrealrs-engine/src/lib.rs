@@ -25,6 +25,7 @@ pub mod framework;
 mod gameplay;
 pub mod gas;
 pub mod gas_script;
+pub mod image;
 pub mod input;
 mod mass;
 pub mod model;
