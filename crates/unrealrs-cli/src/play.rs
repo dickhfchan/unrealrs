@@ -13,6 +13,9 @@
 //!   `releaseall` and `mouse <dx> <dy>` for the first player controller.
 //! - `POST /exec` scene-script commands (no file access), answered with
 //!   their output, as the MCP server's `exec`.
+//! - `GET /model?f=<file>` a model a frame's shape names by `"m"`, as
+//!   `unrealrs_engine::model::Model::to_json` gives it: frames name models,
+//!   so the page fetches each one once.
 //! - `GET /sounds` the sounds a frame's `"sfx"` may name, as tones for the
 //!   page to synthesise (see `unrealrs_engine::presentation`).
 //! - `GET /screenshot.png?w=<px>&h=<px>` the player's view as a PNG, drawn as
@@ -220,6 +223,8 @@ enum Command {
     Screenshot(usize, usize, Sender<Vec<u8>>),
     /// The sound definitions' JSON.
     Sounds(Sender<String>),
+    /// A model's JSON, if the world has loaded that file.
+    Model(String, Sender<Option<String>>),
 }
 
 impl Game {
@@ -234,6 +239,9 @@ impl Game {
             }
             Command::Sounds(reply) => {
                 let _ = reply.send(self.session.world.presentation.sounds_json());
+            }
+            Command::Model(file, reply) => {
+                let _ = reply.send(self.session.world.models.get(&file).map(|m| m.to_json()));
             }
             Command::Screenshot(width, height, reply) => {
                 use unrealrs_engine::render;
@@ -500,6 +508,22 @@ fn handle(
             let json = answer.recv().map_err(|_| gone())?;
             respond(&mut stream, "200 OK", "application/json", json.as_bytes())
         }
+        ("GET", "/model") => {
+            let query = request.path.split_once('?').map_or("", |(_, q)| q);
+            let file = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("f="))
+                .map(percent_decode)
+                .unwrap_or_default();
+            let (reply, answer) = mpsc::channel();
+            commands
+                .send(Command::Model(file, reply))
+                .map_err(|_| gone())?;
+            match answer.recv().map_err(|_| gone())? {
+                Some(json) => respond(&mut stream, "200 OK", "application/json", json.as_bytes()),
+                None => respond(&mut stream, "404 Not Found", text, b"no such model\n"),
+            }
+        }
         ("GET", "/screenshot.png") => {
             let query = request.path.split_once('?').map_or("", |(_, q)| q);
             let size = |key: &str, default: usize, max: usize| {
@@ -525,6 +549,30 @@ fn handle(
             b"method not allowed\n",
         ),
     }
+}
+
+/// A URL query value with its `%XX` escapes and `+` decoded.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                (Some(h), Some(l)) => {
+                    out.push((h * 16 + l) as u8);
+                    i += 3;
+                    continue;
+                }
+                _ => out.push(b'%'),
+            },
+            b'+' => out.push(b' '),
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Sends each new frame as a server-sent event until the client goes away.
@@ -635,6 +683,15 @@ hud hello
             let frame_path = tmp.join("frame.json");
             let out_path = tmp.join("page.rgb");
             std::fs::write(&frame_path, &game.frame_json).unwrap();
+            let models_path = tmp.join("models.json");
+            let models: Vec<String> = game
+                .session
+                .world
+                .models
+                .iter()
+                .map(|(file, m)| format!("{}:{}", json_str(file), m.to_json()))
+                .collect();
+            std::fs::write(&models_path, format!("{{{}}}", models.join(","))).unwrap();
             let run = std::process::Command::new("node")
                 .arg(format!("{dir}play_render_test.js"))
                 .arg(format!("{dir}play.html"))
@@ -642,6 +699,7 @@ hud hello
                 .arg(w.to_string())
                 .arg(h.to_string())
                 .arg(&out_path)
+                .arg(&models_path)
                 .output();
             let Ok(out) = run else {
                 eprintln!("node not found; the renderer comparison was skipped");
@@ -657,6 +715,7 @@ hud hello
                 .arg(format!("{dir}play_page_test.js"))
                 .arg(format!("{dir}play.html"))
                 .arg(&frame_path)
+                .arg(&models_path)
                 .output()
                 .unwrap();
             assert!(

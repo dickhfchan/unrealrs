@@ -168,7 +168,7 @@ mod scenes {
         draw_list(&s.world)
             .into_iter()
             .filter_map(|d| match d.geometry {
-                DrawGeometry::Model { faces, .. } => Some((d.actor, faces.len())),
+                DrawGeometry::Model { model, .. } => Some((d.actor, model.triangles.len())),
                 _ => None,
             })
             .collect()
@@ -191,10 +191,22 @@ run 120",
         let drawn = draw_list(&s.world);
         let tree: Vec<_> = drawn.iter().filter(|d| d.actor == "Tree").collect();
         assert_eq!(tree.len(), 1, "drawn once, as the model");
-        let DrawGeometry::Model { colours, .. } = &tree[0].geometry else {
+        let DrawGeometry::Model { file, model } = &tree[0].geometry else {
             panic!("not a model: {:?}", tree[0].geometry);
         };
-        assert!(colours.iter().all(Option::is_some));
+        assert_eq!(file, "models/tree.obj");
+        assert!(model.colours().iter().all(Option::is_some));
+        // A frame names the model; the page fetches its triangles once.
+        let frame = unrealrs_engine::camera::draw_list_json(&s.world);
+        assert!(
+            frame.contains("\"k\":\"model\",\"m\":\"models/tree.obj\""),
+            "{frame}"
+        );
+        assert!(!frame.contains("\"fc\""));
+        let json = s.world.models["models/tree.obj"].to_json();
+        assert!(
+            json.starts_with("{\"p\":[[") && json.contains("],\"t\":[[") && json.ends_with("]]}")
+        );
     }
 
     #[test]

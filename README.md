@@ -69,6 +69,7 @@ The server has no other dependencies and speaks plain HTTP, so it can be driven 
 | `POST /input` | lines of `press <Key> [x [y [z]]]`, `release <Key>`, `releaseall`, `mouse <dx> <dy>` (keys are Unreal's `EKeys` names) |
 | `POST /exec` | scene-script commands, answered with their output (no file access) |
 | `GET /sounds` | the sounds a frame may play, as tones for the page to synthesise |
+| `GET /model?f=<file>` | a model a frame names, fetched once by the page (frames name models rather than carry their triangles) |
 | `GET /screenshot.png?w=640&h=360` | the player's view as a PNG, as the MCP `screenshot` tool draws it |
 
 ```sh

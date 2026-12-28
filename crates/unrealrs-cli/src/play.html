@@ -67,7 +67,7 @@ resize();
 let source = null;
 function connect() {
   source = new EventSource("/stream");
-  source.onmessage = (e) => { frame = JSON.parse(e.data); frames++; dirty = true; playSounds(frame); };
+  source.onmessage = (e) => { frame = JSON.parse(e.data); frames++; dirty = true; playSounds(frame); fetchModels(frame); };
   source.onerror = () => {
     info.textContent = "disconnected; retrying...";
     source.close();
@@ -76,7 +76,19 @@ function connect() {
 }
 if (window.EventSource) connect(); else setInterval(poll, 33);
 async function poll() {
-  try { const r = await fetch("/frame"); frame = await r.json(); frames++; dirty = true; playSounds(frame); } catch (e) {}
+  try { const r = await fetch("/frame"); frame = await r.json(); frames++; dirty = true; playSounds(frame); fetchModels(frame); } catch (e) {}
+}
+// Fetches, once each, the models a frame names that the page has not got.
+const asked = new Set();
+function fetchModels(f) {
+  for (const s of f.shapes || []) {
+    if (s.k !== "model" || models[s.m] || asked.has(s.m)) continue;
+    asked.add(s.m);
+    fetch("/model?f=" + encodeURIComponent(s.m))
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((m) => { addModel(s.m, m); dirty = true; })
+      .catch(() => setTimeout(() => asked.delete(s.m), 2000));
+  }
 }
 
 // ---- input -------------------------------------------------------------
@@ -312,12 +324,21 @@ function roundMesh(r, h) {
     }
   return faces;
 }
+// Models by file, as /model gives them ({p: points, t: triangles, fc:
+// colours}), with their faces: a frame's model shape names one by "m".
+const models = {};
+function addModel(file, m) {
+  models[file] = { f: m.t.map((t) => t.map((i) => m.p[i])), fc: m.fc };
+}
 function meshOf(s) {
   if (s.k === "box") return boxMesh(s.e);
   if (s.k === "sphere") return roundMesh(s.r, s.r);
   if (s.k === "capsule") return roundMesh(s.r, s.h);
+  if (s.k === "model") return (models[s.m] || {}).f || [];
   return s.f || [];
 }
+// A model shape's face colours (null where its material has none).
+function faceColours(s) { return s.k === "model" ? (models[s.m] || {}).fc || [] : null; }
 
 // ---- colours -----------------------------------------------------------
 const palette = { player: [70, 150, 255], pawn: [230, 120, 60], body: [200, 170, 90],
@@ -481,9 +502,9 @@ function renderFrame(raster, frame) {
   for (const s of frame.shapes) {
     const base = baseColour(s.t), alpha = s.o ? 0.55 : 1;
     const centre = s.c, model = s.k === "model";
-    const faces = meshOf(s);
+    const faces = meshOf(s), fc = faceColours(s);
     for (let fi = 0; fi < faces.length; fi++) {
-      const face = faces[fi], col = (model && s.fc[fi]) || base;
+      const face = faces[fi], col = (model && fc[fi]) || base;
       const w = face.map((p) => add(rotate(s.q, [p[0] * s.s[0], p[1] * s.s[1], p[2] * s.s[2]]), centre));
       // Newell's normal: sound for any polygon, even one with repeated corners.
       let n = [0, 0, 0];
@@ -604,9 +625,9 @@ function makeGL(canvas) {
     const solid = batch(), edges = batch(), glass = [];
     for (const s of frame.shapes) {
       const base = baseColour(s.t), centre = s.c, model = s.k === "model";
-      const faces = meshOf(s);
+      const faces = meshOf(s), fc = faceColours(s);
       for (let fi = 0; fi < faces.length; fi++) {
-        const face = faces[fi], col = (model && s.fc[fi]) || base;
+        const face = faces[fi], col = (model && fc[fi]) || base;
         const w = face.map((p) => add(rotate(s.q, [p[0] * s.s[0], p[1] * s.s[1], p[2] * s.s[2]]), centre));
         let nrm = [0, 0, 0];
         for (let i = 0; i < w.length; i++) {

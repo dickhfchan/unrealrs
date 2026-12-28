@@ -512,7 +512,10 @@ pub(crate) fn command(
 /// Every collision shape in world space, as a JSON list for a renderer:
 /// `{"a":actor,"k":"box"|"sphere"|"capsule"|"convex","c":[x,y,z] centre,
 /// "q":[x,y,z,w] rotation,"s":[x,y,z] scale,"e":[hx,hy,hz] | "r":radius
-/// [,"h":half height] | "f":[[[x,y,z],...],...] faces,"t":kind,"o":overlap}`
+/// [,"h":half height] | "f":[[[x,y,z],...],...] faces,"t":kind,"o":overlap}`,
+/// or `"k":"model","m":file` for a model, whose triangles
+/// [`crate::model::Model::to_json`] gives (`world.models[file]`), so a page
+/// fetches each model once.
 /// where the kind is `player`, `pawn`, `body`, `proj` or `static`, or the
 /// colour an actor's `color:rrggbb` tag gives.
 pub fn draw_list_json(world: &World) -> String {
@@ -547,19 +550,8 @@ pub fn draw_list_json(world: &World) -> String {
                     num(*half_height)
                 ),
                 DrawGeometry::Faces(faces) => faces_json(faces),
-                DrawGeometry::Model { faces, colours } => {
-                    let colours: Vec<String> = colours
-                        .iter()
-                        .map(|c| match c {
-                            Some([r, g, b]) => format!("[{r},{g},{b}]"),
-                            None => "null".into(),
-                        })
-                        .collect();
-                    format!(
-                        "{},\"fc\":[{}]",
-                        faces_json(faces).replace("\"k\":\"convex\"", "\"k\":\"model\""),
-                        colours.join(",")
-                    )
+                DrawGeometry::Model { file, .. } => {
+                    format!("\"k\":\"model\",\"m\":{}", json_str(file))
                 }
             };
             let q = s.rotation;

@@ -31,11 +31,12 @@ pub enum DrawGeometry {
     },
     /// Convex faces (a hull's, or a mesh's triangles).
     Faces(Vec<Vec<Vector>>),
-    /// A model's triangles, each with its material's colour (sRGB) if it has
-    /// one; drawn from both sides, without outlines.
+    /// A model (its triangles, each with its material's colour if it has
+    /// one), drawn from both sides, without outlines. `file` names it in the
+    /// world's model cache, so a page can fetch it once.
     Model {
-        faces: Vec<Vec<Vector>>,
-        colours: Vec<Option<[u8; 3]>>,
+        file: String,
+        model: std::sync::Arc<crate::model::Model>,
     },
 }
 
@@ -133,12 +134,8 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
             items.push(DrawShape {
                 actor: actor.name.clone(),
                 geometry: DrawGeometry::Model {
-                    faces: m
-                        .triangles
-                        .iter()
-                        .map(|tri| tri.iter().map(|&i| m.points[i]).collect())
-                        .collect(),
-                    colours: (0..m.triangles.len()).map(|i| m.colour(i)).collect(),
+                    file: c.file.clone(),
+                    model: std::sync::Arc::clone(m),
                 },
                 centre: t.translation,
                 rotation: t.rotation,
@@ -488,9 +485,14 @@ fn mesh_of(g: &DrawGeometry) -> Vec<Vec<V3>> {
             radius,
             half_height,
         } => round_mesh(*radius, *half_height),
-        DrawGeometry::Faces(faces) | DrawGeometry::Model { faces, .. } => faces
+        DrawGeometry::Faces(faces) => faces
             .iter()
             .map(|f| f.iter().map(|&p| v3(p)).collect())
+            .collect(),
+        DrawGeometry::Model { model, .. } => model
+            .triangles
+            .iter()
+            .map(|t| t.iter().map(|&i| v3(model.points[i])).collect())
             .collect(),
     }
 }
@@ -556,10 +558,12 @@ pub fn render(shapes: &[DrawShape], view: &ViewInfo, width: usize, height: usize
         let base = base_colour(&s.kind);
         let alpha = if s.overlap { 0.55 } else { 1.0 };
         let centre = v3(s.centre);
-        let colours = match &s.geometry {
-            DrawGeometry::Model { colours, .. } => Some(colours),
+        let model = match &s.geometry {
+            DrawGeometry::Model { model, .. } => Some(model),
             _ => None,
         };
+        let colours = model.map(|m| m.colours());
+        let colours = colours.as_deref();
         for (fi, face) in mesh_of(&s.geometry).into_iter().enumerate() {
             let col = match colours.and_then(|c| c[fi]) {
                 Some(c) => [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])],

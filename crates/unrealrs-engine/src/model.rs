@@ -322,6 +322,40 @@ impl Model {
         Some([srgb(c[0]), srgb(c[1]), srgb(c[2])])
     }
 
+    /// Every triangle's display colour, as [`Model::colour`] gives it.
+    pub fn colours(&self) -> Vec<Option<[u8; 3]>> {
+        (0..self.triangles.len()).map(|i| self.colour(i)).collect()
+    }
+
+    /// The model for a renderer, as JSON: `{"p":[[x,y,z],...] points,
+    /// "t":[[a,b,c],...] triangles,"fc":[[r,g,b]|null,...] their colours}`.
+    pub fn to_json(&self) -> String {
+        use std::fmt::Write;
+        let num = unrealrs_core::num;
+        let mut out = String::from("{\"p\":[");
+        for (i, p) in self.points.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "," };
+            let _ = write!(out, "{sep}[{},{},{}]", num(p.x), num(p.y), num(p.z));
+        }
+        out.push_str("],\"t\":[");
+        for (i, [a, b, c]) in self.triangles.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "," };
+            let _ = write!(out, "{sep}[{a},{b},{c}]");
+        }
+        out.push_str("],\"fc\":[");
+        for (i, c) in self.colours().iter().enumerate() {
+            out.push_str(if i == 0 { "" } else { "," });
+            match c {
+                Some([r, g, b]) => {
+                    let _ = write!(out, "[{r},{g},{b}]");
+                }
+                None => out.push_str("null"),
+            }
+        }
+        out.push_str("]}");
+        out
+    }
+
     /// The bounds' min and max corners.
     pub fn bounds(&self) -> (Vector, Vector) {
         let mut lo = Vector::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
