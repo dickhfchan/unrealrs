@@ -302,3 +302,30 @@ run 60",
     );
     assert!((at(&s, "C2") - p2).size() < 41.0, "{:?}", at(&s, "C2"));
 }
+
+#[test]
+fn a_40_cm_box_flung_round_a_joint_is_conditioned_as_a_ball() {
+    // joint_fling.ues: a 40 cm box and a 10 cm ball, each 40 cm from a joint
+    // to the world and moving at 200 cm/s, turn alike (3.40° the first frame).
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let (_, error) = s.run_script(
+        "set gravity_z=0
+spawn Actor Box loc=0,0,0 box=20,20,20 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint J1 loc=40,0,0 actor1=Box
+spawn Actor Ball loc=0,300,0 radius=10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint J2 loc=40,300,0 actor1=Ball
+run 1",
+    );
+    assert_eq!(error, None);
+    let yaw = |n: &str| {
+        let t = s.world.world_transform(s.world.find_actor(n).unwrap());
+        t.rotation.rotator().yaw
+    };
+    assert!(
+        (yaw("Box") - yaw("Ball")).abs() < 1e-6,
+        "{} {}",
+        yaw("Box"),
+        yaw("Ball")
+    );
+    assert!((yaw("Box") + 3.40).abs() < 0.05, "{}", yaw("Box"));
+}

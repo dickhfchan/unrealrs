@@ -1,0 +1,30 @@
+# Probe: bodies flung round a joint to the world. Gravity off; each body
+# starts at 200 cm/s along y, the joint d cm along +x from its centre
+# (ball joint, linear locked, angular free). S<r>_<d>: a ball of radius r;
+# B<s>_<d>: a box of side s. 8 kg unless noted.
+set gravity_z=0
+spawn Actor S10_20 loc=0,-3000,0 radius=10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JS10_20 loc=20,-3000,0 actor1=S10_20
+spawn Actor S10_40 loc=0,-2700,0 radius=10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JS10_40 loc=40,-2700,0 actor1=S10_40
+spawn Actor S5_20 loc=0,-2400,0 radius=5 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JS5_20 loc=20,-2400,0 actor1=S5_20
+spawn Actor S20_20 loc=0,-2100,0 radius=20 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JS20_20 loc=20,-2100,0 actor1=S20_20
+spawn Actor B20_20 loc=0,-1800,0 box=10,10,10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB20_20 loc=20,-1800,0 actor1=B20_20
+spawn Actor B20_40 loc=0,-1500,0 box=10,10,10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB20_40 loc=40,-1500,0 actor1=B20_40
+spawn Actor B20_60 loc=0,-1200,0 box=10,10,10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB20_60 loc=60,-1200,0 actor1=B20_60
+spawn Actor B20_12 loc=0,-900,0 box=10,10,10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB20_12 loc=12,-900,0 actor1=B20_12
+spawn Actor B10_20 loc=0,-600,0 box=5,5,5 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB10_20 loc=20,-600,0 actor1=B10_20
+spawn Actor B40_20 loc=0,-300,0 box=20,20,20 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB40_20 loc=20,-300,0 actor1=B40_20
+spawn Actor B40_40 loc=0,0,0 box=20,20,20 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB40_40 loc=40,0,0 actor1=B40_40
+spawn Actor B20x40_20 loc=0,300,0 box=10,20,10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JB20x40_20 loc=20,300,0 actor1=B20x40_20
+run 30

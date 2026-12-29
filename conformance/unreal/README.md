@@ -634,6 +634,7 @@ Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` 
 | `joint_linear_drive.ues`, `joint_linear_drive2.ues` | linear drives on free axes: velocity targets with strength 1, 10, 100; position targets with strength 10 and 100, with and without velocity strength; an 80 kg box; a force limit; one axis driven; the frame turned 90°; two bodies of 8 and 80 kg driven apart; boxes held up against gravity; a drive 30 cm off the centre with rotation free | acceleration mode: the implicit spring-damper on the relative motion, independent of mass; the force limit caps the acceleration (1000 cm/s²); damping only with a velocity target; targets in the joint's frame |
 | `joint_soft_limits.ues` | boxes spinning into 10° twist and swing limits and sliding into a 10 cm linear limit, hard and soft at stiffness 50 and 500 and damping 5 and 50, one at 80 kg | angular limits are soft at 50 and 5 by default and stop as hard ones; a soft linear limit is a two-way spring-damper past the limit at 1.5 × stiffness and 1.2 × damping, independent of mass |
 | `joint_parent_dominates.ues` | pairs of 20 cm boxes on a ball joint, child or parent moving at 200 cm/s, with and without `parentdominates`, an 80 kg child, a child pulled straight away, a child jointed to the world | a dominating parent is not moved by the joint at all, and the child moves as if jointed to the world, but following the parent |
+| `joint_fling.ues` | balls of 5-20 cm and boxes of 10-40 cm flung at 200 cm/s round a joint to the world 12-60 cm away | the inertia conditioning's exemption is by size: a box of half extent 20 is conditioned; the shape does not matter |
 
 ### Compound bodies
 
@@ -846,6 +847,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_linear_drive2.ues` | 0.63 cm | `Arm`, tumbling after frame 10 (open difference 10); the other lanes 0.0001 cm |
 | `probes/joint_soft_limits.ues` | 0.57 cm | `L50_50` 0.57 (Unreal's box sleeps past the limit), the soft linear lanes 0.2 cm or less, angular lanes 0.52° or less |
 | `probes/joint_parent_dominates.ues` | 1.50 cm | the swinging children, as the world-jointed `WorldC` (box inertia conditioning); pairs without dominance 0.24 |
+| `probes/joint_fling.ues` | 0.85 cm | every lane 1-2% fast at 12-20 cm from the joint, as above |
 | `probes/push_walk.ues` | 1962 cm (57 event frames, was 64) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 2.3); boxes, once pushed hard, tip and tumble differently (open difference 11), and which edge of a box a push meets turns on a tilt of hundredths of a degree: `BoxD_B` now tips at frame 44 as Unreal's does, within 0.75 cm to frame 45, then misses the second hit (`BoxD` 63.0, `_B` 271); `BoxM5` 0.01 (`_B` 1972), `BoxM50` 53.3 (`_B` 147), `BoxM200` 53.0 (`_B` 59.4), `BoxM1000` 126, `Slow` 22.9 (`_B` 291), `Tall` 69.0 (`_B` 268), `Fast` 225 (`_B` 898) |
 | `probes/push_props.ues` | 10206 cm (41 event frames, was 39; every lane parting at the frame it did) | `NoPhys`, `Init0` match; `Push0` 3.2 (its box nudged 0.8 cm); `ZOffTop` 2.2, `ZOff` 34.0 (`_B` 317); `Push1e5` 25.8 (`_B` 116); the others are `BoxD` with another push and tumble alike (open difference 11): characters 29–66, boxes 87–5570 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
@@ -856,7 +858,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/compound_hammer.ues` | 91.8 cm (was 87.6; `Cap` 20.9, was 139) | `Up`, `Side` 0.009 cm (asleep standing, as in Unreal); `Hit` 12.5 and `Ball` after the hit; `Drop` 33; `Cap`, on a capsule handle, 139: it tips a little slower in its first frame here and falls asleep standing, where Unreal's tips over |
 | `probes/compound_stack.ues` | 14.1 cm (was 14.6) | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
 | `probes/single_capsule.ues` | 54.6 cm | `Roll` 0.21, `Drop` 0.97, `Push` 4.3, `Tip20` 5.5, `Tip5` 8.6, `Hit` 8.6 (`HitBall` 22 after); `Side` 54.6 (132 before the sliding friction hold): shot near one end it rolls about its axis faster and yaws less here (was: `Tip5` 66, `Roll` 286, `Side` 192, `Push` 47, `Hit` 66, none of them turning) |
-| `probes/single_convex.ues` | 36.9 cm | `Lean` 1.5, `Pyramid` 8.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 15.2 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 36.9 once it tumbles on landing (open difference 5; it lands nearer Unreal's with its inertia conditioned, 2.7 cm off 10 frames on where it was 4.5, but tumbles apart later) |
+| `probes/single_convex.ues` | 29.5 cm | `Lean` 1.5, `Pyramid` 8.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 14.6 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 26.1 (36.9 before conditioning was exempted by size, not moment) once it tumbles on landing (open difference 5; it lands nearer Unreal's with its inertia conditioned, 2.7 cm off 10 frames on where it was 4.5, but tumbles apart later) |
 | `probes/push_drop.ues` | 51.2 cm (was 50.7) | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
@@ -1186,8 +1188,11 @@ Open differences:
      limit is first hit (`joint_pendulum.ues` `Rope`, `Cone`), and a ball thrown round its joint
      at 500 cm/s drifts (`joint_break.ues` `LV40k`): Unreal's first frame also looks less
      converged (0.1 cm off its anchor);
-   - inertia conditioning stops at a moment of 0.4 m 20² or 10000 kg cm² (free balls,
-     `inertia_roll.ues`); for bodies other than balls those limits are not measured; the drive gain of 1.5 is fitted, not explained; angular soft limits other than
+   - inertia conditioning stops at a half extent over 20 cm or a moment of 10000 kg cm² (free
+     balls, `inertia_roll.ues`; `joint_fling.ues`: a 40 cm box 40 cm from its joint is conditioned
+     as a ball there, its own moment over 0.4 m 20² notwithstanding); flung round a joint 12-60 cm
+     out, balls and boxes of 5-40 cm turn as each other, and in unrealrs as if 39-79 kg cm² lighter
+     than in Unreal (1.8% at 20 cm, 0.2% at 60), from the solver, not the moment, it seems; the drive gain of 1.5 is fitted, not explained; angular soft limits other than
      Unreal's default are not modelled.
    `parentdominates` is matched (`joint_parent_dominates.ues`): the joint moves only the child
    (actor1), its parent as if of no end of mass, whatever the masses, while the child is held to the

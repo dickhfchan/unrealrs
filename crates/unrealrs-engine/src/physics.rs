@@ -963,8 +963,12 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
 /// Inertia conditioning, as UE 5.8.4 applies it to a small body, jointed or
 /// not: each principal moment is raised to at least 0.4 m max(d, e) max(d, 20)
 /// (kg cm²), for its farthest joint d cm from its centre (0 with none) and its
-/// own largest half extent e; a body whose largest moment already reaches
-/// 0.4 m 20², or 10000 kg cm², is left as it is.
+/// own largest half extent e; a body more than 20 cm in half extent, or
+/// whose largest moment reaches 10000 kg cm², is left as it is. The test is
+/// of size, not moment: a 40 cm box (half extent 20, its own moment 2133 kg
+/// cm² over 0.4 m 20²) flung round a joint 40 cm out turns exactly as a 10
+/// cm ball does there (`joint_fling.ues` `B40_40`), where a 30 cm ball and
+/// a 100 cm plate keep their own moments.
 ///
 /// Free bodies (`inertia_roll.ues`, `mesh_roll.ues`): a ball of radius r
 /// under 20 cm rolls as if its moment were 0.4 m r · 20, not 0.4 m r² (down a
@@ -984,7 +988,7 @@ fn conditioned_inertia(i: Vector, mass: f64, reach: f64, extent: f64) -> Vector 
     const RATIO: f64 = 0.4;
     const HEAVY: f64 = 10_000.0;
     let most = i.x.max(i.y).max(i.z);
-    if most >= RATIO * mass * DISTANCE * DISTANCE || most >= HEAVY {
+    if extent > DISTANCE || most >= HEAVY {
         return i;
     }
     let least = RATIO * mass * reach.max(extent) * reach.max(DISTANCE);
