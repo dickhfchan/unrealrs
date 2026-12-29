@@ -1,0 +1,29 @@
+# Probe: bParentDominates. Pairs of simulated 20 cm boxes 40 cm apart along x,
+# a ball joint (linear locked, angular free) halfway between them; actor1 is
+# the child, actor2 the parent. Gravity off.
+# Push*: the child moving at 200 cm/s along y; Pull*: the parent moving so.
+# Heavy*: the child 80 kg, the parent 8, the child moving.
+# Suffix D: parentdominates=true; N: false. World: the child jointed to the
+# world where the parent would be. Collision within each pair is off.
+set gravity_z=0
+spawn Actor PushDc loc=0,-1000,0 box=10,10,10 collision=block physics=true vel=0,200,0
+spawn Actor PushDp loc=40,-1000,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JPushD loc=20,-1000,0 actor1=PushDc actor2=PushDp parentdominates=true disablecollision=true
+spawn Actor PushNc loc=0,-800,0 box=10,10,10 collision=block physics=true vel=0,200,0
+spawn Actor PushNp loc=40,-800,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JPushN loc=20,-800,0 actor1=PushNc actor2=PushNp parentdominates=false disablecollision=true
+spawn Actor PullDc loc=0,-600,0 box=10,10,10 collision=block physics=true
+spawn Actor PullDp loc=40,-600,0 box=10,10,10 collision=block physics=true vel=0,200,0
+spawn PhysicsConstraint JPullD loc=20,-600,0 actor1=PullDc actor2=PullDp parentdominates=true disablecollision=true
+spawn Actor PullNc loc=0,-400,0 box=10,10,10 collision=block physics=true
+spawn Actor PullNp loc=40,-400,0 box=10,10,10 collision=block physics=true vel=0,200,0
+spawn PhysicsConstraint JPullN loc=20,-400,0 actor1=PullNc actor2=PullNp disablecollision=true
+spawn Actor HeavyDc loc=0,-200,0 box=10,10,10 collision=block physics=true vel=0,200,0 mass=80
+spawn Actor HeavyDp loc=40,-200,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JHeavyD loc=20,-200,0 actor1=HeavyDc actor2=HeavyDp parentdominates=true disablecollision=true
+spawn Actor AxialDc loc=0,0,0 box=10,10,10 collision=block physics=true vel=-200,0,0
+spawn Actor AxialDp loc=40,0,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JAxialD loc=20,0,0 actor1=AxialDc actor2=AxialDp parentdominates=true disablecollision=true
+spawn Actor WorldC loc=0,200,0 box=10,10,10 collision=block physics=true vel=0,200,0
+spawn PhysicsConstraint JWorld loc=20,200,0 actor1=WorldC
+run 60

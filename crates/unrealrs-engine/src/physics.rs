@@ -812,7 +812,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
     let mut solves = constraints::prepare(world, &joints, &bodies);
     solves.retain(|j| {
-        let (a, b) = j.bodies();
+        let (a, b) = j.pair();
         !bodies[a].slept || b.is_some_and(|b| !bodies[b].slept)
     });
     // Joints are solved in the same position iterations as contacts, after
@@ -879,7 +879,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     let held: Vec<(usize, usize)> = solves
         .iter()
         .filter(|j| !j.broke)
-        .filter_map(|j| match j.bodies() {
+        .filter_map(|j| match j.pair() {
             (a, Some(b)) => Some((a, b)),
             _ => None,
         })

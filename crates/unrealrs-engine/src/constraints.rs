@@ -129,6 +129,12 @@ pub struct PhysicsConstraintComponent {
     /// (`joint_soft_limits.ues`); other values are read but not modelled.
     pub soft_swing: Option<(f64, f64)>,
     pub soft_twist: Option<(f64, f64)>,
+    /// `bParentDominates`: the second body (the parent) is moved by nothing
+    /// the joint does, as if it had no end of mass, while the first is held
+    /// to it (UE 5.8.4 `joint_parent_dominates.ues`: a parent at rest stays
+    /// put while its child swings round the joint, and a child pulled
+    /// straight away stops dead, whatever their masses).
+    pub parent_dominates: bool,
 }
 
 impl Default for PhysicsConstraintComponent {
@@ -163,6 +169,7 @@ impl Default for PhysicsConstraintComponent {
             soft_linear: None,
             soft_swing: None,
             soft_twist: None,
+            parent_dominates: false,
             angular_velocity_target: None,
             orientation_target: None,
         }
@@ -335,6 +342,13 @@ pub(crate) fn parse_settings<'a>(
                     }
                 }
             }
+            "parentdominates" => {
+                c.parent_dominates = match v {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(format!("{k}: expected true or false, got '{v}'")),
+                }
+            }
             "disablecollision" | "projection" => {
                 let on = match v {
                     "true" => true,
@@ -418,7 +432,17 @@ pub(crate) struct JointSolve {
 }
 
 impl JointSolve {
+    /// The bodies the joint moves: the first, and the second unless it is
+    /// the world or a parent that dominates.
     pub(crate) fn bodies(&self) -> (usize, Option<usize>) {
+        match self.b {
+            Side::Body(_) if self.c.parent_dominates => (self.a, None),
+            _ => self.pair(),
+        }
+    }
+
+    /// The bodies the joint joins, whichever it moves.
+    pub(crate) fn pair(&self) -> (usize, Option<usize>) {
         match self.b {
             Side::Body(b) => (self.a, Some(b)),
             Side::Fixed(_) => (self.a, None),
@@ -900,6 +924,9 @@ pub(crate) fn solve_velocity(bodies: &mut [Body], j: &mut JointSolve) {
         return;
     }
     let (a, b) = j.bodies();
+    // The second body's motion counts even when the joint does not move it
+    // (a dominating parent).
+    let (_, other) = j.pair();
     let (f1, f2) = world_frames(bodies, j);
     // Angular.
     let angular = j.c.angular();
@@ -911,7 +938,7 @@ pub(crate) fn solve_velocity(bodies: &mut [Body], j: &mut JointSolve) {
             continue;
         }
         let k = f2.rotation.rotate_vector(axes[i]);
-        let w = angular_velocity(bodies, Some(a)) - angular_velocity(bodies, b);
+        let w = angular_velocity(bodies, Some(a)) - angular_velocity(bodies, other);
         let wk = w.dot(k);
         if m == ConstraintMotion::Limited {
             // Only going on past the limit.
@@ -936,6 +963,7 @@ pub(crate) fn solve_velocity(bodies: &mut [Body], j: &mut JointSolve) {
     // Linear.
     let ra = f1.translation - bodies[a].x;
     let rb = b.map_or(Vector::ZERO, |b| f2.translation - bodies[b].x);
+    let rv = other.map_or(Vector::ZERO, |b| f2.translation - bodies[b].x);
     let lin = j.c.linear;
     let local = [Vector::FORWARD, Vector::RIGHT, Vector::UP];
     let mut dirs: Vec<Vector> = Vec::new();
@@ -955,14 +983,14 @@ pub(crate) fn solve_velocity(bodies: &mut [Body], j: &mut JointSolve) {
         }
         if off.size() > 1e-12 {
             let n = off * (1.0 / off.size());
-            let v = point_velocity(bodies, Some(a), ra) - point_velocity(bodies, b, rb);
+            let v = point_velocity(bodies, Some(a), ra) - point_velocity(bodies, other, rv);
             if v.dot(n) > 0.0 {
                 dirs.push(n);
             }
         }
     }
     for n in dirs {
-        let v = point_velocity(bodies, Some(a), ra) - point_velocity(bodies, b, rb);
+        let v = point_velocity(bodies, Some(a), ra) - point_velocity(bodies, other, rv);
         let w = inv_mass(bodies, Some(a))
             + inv_mass(bodies, b)
             + ra.cross(n).dot(inv_inertia(bodies, Some(a), ra.cross(n)))

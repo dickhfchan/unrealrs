@@ -273,3 +273,32 @@ run 15"
     s.run_script("run 15");
     assert!((x(&s, "Soft") - 10.2).abs() < 0.1, "{}", x(&s, "Soft"));
 }
+
+#[test]
+fn a_dominating_parent_is_not_moved_by_its_joint() {
+    // joint_parent_dominates.ues: the child pulled straight away from a
+    // parent that dominates stops dead and the parent stays put; a parent
+    // moving at 200 cm/s keeps its speed and drags its child round.
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let (_, error) = s.run_script(
+        "set gravity_z=0
+spawn Actor C loc=0,0,0 box=10,10,10 collision=block physics=true vel=-200,0,0
+spawn Actor P loc=40,0,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint J loc=20,0,0 actor1=C actor2=P parentdominates=true disablecollision=true
+spawn Actor C2 loc=0,300,0 box=10,10,10 collision=block physics=true mass=80
+spawn Actor P2 loc=40,300,0 box=10,10,10 collision=block physics=true vel=0,200,0
+spawn PhysicsConstraint J2 loc=20,300,0 actor1=C2 actor2=P2 parentdominates=true disablecollision=true
+run 60",
+    );
+    assert_eq!(error, None);
+    let at = |s: &unrealrs_engine::script::Session, n: &str| {
+        s.world.location(s.world.find_actor(n).unwrap())
+    };
+    assert!(at(&s, "C").x.abs() < 1e-3 && (at(&s, "P").x - 40.0).abs() < 1e-3);
+    let p2 = at(&s, "P2");
+    assert!(
+        (p2.x - 40.0).abs() < 1e-3 && (p2.y - 499.0).abs() < 2.5,
+        "{p2:?}"
+    );
+    assert!((at(&s, "C2") - p2).size() < 41.0, "{:?}", at(&s, "C2"));
+}

@@ -633,6 +633,7 @@ Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` 
 | `joint_drive.ues` | a box on a vertical hinge driven to 0.5 rev/s with damping 1, 10, 100; driven to 90° of twist with spring 100 and 1000, damping 10 | in acceleration mode the drive is a soft constraint in the position iterations, 1.5 times as strong as on a unit angular mass; with only an orientation target the damping has no effect |
 | `joint_linear_drive.ues`, `joint_linear_drive2.ues` | linear drives on free axes: velocity targets with strength 1, 10, 100; position targets with strength 10 and 100, with and without velocity strength; an 80 kg box; a force limit; one axis driven; the frame turned 90°; two bodies of 8 and 80 kg driven apart; boxes held up against gravity; a drive 30 cm off the centre with rotation free | acceleration mode: the implicit spring-damper on the relative motion, independent of mass; the force limit caps the acceleration (1000 cm/s²); damping only with a velocity target; targets in the joint's frame |
 | `joint_soft_limits.ues` | boxes spinning into 10° twist and swing limits and sliding into a 10 cm linear limit, hard and soft at stiffness 50 and 500 and damping 5 and 50, one at 80 kg | angular limits are soft at 50 and 5 by default and stop as hard ones; a soft linear limit is a two-way spring-damper past the limit at 1.5 × stiffness and 1.2 × damping, independent of mass |
+| `joint_parent_dominates.ues` | pairs of 20 cm boxes on a ball joint, child or parent moving at 200 cm/s, with and without `parentdominates`, an 80 kg child, a child pulled straight away, a child jointed to the world | a dominating parent is not moved by the joint at all, and the child moves as if jointed to the world, but following the parent |
 
 ### Compound bodies
 
@@ -844,6 +845,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_linear_drive.ues` | 0.0001 cm | none |
 | `probes/joint_linear_drive2.ues` | 0.63 cm | `Arm`, tumbling after frame 10 (open difference 10); the other lanes 0.0001 cm |
 | `probes/joint_soft_limits.ues` | 0.57 cm | `L50_50` 0.57 (Unreal's box sleeps past the limit), the soft linear lanes 0.2 cm or less, angular lanes 0.52° or less |
+| `probes/joint_parent_dominates.ues` | 1.50 cm | the swinging children, as the world-jointed `WorldC` (box inertia conditioning); pairs without dominance 0.24 |
 | `probes/push_walk.ues` | 1962 cm (57 event frames, was 64) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 2.3); boxes, once pushed hard, tip and tumble differently (open difference 11), and which edge of a box a push meets turns on a tilt of hundredths of a degree: `BoxD_B` now tips at frame 44 as Unreal's does, within 0.75 cm to frame 45, then misses the second hit (`BoxD` 63.0, `_B` 271); `BoxM5` 0.01 (`_B` 1972), `BoxM50` 53.3 (`_B` 147), `BoxM200` 53.0 (`_B` 59.4), `BoxM1000` 126, `Slow` 22.9 (`_B` 291), `Tall` 69.0 (`_B` 268), `Fast` 225 (`_B` 898) |
 | `probes/push_props.ues` | 10206 cm (41 event frames, was 39; every lane parting at the frame it did) | `NoPhys`, `Init0` match; `Push0` 3.2 (its box nudged 0.8 cm); `ZOffTop` 2.2, `ZOff` 34.0 (`_B` 317); `Push1e5` 25.8 (`_B` 116); the others are `BoxD` with another push and tumble alike (open difference 11): characters 29–66, boxes 87–5570 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
@@ -1116,6 +1118,10 @@ Open differences:
      unrealrs counts the touch and stops 0.25 cm short (`moving_base.ues` `PStop`; 0.3 cm off
      the touch, `moving_base2.ues` `Stop2`, matches). A character walking into a step exactly is
      blocked in both (`step_touch.ues`), so this looks like a rounding tie, as at 2.4 cm above a floor.
+     Unreal's platform moves 2.5000002 cm a frame (150 cm/s times a single-precision frame time)
+     and ends 0.000007 cm into the wall with no hit, so it is not a contact-at-the-end rule: letting
+     moves that touch only at their very end pass matches `PStop` and breaks six probes
+     (`step_touch`, `step_up`, `events`, `attach_components`, `mesh_bounce`, `mesh_back_bounce`).
    `ledge_settings.ues` `NLdiag`, which walks diagonally along its ledge onto the next lane's platform
    and into the character standing there, is now matched: a character is not stepped up onto, a
    move along a ledge is made at the velocity from before the blocked move and is undone if anything
@@ -1182,7 +1188,12 @@ Open differences:
      converged (0.1 cm off its anchor);
    - inertia conditioning stops at a moment of 0.4 m 20² or 10000 kg cm² (free balls,
      `inertia_roll.ues`); for bodies other than balls those limits are not measured; the drive gain of 1.5 is fitted, not explained; angular soft limits other than
-     Unreal's default, and `parentdominates`, are not modelled.
+     Unreal's default are not modelled.
+   `parentdominates` is matched (`joint_parent_dominates.ues`): the joint moves only the child
+   (actor1), its parent as if of no end of mass, whatever the masses, while the child is held to the
+   parent's own motion; a child swung round a parent at rest moves exactly as one jointed to the
+   world there, in Unreal and here (1.49 cm by frame 60, the box's inertia conditioning, see
+   `inertia_roll.ues`), and so does one dragged round by a moving parent.
    Soft limits (`joint_soft_limits.ues`): Unreal's swing and twist limits are soft by default, with
    stiffness 50 and damping 5, and those stop a box spinning into a 10° limit 0.05° past it and settle
    it 0.5° inside, as unrealrs's hard angular limit does to 0.52°; stiffer or more damped ones (500, or

@@ -139,6 +139,7 @@ One command per line; # starts a comment.
           [lindrive=position,velocity,forcelimit] [linpostarget=x,y,z <cm>]
           [linveltarget=x,y,z <cm/s>] [lindriveaxes=xyz]   linear drive (acceleration
                          mode), on the frame's free or limited axes
+          [parentdominates=true]   actor2 is not moved by the joint
           [softlinear=stiffness,damping]   a soft linear limit (softswing=, softtwist=
                          are read; Unreal's default soft angular limits stop as hard)
                          a joint between two bodies, or one and the world; its frame

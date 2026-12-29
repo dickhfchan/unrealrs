@@ -117,6 +117,9 @@ bool ASceneRecorder::SpawnConstraint(const FString& Name, const TArray<FString>&
 	// limit's bSoftConstraint on, with those).
 	FVector2D SoftLinear(0, 0), SoftSwing(0, 0), SoftTwist(0, 0);
 	bool bSoftLinear = false, bSoftSwing = false, bSoftTwist = false;
+	// parentdominates=true: bParentDominates (the second body, the parent,
+	// is not moved by the joint).
+	int32 ParentDominates = -1;
 	static const TCHAR* LinearKeys[3] = {TEXT("x"), TEXT("y"), TEXT("z")};
 	static const TCHAR* AngularKeys[3] = {TEXT("swing1"), TEXT("swing2"), TEXT("twist")};
 	for (int32 i = 3; i < Tokens.Num(); ++i)
@@ -162,6 +165,7 @@ bool ASceneRecorder::SpawnConstraint(const FString& Name, const TArray<FString>&
 		else if (Key == TEXT("linpostarget")) { bOk = bHasLinPosTarget = ParseJointNumbers(Value, 3, LinPosTarget); }
 		else if (Key == TEXT("linveltarget")) { bOk = bHasLinVelTarget = ParseJointNumbers(Value, 3, LinVelTarget); }
 		else if (Key == TEXT("lindriveaxes")) { LinDriveAxes = Value; }
+		else if (Key == TEXT("parentdominates")) { bOk = Value == TEXT("true") || Value == TEXT("false"); ParentDominates = Value == TEXT("true") ? 1 : 0; }
 		else if (Key == TEXT("softlinear") || Key == TEXT("softswing") || Key == TEXT("softtwist"))
 		{
 			FVector V;
@@ -256,6 +260,11 @@ bool ASceneRecorder::SpawnConstraint(const FString& Name, const TArray<FString>&
 	}
 	{
 		FConstraintProfileProperties& Profile = Joint->ConstraintInstance.ProfileInstance;
+		if (ParentDominates >= 0)
+		{
+			Profile.bParentDominates = ParentDominates == 1;
+			UE_LOG(LogUnrealRsJoints, Display, TEXT("parentdominates %s %d"), *Name, int32(Profile.bParentDominates));
+		}
 		if (bSoftLinear) { Profile.LinearLimit.bSoftConstraint = true; Profile.LinearLimit.Stiffness = SoftLinear.X; Profile.LinearLimit.Damping = SoftLinear.Y; }
 		if (bSoftSwing) { Profile.ConeLimit.bSoftConstraint = true; Profile.ConeLimit.Stiffness = SoftSwing.X; Profile.ConeLimit.Damping = SoftSwing.Y; }
 		if (bSoftTwist) { Profile.TwistLimit.bSoftConstraint = true; Profile.TwistLimit.Stiffness = SoftTwist.X; Profile.TwistLimit.Damping = SoftTwist.Y; }
