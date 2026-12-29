@@ -1,0 +1,22 @@
+# Probe: when what falls below kill_z is destroyed (open difference 3).
+# kill_z = -500. No floor. P*: projectiles under gravity from rest (P0) or
+# thrown down (P300, P1000) or up (Pup); G*: projectiles with gravity off
+# moving straight down at 600 cm/s, starting so the frame that crosses
+# kill_z ends 0.01, 0.5, 5 or 9.9 cm below it (one ending exactly on it
+# is a tie that Unreal's single-precision frame time decides); S: a sphere moving sideways
+# only, already below kill_z; B*: simulated bodies, a sphere and a box,
+# falling from rest; C: a character falling from rest.
+set kill_z=-500
+spawn Actor P0 loc=0,-1500,0 radius=10 collision=block vel=0,0,0
+spawn Actor P300 loc=0,-1350,0 radius=10 collision=block vel=0,0,-300
+spawn Actor P1000 loc=0,-1200,0 radius=10 collision=block vel=0,0,-1000
+spawn Actor Pup loc=0,-1050,0 radius=10 collision=block vel=0,0,400
+spawn Actor G0_01 loc=0,-900,-400.01 radius=10 collision=block vel=0,0,-600 gravity=0
+spawn Actor G0_5 loc=0,-750,-400.5 radius=10 collision=block vel=0,0,-600 gravity=0
+spawn Actor G5 loc=0,-600,-405 radius=10 collision=block vel=0,0,-600 gravity=0
+spawn Actor G9_9 loc=0,-450,-409.9 radius=10 collision=block vel=0,0,-600 gravity=0
+spawn Actor S loc=0,-300,-600 radius=10 collision=block vel=100,0,0 gravity=0
+spawn Actor BSphere loc=0,0,0 radius=20 collision=block physics=true
+spawn Actor BBox loc=0,150,0 box=20,20,20 collision=block physics=true
+spawn Pawn C loc=0,300,0 capsule=34,88 collision=block walk=0,0
+run 120

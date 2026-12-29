@@ -1,0 +1,38 @@
+# Probe: soft joint limits (the limit's bSoftConstraint with Stiffness and
+# Damping). 20 cm boxes (8 kg) in zero gravity on a joint at their centre,
+# moving into a limit of 10 cm or 10 degrees: T*: spinning about x at 180 deg/s
+# into a twist limit; S*: about z into swing1; L*: sliding along x at 100 cm/s
+# into a linear limit (the other motions locked). Suffix: stiffness_damping;
+# Hard: the same limit not soft; Heavy: 50_5 at 80 kg.
+set gravity_z=0
+spawn Actor THard loc=0,-2000,0 box=10,10,10 collision=block physics=true angvel=180,0,0
+spawn PhysicsConstraint JTHard loc=0,-2000,0 actor1=THard x=locked y=locked z=locked swing1=locked swing2=locked twist=limited twistlimit=10
+spawn Actor T50_5 loc=0,-1850,0 box=10,10,10 collision=block physics=true angvel=180,0,0
+spawn PhysicsConstraint JT50_5 loc=0,-1850,0 actor1=T50_5 x=locked y=locked z=locked swing1=locked swing2=locked twist=limited twistlimit=10 softtwist=50,5
+spawn Actor T500_5 loc=0,-1700,0 box=10,10,10 collision=block physics=true angvel=180,0,0
+spawn PhysicsConstraint JT500_5 loc=0,-1700,0 actor1=T500_5 x=locked y=locked z=locked swing1=locked swing2=locked twist=limited twistlimit=10 softtwist=500,5
+spawn Actor T50_50 loc=0,-1550,0 box=10,10,10 collision=block physics=true angvel=180,0,0
+spawn PhysicsConstraint JT50_50 loc=0,-1550,0 actor1=T50_50 x=locked y=locked z=locked swing1=locked swing2=locked twist=limited twistlimit=10 softtwist=50,50
+spawn Actor THeavy loc=0,-1400,0 box=10,10,10 collision=block physics=true angvel=180,0,0 mass=80
+spawn PhysicsConstraint JTHeavy loc=0,-1400,0 actor1=THeavy x=locked y=locked z=locked swing1=locked swing2=locked twist=limited twistlimit=10 softtwist=50,5
+spawn Actor SHard loc=0,-1250,0 box=10,10,10 collision=block physics=true angvel=0,0,180
+spawn PhysicsConstraint JSHard loc=0,-1250,0 actor1=SHard x=locked y=locked z=locked swing1=limited swing1limit=10 swing2=locked twist=locked
+spawn Actor S50_5 loc=0,-1100,0 box=10,10,10 collision=block physics=true angvel=0,0,180
+spawn PhysicsConstraint JS50_5 loc=0,-1100,0 actor1=S50_5 x=locked y=locked z=locked swing1=limited swing1limit=10 swing2=locked twist=locked softswing=50,5
+spawn Actor S500_5 loc=0,-950,0 box=10,10,10 collision=block physics=true angvel=0,0,180
+spawn PhysicsConstraint JS500_5 loc=0,-950,0 actor1=S500_5 x=locked y=locked z=locked swing1=limited swing1limit=10 swing2=locked twist=locked softswing=500,5
+spawn Actor S50_50 loc=0,-800,0 box=10,10,10 collision=block physics=true angvel=0,0,180
+spawn PhysicsConstraint JS50_50 loc=0,-800,0 actor1=S50_50 x=locked y=locked z=locked swing1=limited swing1limit=10 swing2=locked twist=locked softswing=50,50
+spawn Actor SHeavy loc=0,-650,0 box=10,10,10 collision=block physics=true angvel=0,0,180 mass=80
+spawn PhysicsConstraint JSHeavy loc=0,-650,0 actor1=SHeavy x=locked y=locked z=locked swing1=limited swing1limit=10 swing2=locked twist=locked softswing=50,5
+spawn Actor LHard loc=0,-500,0 box=10,10,10 collision=block physics=true vel=100,0,0
+spawn PhysicsConstraint JLHard loc=0,-500,0 actor1=LHard x=limited y=locked z=locked limit=10 swing1=locked swing2=locked twist=locked
+spawn Actor L50_5 loc=0,-350,0 box=10,10,10 collision=block physics=true vel=100,0,0
+spawn PhysicsConstraint JL50_5 loc=0,-350,0 actor1=L50_5 x=limited y=locked z=locked limit=10 swing1=locked swing2=locked twist=locked softlinear=50,5
+spawn Actor L500_5 loc=0,-200,0 box=10,10,10 collision=block physics=true vel=100,0,0
+spawn PhysicsConstraint JL500_5 loc=0,-200,0 actor1=L500_5 x=limited y=locked z=locked limit=10 swing1=locked swing2=locked twist=locked softlinear=500,5
+spawn Actor L50_50 loc=0,-50,0 box=10,10,10 collision=block physics=true vel=100,0,0
+spawn PhysicsConstraint JL50_50 loc=0,-50,0 actor1=L50_50 x=limited y=locked z=locked limit=10 swing1=locked swing2=locked twist=locked softlinear=50,50
+spawn Actor LHeavy loc=0,100,0 box=10,10,10 collision=block physics=true vel=100,0,0 mass=80
+spawn PhysicsConstraint JLHeavy loc=0,100,0 actor1=LHeavy x=limited y=locked z=locked limit=10 swing1=locked swing2=locked twist=locked softlinear=50,5
+run 120

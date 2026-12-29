@@ -208,3 +208,68 @@ fn a_hinged_door_hit_by_a_ball_turns_as_in_unreal_the_frame_it_is_hit() {
         rot(&s, "D").yaw
     );
 }
+
+#[test]
+fn a_linear_drive_is_an_implicit_spring_damper_whatever_the_mass() {
+    // joint_linear_drive.ues: a box driven 50 cm along x with strength 100
+    // moves 1.351 cm, then 3.981 cm, light or heavy; one driven to 100 cm/s
+    // with strength 100 moves 1.042 cm; a force limit of 1000 caps it at
+    // 1000 cm/s² (0.278 cm in the first frame).
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let joint = "x=free y=free z=free swing1=locked swing2=locked twist=locked";
+    let (_, error) = s.run_script(&format!(
+        "set gravity_z=0
+spawn Actor Light loc=0,0,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint J1 loc=0,0,0 actor1=Light {joint} linpostarget=50,0,0 lindrive=100,0,0
+spawn Actor Heavy loc=0,200,0 box=10,10,10 collision=block physics=true mass=80
+spawn PhysicsConstraint J2 loc=0,200,0 actor1=Heavy {joint} linpostarget=50,0,0 lindrive=100,0,0
+spawn Actor Vel loc=0,400,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint J3 loc=0,400,0 actor1=Vel {joint} linveltarget=100,0,0 lindrive=0,100,0
+spawn Actor Lim loc=0,600,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint J4 loc=0,600,0 actor1=Lim {joint} linveltarget=100,0,0 lindrive=0,100,1000
+run 1"
+    ));
+    assert_eq!(error, None);
+    let x = |s: &unrealrs_engine::script::Session, n: &str| {
+        s.world.location(s.world.find_actor(n).unwrap()).x
+    };
+    for (name, want) in [
+        ("Light", 1.351),
+        ("Heavy", 1.351),
+        ("Vel", 1.042),
+        ("Lim", 0.278),
+    ] {
+        assert!(
+            (x(&s, name) - want).abs() < 0.001,
+            "{name}: {}",
+            x(&s, name)
+        );
+    }
+    s.run_script("run 1");
+    assert!((x(&s, "Light") - 3.981).abs() < 0.001, "{}", x(&s, "Light"));
+}
+
+#[test]
+fn a_soft_linear_limit_lets_a_box_past_and_springs_it_back() {
+    // joint_soft_limits.ues `L50_5`: at 100 cm/s into a 10 cm limit with
+    // stiffness 50 and damping 5 the box goes 16.72 cm out by frame 15 and is
+    // back at 10.2 by frame 30; a hard limit holds it at 10.
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let joint = "x=limited y=locked z=locked limit=10 swing1=locked swing2=locked twist=locked";
+    let (_, error) = s.run_script(&format!(
+        "set gravity_z=0
+spawn Actor Soft loc=0,0,0 box=10,10,10 collision=block physics=true vel=100,0,0
+spawn PhysicsConstraint J1 loc=0,0,0 actor1=Soft {joint} softlinear=50,5
+spawn Actor Hard loc=0,200,0 box=10,10,10 collision=block physics=true vel=100,0,0
+spawn PhysicsConstraint J2 loc=0,200,0 actor1=Hard {joint}
+run 15"
+    ));
+    assert_eq!(error, None);
+    let x = |s: &unrealrs_engine::script::Session, n: &str| {
+        s.world.location(s.world.find_actor(n).unwrap()).x
+    };
+    assert!((x(&s, "Soft") - 16.72).abs() < 0.05, "{}", x(&s, "Soft"));
+    assert!((x(&s, "Hard") - 10.0).abs() < 0.01, "{}", x(&s, "Hard"));
+    s.run_script("run 15");
+    assert!((x(&s, "Soft") - 10.2).abs() < 0.1, "{}", x(&s, "Soft"));
+}

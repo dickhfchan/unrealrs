@@ -1,0 +1,32 @@
+# Probe: linear drives (SetLinearDriveParams, SetLinearPositionTarget,
+# SetLinearVelocityTarget) on 20 cm boxes (mass 8 kg by their shape) held by a
+# joint at their centre with the angular motions locked and the linear ones
+# free. No gravity. Vel*: velocity target 100 cm/s along x with
+# velocity strength 1, 10, 100. Pos*: position target 50 cm along x with
+# position strength 10 or 100 and velocity strength 0, 1 or 10. Heavy: Pos100
+# on a box of 80 kg. Lim: Vel100 with a force limit of 1000. Y: Pos100 driving y
+# only (x free and undriven). Rot: Pos100 with the joint frame turned 90 deg in yaw.
+set gravity_z=0
+spawn Actor Vel1 loc=0,-1500,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JVel1 loc=0,-1500,0 actor1=Vel1 x=free y=free z=free swing1=locked swing2=locked twist=locked linveltarget=100,0,0 lindrive=0,1,0
+spawn Actor Vel10 loc=0,-1350,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JVel10 loc=0,-1350,0 actor1=Vel10 x=free y=free z=free swing1=locked swing2=locked twist=locked linveltarget=100,0,0 lindrive=0,10,0
+spawn Actor Vel100 loc=0,-1200,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JVel100 loc=0,-1200,0 actor1=Vel100 x=free y=free z=free swing1=locked swing2=locked twist=locked linveltarget=100,0,0 lindrive=0,100,0
+spawn Actor Pos10 loc=0,-1050,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JPos10 loc=0,-1050,0 actor1=Pos10 x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=50,0,0 lindrive=10,0,0
+spawn Actor Pos100 loc=0,-900,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JPos100 loc=0,-900,0 actor1=Pos100 x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=50,0,0 lindrive=100,0,0
+spawn Actor Pos100D1 loc=0,-750,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JPos100D1 loc=0,-750,0 actor1=Pos100D1 x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=50,0,0 lindrive=100,1,0
+spawn Actor Pos100D10 loc=0,-600,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JPos100D10 loc=0,-600,0 actor1=Pos100D10 x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=50,0,0 lindrive=100,10,0
+spawn Actor Heavy loc=0,-450,0 box=10,10,10 collision=block physics=true mass=80
+spawn PhysicsConstraint JHeavy loc=0,-450,0 actor1=Heavy x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=50,0,0 lindrive=100,0,0
+spawn Actor Lim loc=0,-300,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JLim loc=0,-300,0 actor1=Lim x=free y=free z=free swing1=locked swing2=locked twist=locked linveltarget=100,0,0 lindrive=0,100,1000
+spawn Actor Y loc=0,-150,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JY loc=0,-150,0 actor1=Y x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=0,50,0 lindrive=100,0,0 lindriveaxes=y
+spawn Actor Rot loc=0,0,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JRot loc=0,0,0 rot=0,90,0 actor1=Rot x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=50,0,0 lindrive=100,0,0
+run 120

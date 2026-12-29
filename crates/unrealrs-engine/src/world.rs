@@ -1709,7 +1709,9 @@ impl World {
     /// Movement components call it at the start of their tick, so an actor is
     /// destroyed on the frame after the one that carried it below `KillZ`, and
     /// one that never moves is never destroyed. Both match UE 5.8.4 recordings
-    /// (`examples/walk.ues`, `conformance/unreal/probes/floor_band.ues`).
+    /// (`examples/walk.ues`, `conformance/unreal/probes/floor_band.ues`), for
+    /// characters and projectiles alike (`killz_movers.ues`). A simulated body
+    /// is checked after the physics step too, so it goes in the same frame.
     pub fn check_still_in_world(&mut self, id: ActorId) -> bool {
         if !self.is_valid(id) {
             return false;
@@ -1878,6 +1880,28 @@ impl World {
             distance: travelled,
             ..hit
         })
+    }
+
+    /// Logs a simulated body's contact with `other` as a hit (with "Simulation
+    /// Generates Hit Events"), `normal` out of `other`, and dispatches
+    /// `Behavior::hit` to the body alone.
+    pub(crate) fn notify_body_hit(&mut self, body: ActorId, other: ActorId, normal: Vector) {
+        self.log(format!(
+            "Hit {} {}",
+            self.actor_name(body),
+            self.actor_name(other)
+        ));
+        let hit = Hit {
+            actor: other,
+            time: 0.0,
+            impact_time: 0.0,
+            location: self.location(body),
+            normal,
+            distance: 0.0,
+            start_penetrating: false,
+            face: None,
+        };
+        self.with_behavior(body, |b, w| b.hit(body, &hit, w));
     }
 
     /// Logs a blocking hit and dispatches `Behavior::hit` to both actors.
@@ -2341,6 +2365,17 @@ impl World {
         self.run_tick_group(&order, &groups, TickGroup::PrePhysics, dt);
         self.run_spawned_this_frame(TickGroup::PrePhysics, dt);
         crate::physics::step_bodies(self, dt);
+        // A simulated body the step carried below `KillZ` is destroyed at once,
+        // in the same frame (`killz_movers.ues` `BSphere`, `BBox`), not on the
+        // next frame as a movement component's actor is.
+        for id in self.actor_ids() {
+            if self
+                .component::<crate::physics::RigidBodyComponent>(id)
+                .is_some()
+            {
+                self.check_still_in_world(id);
+            }
+        }
         self.run_after_physics(&ids, dt);
         self.update_overlaps();
         for group in [TickGroup::DuringPhysics, TickGroup::PostPhysics] {

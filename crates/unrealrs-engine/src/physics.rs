@@ -48,13 +48,17 @@ pub struct RigidBodyComponent {
     pub mass_from_shapes: bool,
     /// The actors its contacts pushed against last step.
     touching: Vec<ActorId>,
+    /// "Simulation Generates Hit Events" (`bNotifyRigidBodyCollision`): each
+    /// step it is awake, a `Hit` event for each actor its contacts pushed it
+    /// against (`rigid_hit_events.ues`).
+    pub notify_hits: bool,
 }
 
 /// How a body falls asleep, as UE 5.8.4's bodies with the default physical
-/// material do: its speed and spin, smoothed, under 2.5 cm/s and 0.05 rad/s
+/// material do: its speed and spin, smoothed, under 4 cm/s and 0.05 rad/s
 /// (the material's `SleepAngularVelocityThreshold` default; its
 /// `SleepLinearVelocityThreshold` default is 1, but bodies sleep faster than
-/// that) for a few steps in a row,
+/// that) for 10 steps in a row,
 /// together with every body it touches; asleep, it neither moves nor falls
 /// until something moving touches it.
 #[derive(Clone, Debug, Default)]
@@ -64,29 +68,36 @@ struct Sleep {
     smoothed: Option<(f64, f64)>,
     /// Steps in a row it has been under both thresholds.
     still: u32,
-    /// Steps it has been awake.
-    awake: u32,
+    /// Steps in a row it has been under the dead-still thresholds.
+    dead: u32,
 }
 
 impl Sleep {
-    /// cm/s, of its centre of mass. Fitted: a hammer standing on its
-    /// handle's edge falls asleep in UE 5.8.4 while its centre of mass, 65 cm
-    /// up, still moves 2.46 cm/s (`compound_hammer.ues` `Up`, frame 13; it
-    /// tips over here with 1 cm/s); every other probe is the same from 1 to
-    /// 4 cm/s.
-    const LINEAR: f64 = 2.5;
+    /// cm/s, of its centre of mass, and the smoothing (the weight of each
+    /// step's speed in the smoothed one) and steps in a row under both
+    /// thresholds. Fitted on when each body's hit events stop in UE 5.8.4, its
+    /// sleep frame: every `rigid_*`, `compound_*`, `single_capsule`,
+    /// `rock_slide` and `yaw_slide` probe recorded again with
+    /// `hitevents=true`, 426 bodies that fall asleep. 374 of them sleep within
+    /// 2 frames of Unreal, 280 on its frame (smoothing 0.3, 3 steps and
+    /// 2.5 cm/s before: 298 and 260). A hammer standing on its handle's edge
+    /// still falls asleep at frame 12, as in Unreal, with its centre of mass
+    /// 65 cm up moving 2.46 cm/s (`compound_hammer.ues` `Up`), and a capsule
+    /// standing on end tilted 5° still topples (`single_capsule.ues` `Tip5`).
+    const LINEAR: f64 = 4.0;
     const ANGULAR: f64 = 0.05 * 180.0 / std::f64::consts::PI;
-    /// Fitted: the weight of each step's speed in the smoothed one and the
-    /// steps it must stay under the thresholds (UE 5.8.4, every `rigid_*`
-    /// lane that settles: 59 of 72 freeze within 2 frames of Unreal).
-    const SMOOTHING: f64 = 0.3;
-    const STEPS: u32 = 3;
-    /// The fewest steps it stays awake once woken or spawned. Fitted: a
-    /// capsule standing on end tilted 5 deg starts tipping under 2.86 deg/s
-    /// and 2.5 cm/s for its first 3 frames, and topples in UE 5.8.4
-    /// (`single_capsule.ues` `Tip5`, `compound_hammer.ues` `Cap`); 5 keeps
-    /// every other lane's sleep where it was.
-    const AWAKE: u32 = 5;
+    const SMOOTHING: f64 = 0.5;
+    const STEPS: u32 = 10;
+    /// A body all but dead still (under 0.2 cm/s and 0.05 deg/s, smoothed)
+    /// sleeps after 5 steps: one spawned resting sleeps at frame 5 in UE
+    /// 5.8.4 (`rigid_hit_events.ues` `Rest`, `rigid_land_flat.ues` `Rest`,
+    /// `rigid_box_stack.ues` `Rest`), where one that landed takes 11 to 14
+    /// frames. Unreal's landed boxes jitter for a few frames (open
+    /// difference 5), which unrealrs's do not, so the longer count stands in
+    /// for it. With the tier, 382 of the 426 bodies sleep within 2 frames.
+    const DEAD_LINEAR: f64 = 0.2;
+    const DEAD_ANGULAR: f64 = 0.05;
+    const DEAD_STEPS: u32 = 5;
 
     fn wake(&mut self) {
         *self = Sleep::default();
@@ -102,16 +113,20 @@ impl Sleep {
             }
         };
         self.smoothed = Some((l, a));
-        self.awake = self.awake.saturating_add(1);
         if l < Self::LINEAR && a < Self::ANGULAR {
             self.still += 1;
         } else {
             self.still = 0;
         }
+        if l < Self::DEAD_LINEAR && a < Self::DEAD_ANGULAR {
+            self.dead += 1;
+        } else {
+            self.dead = 0;
+        }
     }
 
     fn settled(&self) -> bool {
-        self.still >= Self::STEPS && self.awake >= Self::AWAKE
+        self.still >= Self::STEPS || self.dead >= Self::DEAD_STEPS
     }
 }
 
@@ -154,6 +169,7 @@ impl RigidBodyComponent {
             pressed: (Vector::ZERO, Vector::ZERO),
             mass_from_shapes: false,
             touching: Vec::new(),
+            notify_hits: false,
         }
     }
 
@@ -420,7 +436,7 @@ pub(crate) struct Body {
     pub(crate) push_dx: Vector,
     pub(crate) push_dth: Vector,
     /// Where it starts the step.
-    x0: Vector,
+    pub(crate) x0: Vector,
     /// The rotation free flight gives it, where its contacts are found.
     pred_rotation: Quat,
     /// Asleep all through the step: it is left where it is.
@@ -430,7 +446,7 @@ pub(crate) struct Body {
     jointed: bool,
     /// Its centre of mass, from its actor's origin, in the actor's rotated
     /// frame: where `x` is, and what it turns about.
-    com: Vector,
+    pub(crate) com: Vector,
     /// Its principal axes, from the actor's rotation: `inertia` is about them.
     frame: Quat,
     /// Of several shapes, or of one off its actor's origin (`compound_mass`).
@@ -807,6 +823,8 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         }
         for joint in &mut solves {
             constraints::drive(&mut bodies, joint, dt);
+            constraints::linear_drive(&mut bodies, joint, dt);
+            constraints::soft_linear_limit(&mut bodies, joint, dt);
             constraints::solve_position(&mut bodies, joint);
             constraints::check_break(joint, dt);
         }
@@ -883,6 +901,26 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
                 }
             }
         }
+    }
+    // Hit events: each contact that pushed, for each awake body of it that
+    // generates them, about the actor on the other side.
+    let mut hits: Vec<(ActorId, ActorId, Vector)> = Vec::new();
+    for c in &manifolds {
+        if !c.points.iter().any(|p| p.lambda > 0.0) {
+            continue;
+        }
+        let a = &bodies[c.a];
+        if a.rb.notify_hits && !a.slept && !hits.iter().any(|h| (h.0, h.1) == (a.id, c.other)) {
+            hits.push((a.id, c.other, c.n));
+        }
+        if let Some(b) = c.b.map(|b| &bodies[b]) {
+            if b.rb.notify_hits && !b.slept && !hits.iter().any(|h| (h.0, h.1) == (b.id, a.id)) {
+                hits.push((b.id, a.id, -c.n));
+            }
+        }
+    }
+    for (me, other, normal) in hits {
+        world.notify_body_hit(me, other, normal);
     }
     fall_asleep(&mut bodies, &manifolds, &held, dt);
     constraints::finish(world, &solves);

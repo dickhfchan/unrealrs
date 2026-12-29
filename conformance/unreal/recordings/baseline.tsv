@@ -26,7 +26,7 @@ probe/braking_stop	0.0001	0
 probe/camera_arm	0.0000	0
 probe/character_block	0.0140	1
 probe/compound_dumbbell	4.4621	0
-probe/compound_hammer	90.9729	0
+probe/compound_hammer	90.8579	0
 probe/compound_l	668.1682	0
 probe/compound_mass	0	0
 probe/compound_offset	62.2800	0
@@ -61,7 +61,11 @@ probe/joint_door	14.7693	0
 probe/joint_drive	4.6814	0
 probe/joint_fixed	3.5071	0
 probe/joint_inertia	1.7679	0
+probe/joint_linear_drive	0.0001	0
+probe/joint_linear_drive2	0.6349	0
 probe/joint_pendulum	7.4137	0
+probe/joint_soft_limits	0.5652	0
+probe/killz_movers	0.0001	0
 probe/ledge_angle	0.0016	0
 probe/ledge_settings	2.1485	4
 probe/ledge_turned	0.0017	0
@@ -112,13 +116,13 @@ probe/projectile_slope_edges	162.4188	3
 probe/projectile_slope_opts	44.3696	40
 probe/projectile_slope	0.1274	0
 probe/push_drop	30.8214	0
-probe/push_props	10205.6373	41
-probe/push_stand	1029.7097	5
+probe/push_props	10205.6375	41
+probe/push_stand	1004.0039	5
 probe/push_walk	1961.7331	57
 probe/rigid_ball_hit	9.8133	0
 probe/rigid_bounce_threshold	0.0544	0
 probe/rigid_box_slide	4.1490	0
-probe/rigid_box_stack	0.2623	0
+probe/rigid_box_stack	0.2959	0
 probe/rigid_box_threshold	0.1790	0
 probe/rigid_box_tip	2.9918	0
 probe/rigid_drop	1.2363	0
@@ -127,6 +131,7 @@ probe/rigid_fric_edge2	3.8944	0
 probe/rigid_fric_flat	0.9228	0
 probe/rigid_fric_hold	1.5848	0
 probe/rigid_fric_mu	0.0001	0
+probe/rigid_hit_events	0.8132	4
 probe/rigid_land_air	0.0672	0
 probe/rigid_land_air2	3.2340	0
 probe/rigid_land_air3	0.0340	0

@@ -108,6 +108,27 @@ pub struct PhysicsConstraintComponent {
     /// Target orientation of the first frame relative to the second
     /// (`SetAngularOrientationTarget`), if the orientation drive is on.
     pub orientation_target: Option<Quat>,
+    /// Linear drive: position strength (1/s²), velocity strength (1/s) and
+    /// force limit (cm/s², 0: none), in acceleration mode, Unreal's default
+    /// (`SetLinearDriveParams`).
+    pub linear_drive: Vector,
+    /// Which of the frame's x, y and z the linear drive drives.
+    pub linear_drive_axes: [bool; 3],
+    /// Where the first frame is driven to, in the second's (cm), if the
+    /// position drive is on (`SetLinearPositionTarget`).
+    pub linear_position_target: Option<Vector>,
+    /// The first frame's target velocity in the second's (cm/s), if the
+    /// velocity drive is on (`SetLinearVelocityTarget`).
+    pub linear_velocity_target: Option<Vector>,
+    /// A soft linear limit's stiffness (1/s²) and damping (1/s)
+    /// (`LinearLimit.bSoftConstraint`), if it is soft; Unreal's is hard.
+    pub soft_linear: Option<(f64, f64)>,
+    /// Soft swing and twist limits' stiffness and damping, as given
+    /// (`ConeLimit`, `TwistLimit`). Unreal's are soft by default, at 50 and
+    /// 5, which stop the joint as the hard limit here does
+    /// (`joint_soft_limits.ues`); other values are read but not modelled.
+    pub soft_swing: Option<(f64, f64)>,
+    pub soft_twist: Option<(f64, f64)>,
 }
 
 impl Default for PhysicsConstraintComponent {
@@ -135,6 +156,13 @@ impl Default for PhysicsConstraintComponent {
             angular_drive: Vector::ZERO,
             drive_twist: true,
             drive_swing: true,
+            linear_drive: Vector::ZERO,
+            linear_drive_axes: [true; 3],
+            linear_position_target: None,
+            linear_velocity_target: None,
+            soft_linear: None,
+            soft_swing: None,
+            soft_twist: None,
             angular_velocity_target: None,
             orientation_target: None,
         }
@@ -264,6 +292,37 @@ pub(crate) fn parse_settings<'a>(
                 c.angular_drive = Vector::parse(v)
                     .ok_or_else(|| format!("{k}: expected spring,damping,limit, got '{v}'"))?
             }
+            "lindrive" => {
+                c.linear_drive = Vector::parse(v)
+                    .ok_or_else(|| format!("{k}: expected position,velocity,limit, got '{v}'"))?
+            }
+            "linpostarget" | "linveltarget" => {
+                let t =
+                    Vector::parse(v).ok_or_else(|| format!("{k}: expected x,y,z, got '{v}'"))?;
+                if k == "linpostarget" {
+                    c.linear_position_target = Some(t);
+                } else {
+                    c.linear_velocity_target = Some(t);
+                }
+            }
+            "softlinear" | "softswing" | "softtwist" => {
+                let n: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                let pair = match n[..] {
+                    [k, d] if k >= 0.0 && d >= 0.0 => (k, d),
+                    _ => return Err(format!("{k}: expected stiffness,damping, got '{v}'")),
+                };
+                match k {
+                    "softlinear" => c.soft_linear = Some(pair),
+                    "softswing" => c.soft_swing = Some(pair),
+                    _ => c.soft_twist = Some(pair),
+                }
+            }
+            "lindriveaxes" => {
+                if v.is_empty() || !v.chars().all(|ch| "xyz".contains(ch)) {
+                    return Err(format!("{k}: expected some of x, y and z, got '{v}'"));
+                }
+                c.linear_drive_axes = ['x', 'y', 'z'].map(|ch| v.contains(ch));
+            }
             "drivemode" => {
                 (c.drive_twist, c.drive_swing) = match v {
                     "twistswing" | "slerp" => (true, true),
@@ -350,6 +409,12 @@ pub(crate) struct JointSolve {
     /// and what the angular drive has done this step, per motion.
     drive_start: [f64; 3],
     drive_lambda: [f64; 3],
+    /// The first frame's place in the second's when the step began, and what
+    /// the linear drive has done this step, per axis.
+    linear_start: Vector,
+    linear_lambda: [f64; 3],
+    /// What a soft linear limit has done this step.
+    soft_lambda: f64,
 }
 
 impl JointSolve {
@@ -394,6 +459,9 @@ pub(crate) fn prepare(
             levers: None,
             drive_start: [0.0; 3],
             drive_lambda: [0.0; 3],
+            linear_start: Vector::ZERO,
+            linear_lambda: [0.0; 3],
+            soft_lambda: 0.0,
         });
     }
     for j in &mut out {
@@ -403,8 +471,33 @@ pub(crate) fn prepare(
         let rb = b.map_or(Vector::ZERO, |b| f2.translation - bodies[b].x);
         j.levers = Some((ra, rb));
         j.drive_start = joint_angles(bodies, j, true);
+        j.linear_start = joint_offset(bodies, j, true);
     }
     out
+}
+
+/// Where the first frame is in the second's (cm), now or when the step began.
+fn joint_offset(bodies: &[Body], j: &JointSolve, at_start: bool) -> Vector {
+    let place = |i: usize| {
+        let b = &bodies[i];
+        if at_start {
+            (
+                b.start_rotation,
+                b.x0 - b.start_rotation.rotate_vector(b.com),
+            )
+        } else {
+            (b.rotation, b.origin())
+        }
+    };
+    let (ra, pa) = place(j.a);
+    let p1 = pa + ra.rotate_vector(j.c.frame1.translation);
+    let (rb, pb) = match j.b {
+        Side::Body(b) => place(b),
+        Side::Fixed(t) => (t.rotation, t.translation),
+    };
+    let r2 = (rb * j.c.frame2.rotation).normalized();
+    let p2 = pb + rb.rotate_vector(j.c.frame2.translation);
+    r2.inverse().rotate_vector(p1 - p2)
 }
 
 /// The joint's twist, swing1 and swing2 (radians), now or when the step
@@ -740,7 +833,7 @@ pub(crate) fn solve_position(bodies: &mut [Body], j: &mut JointSolve) {
             solve_along(bodies, j, n, (f1.translation - f2.translation).dot(n));
         }
     }
-    if lin.contains(&ConstraintMotion::Limited) {
+    if lin.contains(&ConstraintMotion::Limited) && j.c.soft_linear.is_none() {
         let (f1, f2) = world_frames(bodies, j);
         let d = f1.translation - f2.translation;
         let mut off = Vector::ZERO;
@@ -974,6 +1067,161 @@ pub(crate) fn drive(bodies: &mut [Body], j: &mut JointSolve, dt: f64) {
         let turn = k * (DRIVE_GAIN * dl / (wa + wb));
         shift(bodies, Some(a), Vector::ZERO, turn * wa);
         shift(bodies, b, Vector::ZERO, turn * -wb);
+    }
+}
+
+/// The linear drive (`SetLinearDriveParams`, acceleration mode), solved in
+/// each position iteration before the joint, as the angular drive is: a soft
+/// constraint per driven axis of the second frame, its position strength
+/// pulling the first frame toward the position target and its velocity
+/// strength toward the velocity target. In acceleration mode the bodies'
+/// relative motion is driven the same whatever their masses; one step from
+/// rest is the implicit spring-damper `v = dt (k (target - x) + d v_target) /
+/// (1 + d dt + k dt²)`, and the force limit caps the drive's acceleration
+/// (UE 5.8.4 `joint_linear_drive.ues`, every lane to 0.001 cm). As for the
+/// angular drive, damping acts only with a velocity target.
+pub(crate) fn linear_drive(bodies: &mut [Body], j: &mut JointSolve, dt: f64) {
+    let spring = if j.c.linear_position_target.is_some() {
+        j.c.linear_drive.x
+    } else {
+        0.0
+    };
+    let damping = if j.c.linear_velocity_target.is_some() {
+        j.c.linear_drive.y
+    } else {
+        0.0
+    };
+    if j.broke || (spring <= 0.0 && damping <= 0.0) {
+        return;
+    }
+    let (a, b) = j.bodies();
+    let (f1, f2) = world_frames(bodies, j);
+    let now = joint_offset(bodies, j, false);
+    let target = j.c.linear_position_target.unwrap_or(Vector::ZERO);
+    let speed = j.c.linear_velocity_target.unwrap_or(Vector::ZERO);
+    let axes = [Vector::FORWARD, Vector::RIGHT, Vector::UP];
+    let along = |v: Vector, i: usize| [v.x, v.y, v.z][i];
+    // The most it may add to the relative motion this step (cm).
+    let cap = if j.c.linear_drive.z > 0.0 {
+        j.c.linear_drive.z * dt * dt
+    } else {
+        f64::INFINITY
+    };
+    let ra = f1.translation - bodies[a].x;
+    let rb = b.map_or(Vector::ZERO, |b| f2.translation - bodies[b].x);
+    for (i, &axis) in axes.iter().enumerate() {
+        if !j.c.linear_drive_axes[i] || j.c.linear[i] == ConstraintMotion::Locked {
+            continue;
+        }
+        let k = f2.rotation.rotate_vector(axis);
+        let w = |side: Option<usize>, r: Vector| {
+            let rk = r.cross(k);
+            inv_mass(bodies, side) + rk.dot(inv_inertia(bodies, side, rk))
+        };
+        let (wa, wb) = (w(Some(a), ra), b.map_or(0.0, |b| w(Some(b), rb)));
+        if wa + wb <= 0.0 {
+            continue;
+        }
+        let to_go = along(now, i) - along(target, i);
+        let moved = along(now - j.linear_start, i) - along(speed, i) * dt;
+        let stiff = spring * dt * dt;
+        let damp = damping * dt;
+        let mut dl = -(stiff * to_go + damp * moved + j.linear_lambda[i]) / (1.0 + stiff + damp);
+        let total = (j.linear_lambda[i] + dl).clamp(-cap, cap);
+        dl = total - j.linear_lambda[i];
+        j.linear_lambda[i] = total;
+        // An impulse along k through the frame's point, moving the frames
+        // apart by dl.
+        let p = k * (dl / (wa + wb));
+        shift(
+            bodies,
+            Some(a),
+            p * inv_mass(bodies, Some(a)),
+            inv_inertia(bodies, Some(a), ra.cross(p)),
+        );
+        if let Some(b) = b {
+            let q = -p;
+            shift(
+                bodies,
+                Some(b),
+                q * inv_mass(bodies, Some(b)),
+                inv_inertia(bodies, Some(b), rb.cross(q)),
+            );
+        }
+    }
+}
+
+/// How much stiffer and more damped a soft linear limit acts than its
+/// stiffness and damping as an acceleration-mode spring: fitted, UE 5.8.4
+/// `joint_soft_limits.ues`, where every frame a box spends past the limit
+/// gives 1.50 and 1.20 to three decimals, at stiffness 50 and 500 and damping
+/// 5 and 50, 8 kg or 80. The 1.5 is the angular drive's gain too.
+const SOFT_STIFFNESS_GAIN: f64 = 1.5;
+const SOFT_DAMPING_GAIN: f64 = 1.2;
+
+/// A soft linear limit, solved in each position iteration after the linear
+/// drive: past the limit, a spring-damper on the distance past it, both ways
+/// (its damping resists the way back in too), whatever the masses; inside
+/// it, nothing (UE 5.8.4 `joint_soft_limits.ues` `L*`, within 0.15 cm over
+/// 120 frames of bouncing).
+pub(crate) fn soft_linear_limit(bodies: &mut [Body], j: &mut JointSolve, dt: f64) {
+    let Some((stiffness, damping)) = j.c.soft_linear else {
+        return;
+    };
+    if j.broke {
+        return;
+    }
+    let limited = j.c.linear.map(|m| m == ConstraintMotion::Limited);
+    let only = |v: Vector| {
+        Vector::new(
+            if limited[0] { v.x } else { 0.0 },
+            if limited[1] { v.y } else { 0.0 },
+            if limited[2] { v.z } else { 0.0 },
+        )
+    };
+    let now = only(joint_offset(bodies, j, false));
+    let r = now.size();
+    if r <= j.c.linear_limit || r < 1e-15 {
+        return;
+    }
+    let n = now * (1.0 / r);
+    let moved = (now - only(j.linear_start)).dot(n);
+    let stiff = SOFT_STIFFNESS_GAIN * stiffness * dt * dt;
+    let damp = SOFT_DAMPING_GAIN * damping * dt;
+    let dl =
+        -(stiff * (r - j.c.linear_limit) + damp * moved + j.soft_lambda) / (1.0 + stiff + damp);
+    j.soft_lambda += dl;
+    let (a, b) = j.bodies();
+    let (f1, f2) = world_frames(bodies, j);
+    let k = f2.rotation.rotate_vector(n);
+    let ra = f1.translation - bodies[a].x;
+    let rb = b.map_or(Vector::ZERO, |b| f2.translation - bodies[b].x);
+    let w = |bodies: &[Body], side: Option<usize>, r: Vector| {
+        let rk = r.cross(k);
+        inv_mass(bodies, side) + rk.dot(inv_inertia(bodies, side, rk))
+    };
+    let (wa, wb) = (
+        w(bodies, Some(a), ra),
+        b.map_or(0.0, |b| w(bodies, Some(b), rb)),
+    );
+    if wa + wb <= 0.0 {
+        return;
+    }
+    let p = k * (dl / (wa + wb));
+    shift(
+        bodies,
+        Some(a),
+        p * inv_mass(bodies, Some(a)),
+        inv_inertia(bodies, Some(a), ra.cross(p)),
+    );
+    if let Some(b) = b {
+        let q = -p;
+        shift(
+            bodies,
+            Some(b),
+            q * inv_mass(bodies, Some(b)),
+            inv_inertia(bodies, Some(b), rb.cross(q)),
+        );
     }
 }
 

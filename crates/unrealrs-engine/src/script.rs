@@ -124,7 +124,9 @@ One command per line; # starts a comment.
                          water volume swim
     attach <Child> <Parent>
     spawn ... physics=true [vel=x,y,z] [angvel=x,y,z] [mass=kg] [friction=] [restitution=]
-          [damping=] [angdamping=]   a simulated rigid body on its shape (collision=block),
+          [damping=] [angdamping=] [hitevents=true]   a simulated rigid body on its
+                         shape (collision=block); hitevents: a Hit event each frame
+                         it is awake and touching something,
                          and on every blocking shape added to it (with no shape of
                          its own, on those alone)
     spawn PhysicsConstraint <Name> actor1=<Name> [actor2=<Name>] [loc=] [rot=]
@@ -134,6 +136,11 @@ One command per line; # starts a comment.
           [linearbreak=<kg cm/s2>] [angularbreak=<kg cm2/s2>] [disablecollision=true]
           [projection=false] [angveltarget=x,y,z <rev/s>] [orienttarget=p,y,r]
           [angdrive=spring,damping,forcelimit] [drivemode=slerp|twistswing|twist|swing]
+          [lindrive=position,velocity,forcelimit] [linpostarget=x,y,z <cm>]
+          [linveltarget=x,y,z <cm/s>] [lindriveaxes=xyz]   linear drive (acceleration
+                         mode), on the frame's free or limited axes
+          [softlinear=stiffness,damping]   a soft linear limit (softswing=, softtwist=
+                         are read; Unreal's default soft angular limits stop as hard)
                          a joint between two bodies, or one and the world; its frame
                          (twist about x, swing1 about z, swing2 about y) is fixed to
                          each body where they are now
@@ -2187,6 +2194,7 @@ pub(crate) fn spawn_actor(
                 }
                 body.push((k, n, None));
             }
+            "hitevents" => body.push((k, f64::from(u8::from(flag(k, v)?)), None)),
             "friction" | "restitution" => {
                 let n = number(k, v)?;
                 if n < 0.0 {
@@ -2344,6 +2352,7 @@ pub(crate) fn spawn_actor(
                 "friction" => rigid.friction = n,
                 "restitution" => rigid.restitution = n,
                 "damping" => rigid.linear_damping = n,
+                "hitevents" => rigid.notify_hits = n != 0.0,
                 _ => rigid.angular_damping = n,
             }
         }

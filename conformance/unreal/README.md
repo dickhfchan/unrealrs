@@ -498,6 +498,8 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rock_slide.ues`, `yaw_slide.ues` | 50 cm boxes (and a 40 cm one) sliding on the floor at 320 cm/s, started rocking at 10 or 30 deg/s about pitch or roll, or turning at ±2 or 10 deg/s in yaw | a rocking box settles within two frames and slides on without turning (`R10`, rolled, keeps the −1.7° its first frames give it); every box stops at x 71.73; a yaw spin is braked by friction like a slide |
 | `rigid_push_point.ues` | 50 cm boxes resting on the floor given 12500 kg cm/s along +x at a point of their back face (z 5, 22.15, 25, 40, 49.99), 6000 at 22.15, and 250 then 12500 the next frame, as a character pushes `push_walk.ues`'s `BoxD_B` | a push at the capsule's height, the centre's or 40 cm is matched to 1 cm/s; one at the top edge tips the box over its front edge; one 20 cm below the centre digs the back edge in and the box turns 3.5° that frame; after a 250 nudge the full push lifts the box faster (4.69 cm/s, unrealrs 3.87) and it brakes less while it rocks |
 | `rigid_push_moving.ues` | 50 cm boxes set sliding at 0 to 229 cm/s by a push at their centre, then given 12500 kg cm/s the next frame at the centre's height (`C*`) or at z 22.15 (`L*`) | a push at the centre's height is matched to 0.03 cm/s at every speed, so a box already sliding takes a push as one at rest does; one at 22.15 keeps 320.4–320.9 cm/s at every speed (unrealrs 319.6–320.0), pivoting on its back edge (pitch 0.29°, rising 3.3 cm/s; unrealrs 0.16° and 4.6) |
+| `killz_movers.ues` | projectiles falling under gravity, thrown down and up, moving straight down without gravity so the frame that crosses `kill_z` ends 0.01–9.9 cm below it, one already below it moving sideways; a simulated sphere and box and a character falling from rest | a projectile is destroyed on the frame after the one that carries it below `kill_z`, as a character is; a simulated body is destroyed in the same frame, after the physics step carries it below |
+| `rigid_hit_events.ues` | spheres and boxes with `hitevents=true` dropped, bouncing, resting, sliding, rolling into a wall, hitting each other in the air, stacked; one without | a body that generates hit events reports a hit for each actor it touches every frame it is awake, from the frame contact starts to the frame before it sleeps; only bodies that generate them report, static geometry never |
 | `inertia_roll.ues` | balls of 2-60 cm thrown along a floor at 200 cm/s, and 5-18 cm balls of 1-1000 kg | a free ball under 20 cm rolls on as if its moment were 0.4 m r · 20 (a 15 cm ball at 129.6 cm/s, not a solid sphere's 141.8), whatever its mass, until its moment reaches 10000 kg cm² (a 10 cm ball of 249 kg is conditioned, one of 250 kg not): Unreal's inertia conditioning, which `GetBodyInertiaTensor` does not show |
 | `mesh_roll.ues` | 15 cm balls rolling down triangle-mesh slopes (`meshes/slope10.obj`, `slope20`, `slope45`, and `slope30`) and box slopes of 10-45°; 5 and 30 cm balls and a 100 kg ball on the 30° mesh; a ball thrown along a flat mesh panel and a flat box | on a mesh and on a box a ball rolls alike: 0.649 g sin θ for 15 cm, 0.383 for 5 cm, 5/7 for 30 cm (inertia conditioning, as `inertia_roll.ues`) |
 | `box_land_yaw.ues` | 40 cm cubes dropped flat from 40 cm, turned 0-45° about the vertical, onto a box floor (`B*`) and onto a floor of two triangles, on its seam (`M0`, `M30`, `M45`) and off it (`M30O`) | on a box a cube lands tilting a little (`B30` 0.17° pitch, −0.58° roll the frame after) as unrealrs's ordered push-out gives; on a triangle it tilts less (`M30O` −0.18° roll) and bounces higher (21.25 cm against 21.22), and across the seam at 30° not at all: a triangle's corners are solved round its outline |
@@ -629,6 +631,8 @@ Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` 
 | `joint_break.ues` | a ball hung 50 cm below the world (weight 2871 kg cm/s²) with linear break thresholds 1000–100000; a ball thrown at 500 cm/s round the joint with 10000–40000; a box on a locked joint with angular thresholds 1e4–1e8 | a joint breaks when the positional impulse it applied this step, over dt², passes the threshold; it is checked after each position iteration (`LV10k` after the first, `A4` after the second, `A5` the third) and the body keeps where that iteration left it; `ConstraintBroken` comes in frame 1 |
 | `joint_inertia.ues` | boxes of 20×10×10, 10×10×20, 20 cm cubes, 10 cm balls, a 100×100×10 plate and a 30 cm ball, hung level 6–120 cm from a joint | a body with every moment below 0.4 m 20² is given at least 0.4 m max(d, e) max(d, 20) about each axis (d the joint's distance, e its largest half extent); larger bodies keep their own |
 | `joint_drive.ues` | a box on a vertical hinge driven to 0.5 rev/s with damping 1, 10, 100; driven to 90° of twist with spring 100 and 1000, damping 10 | in acceleration mode the drive is a soft constraint in the position iterations, 1.5 times as strong as on a unit angular mass; with only an orientation target the damping has no effect |
+| `joint_linear_drive.ues`, `joint_linear_drive2.ues` | linear drives on free axes: velocity targets with strength 1, 10, 100; position targets with strength 10 and 100, with and without velocity strength; an 80 kg box; a force limit; one axis driven; the frame turned 90°; two bodies of 8 and 80 kg driven apart; boxes held up against gravity; a drive 30 cm off the centre with rotation free | acceleration mode: the implicit spring-damper on the relative motion, independent of mass; the force limit caps the acceleration (1000 cm/s²); damping only with a velocity target; targets in the joint's frame |
+| `joint_soft_limits.ues` | boxes spinning into 10° twist and swing limits and sliding into a 10 cm linear limit, hard and soft at stiffness 50 and 500 and damping 5 and 50, one at 80 kg | angular limits are soft at 50 and 5 by default and stop as hard ones; a soft linear limit is a two-way spring-damper past the limit at 1.5 × stiffness and 1.2 × damping, independent of mass |
 
 ### Compound bodies
 
@@ -757,6 +761,8 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/yaw_slide.ues` | 0.063 cm | none |
 | `probes/rigid_push_point.ues` | 49.8 cm | none; `Z22` 0.10 (was 0.40), `Z25` 0.07, `Half` 0.19; `Z5` 2.8 (was 13.7: the push near the floor digs its back edge in, and it turns 4.5° its first frame where Unreal's turns 3.5°, 6.8° before each end of the edge rubbed as it was pushed out); `Z40` 7.7 and `Z50` 49.8 after tumbling; `Seq` 1.76 (was 2.2), the nudged box of open difference 11 |
 | `probes/rigid_push_moving.ues` | 0.18 cm | none; `C*` 0.004–0.18 (their push frames to 0.03 cm/s), `L*` 0.04–0.15 (from the low push's first frame, open difference 11) |
+| `probes/killz_movers.ues` | 0.0001 cm | none; every actor destroyed on Unreal's frame |
+| `probes/rigid_hit_events.ues` | 0.81 cm | 4 event frames (`Low`, `High`, `Slide`, `DropB` fall asleep 1–2 frames off Unreal's) |
 | `probes/inertia_roll.ues` | 0.17 cm | none |
 | `probes/mesh_roll.ues` | 3.7 cm | none; the 15 cm balls 0.2 cm on the 10° slopes to 3.0 on the 45°, the 5 cm ball 3.7 (was 182 before free bodies were conditioned) |
 | `probes/box_land_yaw.ues` | 2.6 cm (was 5.3) | none; the box floor's lanes 0.47 cm or less (identical through the bounce); `M30O`, on one triangle, 0.45 (was 2.3) now a triangle's corners are solved round its outline; across the seam `M45` 1.1, `M30` 1.3, `M0` 2.6 (open difference 12) |
@@ -835,6 +841,9 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_break.ues` | 6.87 cm | `LV40k` 6.9 (looping the loop, drifting from frame 1); every other lane under 0.01 cm; every `ConstraintBroken` in its frame |
 | `probes/joint_inertia.ues` | 1.77 cm | the plate 120 cm out by frame 60; small bodies 0.23 or less |
 | `probes/joint_drive.ues` | 4.68 cm | `Ori100` 4.7, `Ori1000` 2.5; velocity drives 0.64 or less |
+| `probes/joint_linear_drive.ues` | 0.0001 cm | none |
+| `probes/joint_linear_drive2.ues` | 0.63 cm | `Arm`, tumbling after frame 10 (open difference 10); the other lanes 0.0001 cm |
+| `probes/joint_soft_limits.ues` | 0.57 cm | `L50_50` 0.57 (Unreal's box sleeps past the limit), the soft linear lanes 0.2 cm or less, angular lanes 0.52° or less |
 | `probes/push_walk.ues` | 1962 cm (57 event frames, was 64) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 2.3); boxes, once pushed hard, tip and tumble differently (open difference 11), and which edge of a box a push meets turns on a tilt of hundredths of a degree: `BoxD_B` now tips at frame 44 as Unreal's does, within 0.75 cm to frame 45, then misses the second hit (`BoxD` 63.0, `_B` 271); `BoxM5` 0.01 (`_B` 1972), `BoxM50` 53.3 (`_B` 147), `BoxM200` 53.0 (`_B` 59.4), `BoxM1000` 126, `Slow` 22.9 (`_B` 291), `Tall` 69.0 (`_B` 268), `Fast` 225 (`_B` 898) |
 | `probes/push_props.ues` | 10206 cm (41 event frames, was 39; every lane parting at the frame it did) | `NoPhys`, `Init0` match; `Push0` 3.2 (its box nudged 0.8 cm); `ZOffTop` 2.2, `ZOff` 34.0 (`_B` 317); `Push1e5` 25.8 (`_B` 116); the others are `BoxD` with another push and tumble alike (open difference 11): characters 29–66, boxes 87–5570 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
@@ -929,9 +938,12 @@ Open differences:
    3000 × 3000 floors), the place along the edge or wall for the others. The one change seen,
    `Q9` making its redo when its layout is raised 10000 cm suggests a knife-edge tie that the
    double-precision rounding of heights can flip, not single-precision positions. Not modelled.
-3. **Projectiles and KillZ.** Characters are destroyed the frame after the one that carries them below
-   `kill_z` (`walk.ues`: frame 216), and unrealrs does the same. No recorded scene has carried a
-   projectile below `kill_z` yet, so unrealrs applies the same rule to projectiles unconfirmed.
+3. **Projectiles and KillZ.** Explained. Characters and projectiles are destroyed the frame after the one
+   that carries them below `kill_z` (`walk.ues`: frame 216; `killz_movers.ues`, every projectile lane);
+   a simulated body is destroyed in the same frame, once the physics step has carried it below
+   (`killz_movers.ues` `BSphere`, `BBox`, kept a frame longer in unrealrs before). A move that ends
+   exactly on `kill_z` is a tie that Unreal's single-precision frame time decides (it ends 0.000005 cm
+   below), so the probe's lanes end at least 0.01 cm below.
 
 4. **Tilted characters.** Explained. A tilted character's moves sweep
    its tilted capsule, but its floor checks use the same capsule stood upright at the same place
@@ -1007,10 +1019,18 @@ Open differences:
    pass spends the rest stopping the slip, and friction the push gave beyond it is taken back. So a
    ball resting on the floor that another hits spins up two friction steps in the frame it is hit,
    and a box turning fast over a ledge's edge, pressed into it by its own turning, is not braked by
-   that. Settled bodies sleep: a group of touching bodies whose smoothed speeds stay under 1 cm/s and
-   0.05 rad/s (the default physical material's thresholds) for 3 steps freezes until something awake
-   touches it; the smoothing (0.3 of each step) and the 3 steps are fitted (59 of 72 settling lanes
-   freeze within 2 frames of Unreal). What is left:
+   that. Settled bodies sleep: a group of touching bodies whose smoothed speeds stay under 4 cm/s and
+   0.05 rad/s for 10 steps, or under 0.2 cm/s and 0.05 deg/s for 5, freezes until something awake
+   touches it. The sleep frame is measured: a body generating hit events reports a hit every frame
+   it is awake and touching something, and stops when it sleeps (`rigid_hit_events.ues`), so every
+   rigid-body probe recorded again with `hitevents=true` on its simulated actors gives each body's
+   sleep frame (`recordings/sleep_frames.tsv`, 426 bodies in 33 probes). The smoothing (half of each
+   step), thresholds and step counts are fitted on those: 382 bodies sleep within 2 frames of Unreal
+   and 279 on its frame (smoothing 0.3, 2.5 cm/s and 3 steps before: 298 and 260). A body spawned
+   resting sleeps at frame 5 in Unreal and one that landed at frames 11–14, for Unreal's landed bodies
+   jitter for a few frames (below) where unrealrs's are still at once; the 10 steps stand in for
+   that, so the stacks that settle in unrealrs still jitter too much to take the 5-step tier
+   (`rigid_box_stack.ues` `S2*`, `Off*`, frame 10 against 5). What is left:
    - the warm start of a lasting contact is modelled by settling it, not measured: Unreal's resting
      boxes jitter by ±0.5 cm/s and ±3 deg/s for a few frames (`rigid_fric_hold.ues` `H*`), unrealrs's
      do not; and the velocity pass's friction is point by point as the bounce's, fitted on
@@ -1161,8 +1181,27 @@ Open differences:
      at 500 cm/s drifts (`joint_break.ues` `LV40k`): Unreal's first frame also looks less
      converged (0.1 cm off its anchor);
    - inertia conditioning stops at a moment of 0.4 m 20² or 10000 kg cm² (free balls,
-     `inertia_roll.ues`); for bodies other than balls those limits are not measured; the drive gain of 1.5 is fitted, not explained; linear drives, motors on
-     linear axes, soft limits with their stiffness, and `parentdominates` are not modelled.
+     `inertia_roll.ues`); for bodies other than balls those limits are not measured; the drive gain of 1.5 is fitted, not explained; angular soft limits other than
+     Unreal's default, and `parentdominates`, are not modelled.
+   Soft limits (`joint_soft_limits.ues`): Unreal's swing and twist limits are soft by default, with
+   stiffness 50 and damping 5, and those stop a box spinning into a 10° limit 0.05° past it and settle
+   it 0.5° inside, as unrealrs's hard angular limit does to 0.52°; stiffer or more damped ones (500, or
+   damping 50) settle it at 9.77°, also within 0.23–0.37° here. The linear limit is hard by default.
+   Made soft, it is a spring-damper on the distance past the limit, both ways, nothing inside it,
+   whatever the masses, at 1.5 times its stiffness and 1.2 times its damping as an acceleration-mode
+   spring (each frame past the limit gives 1.50 and 1.20 to three decimals); unrealrs follows its
+   bounces within 0.2 cm over 120 frames (`L50_50` 0.57, from Unreal's box falling asleep past the
+   limit).
+   Linear drives are matched (`joint_linear_drive.ues`, `joint_linear_drive2.ues`): in acceleration
+   mode, Unreal's default for them, each driven axis of the second frame is a soft constraint in the
+   position iterations, as the angular drive is but with no gain: one step from rest is the implicit
+   spring-damper `v = dt (k (target - x) + d v_target) / (1 + d dt + k dt²)`, whatever the masses (an
+   80 kg box moves as an 8 kg one, and two bodies driven apart share the motion by their masses), the
+   force limit caps its acceleration, damping acts only with a velocity target, the targets are in
+   the second frame's axes, and a drive held against gravity settles where its spring balances it.
+   A drive acting 30 cm off a body's centre with its rotation free turns it as Unreal's does for the
+   first frames (0.03°), then, tumbling, drifts as free boxes do (open difference 5; `Arm` 32° and
+   0.63 cm by frame 120).
 11. **Characters and simulated bodies.** Pushing, standing and being hit follow the rules above
    (`push_*.ues`); the balls, the glancing and angled lanes, riding and the see-saw's first frames
    match to a few millimetres. Left open:
@@ -1201,7 +1240,11 @@ Open differences:
    - an overlapping ball is pushed apart over several frames in unrealrs, to touching in one in
      Unreal (`Rep`); `RepulsionForce`, the touch forces and `bScalePushForceToVelocity` showed
      no effect and are read but unused;
-   - hit events for simulated bodies' own contacts are not recorded.
+   - hit events for simulated bodies' own contacts are matched (`rigid_hit_events.ues`): with
+     `hitevents=true` (the recorder sets `bNotifyRigidBodyCollision` on the root shape), a body logs
+     `Hit <Body> <Other>` each frame it is awake and a contact pushes it against another actor,
+     static or simulated; a body without it, and static geometry, report none. Every lane starts and
+     goes on reporting on Unreal's frames; where they stop is when the body sleeps (above).
 12. **Triangle meshes.** Characters on meshes facing up match to 0.33 cm (`mesh_walk.ues`).
    Left open:
    - boxes landing on terrain or across a seam turn differently (`mesh_bounce.ues` `K4`, `K6`).

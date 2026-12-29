@@ -1,0 +1,21 @@
+# Probe: Hit events of simulated bodies with hitevents=true ("Simulation
+# Generates Hit Events"). Floor top z = 0, a wall face at x = 400.
+# Drop*: a sphere and a box dropped from 100 cm onto the floor, which bounce
+# and settle (DropS bounces: restitution 0.6); Rest: a box resting from the
+# start; Slide: a box sliding along the floor; Wall: a ball rolling into the
+# wall; Pair: two balls in the air hitting each other; Off: a sphere dropped
+# without hitevents (no hits expected); Both: two boxes, one on the other.
+set gravity_z=-980
+spawn Actor Floor loc=0,0,-10 box=4000,4000,10 collision=block
+spawn Actor Wall loc=410,0,100 box=10,4000,100 collision=block
+spawn Actor DropS loc=0,-1500,100 radius=20 collision=block physics=true restitution=0.6 hitevents=true
+spawn Actor DropB loc=0,-1300,100 box=20,20,20 collision=block physics=true hitevents=true
+spawn Actor Rest loc=0,-1100,20 box=20,20,20 collision=block physics=true hitevents=true
+spawn Actor Slide loc=-200,-900,20 box=20,20,20 collision=block physics=true vel=300,0,0 hitevents=true
+spawn Actor Wall1 loc=250,-700,20 radius=20 collision=block physics=true vel=400,0,0 hitevents=true
+spawn Actor PairA loc=-100,-500,300 radius=20 collision=block physics=true vel=200,0,0 hitevents=true
+spawn Actor PairB loc=100,-500,300 radius=20 collision=block physics=true vel=-200,0,0
+spawn Actor Off loc=0,-300,100 radius=20 collision=block physics=true
+spawn Actor Low loc=0,-100,20 box=20,20,20 collision=block physics=true hitevents=true
+spawn Actor High loc=0,-100,60.5 box=20,20,20 collision=block physics=true hitevents=true
+run 90

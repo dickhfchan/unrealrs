@@ -575,6 +575,7 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	double TeamId = 255;
 	// bCanBeDamaged=false on any actor (AActor::SetCanBeDamaged).
 	bool bDamageable = true;
+	bool bHitEvents = false;
 	// object=worlddynamic|physicsbody|pawn|worldstatic: the shape's object type
 	// (SetCollisionObjectType), its responses kept.
 	FString ObjectType;
@@ -630,6 +631,8 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 		else if (Key == TEXT("object")) { ObjectType = Value; }
 		else if (Key == TEXT("bDynamicObstacle") || Key == TEXT("AreaClassOverride")) { NavShapeProps.Emplace(Key, Value); }
 		else if (Key == TEXT("bCanBeDamaged")) { bDamageable = Value == TEXT("true"); bOk = bDamageable || Value == TEXT("false"); }
+		// hitevents=true: the root shape's "Simulation Generates Hit Events".
+		else if (Key == TEXT("hitevents")) { bHitEvents = Value == TEXT("true"); bOk = bHitEvents || Value == TEXT("false"); }
 		else if (IsAnimSpawnKey(Key)) { AnimProps.Emplace(Key, Value); }
 		else if (IsPawnProperty(Key)) { PawnProps.Emplace(Key, Value); }
 		else if (FindFProperty<FProperty>(UCharacterMovementComponent::StaticClass(), *Key) ||
@@ -973,6 +976,13 @@ bool ASceneRecorder::Spawn(const TArray<FString>& Tokens)
 	Actor->OnActorBeginOverlap.AddDynamic(this, &ASceneRecorder::OnBeginOverlap);
 	Actor->OnActorEndOverlap.AddDynamic(this, &ASceneRecorder::OnEndOverlap);
 	Actor->OnActorHit.AddDynamic(this, &ASceneRecorder::OnHit);
+	if (bHitEvents)
+	{
+		if (UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Actor->GetRootComponent()))
+		{
+			Root->SetNotifyRigidBodyCollision(true);
+		}
+	}
 	Actor->SetCanBeDamaged(bDamageable);
 	BindDamage(Actor);
 	return true;

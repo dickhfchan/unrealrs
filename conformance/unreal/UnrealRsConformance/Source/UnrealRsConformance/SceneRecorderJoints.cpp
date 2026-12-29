@@ -107,6 +107,16 @@ bool ASceneRecorder::SpawnConstraint(const FString& Name, const TArray<FString>&
 	FVector AngVelTarget = FVector::ZeroVector, OrientTarget = FVector::ZeroVector, AngDrive = FVector::ZeroVector;
 	bool bHasAngVelTarget = false, bHasOrientTarget = false, bHasAngDrive = false;
 	FString DriveMode = TEXT("twistswing");
+	// Linear drives: lindrive=position strength,velocity strength,force limit;
+	// linpostarget= and linveltarget= (cm, cm/s, in the joint's frame);
+	// lindriveaxes= the axes driven (any of x, y, z; default xyz).
+	FVector LinDrive = FVector::ZeroVector, LinPosTarget = FVector::ZeroVector, LinVelTarget = FVector::ZeroVector;
+	bool bHasLinDrive = false, bHasLinPosTarget = false, bHasLinVelTarget = false;
+	FString LinDriveAxes = TEXT("xyz");
+	// Soft limits: softlinear=, softswing=, softtwist= stiffness,damping (the
+	// limit's bSoftConstraint on, with those).
+	FVector2D SoftLinear(0, 0), SoftSwing(0, 0), SoftTwist(0, 0);
+	bool bSoftLinear = false, bSoftSwing = false, bSoftTwist = false;
 	static const TCHAR* LinearKeys[3] = {TEXT("x"), TEXT("y"), TEXT("z")};
 	static const TCHAR* AngularKeys[3] = {TEXT("swing1"), TEXT("swing2"), TEXT("twist")};
 	for (int32 i = 3; i < Tokens.Num(); ++i)
@@ -148,6 +158,24 @@ bool ASceneRecorder::SpawnConstraint(const FString& Name, const TArray<FString>&
 		else if (Key == TEXT("angveltarget")) { bOk = bHasAngVelTarget = ParseJointNumbers(Value, 3, AngVelTarget); }
 		else if (Key == TEXT("orienttarget")) { bOk = bHasOrientTarget = ParseJointNumbers(Value, 3, OrientTarget); }
 		else if (Key == TEXT("angdrive")) { bOk = bHasAngDrive = ParseJointNumbers(Value, 3, AngDrive); }
+		else if (Key == TEXT("lindrive")) { bOk = bHasLinDrive = ParseJointNumbers(Value, 3, LinDrive); }
+		else if (Key == TEXT("linpostarget")) { bOk = bHasLinPosTarget = ParseJointNumbers(Value, 3, LinPosTarget); }
+		else if (Key == TEXT("linveltarget")) { bOk = bHasLinVelTarget = ParseJointNumbers(Value, 3, LinVelTarget); }
+		else if (Key == TEXT("lindriveaxes")) { LinDriveAxes = Value; }
+		else if (Key == TEXT("softlinear") || Key == TEXT("softswing") || Key == TEXT("softtwist"))
+		{
+			FVector V;
+			TArray<FString> Parts;
+			Value.ParseIntoArray(Parts, TEXT(","));
+			bOk = Parts.Num() == 2;
+			if (bOk)
+			{
+				const FVector2D P(FCString::Atod(*Parts[0]), FCString::Atod(*Parts[1]));
+				if (Key == TEXT("softlinear")) { SoftLinear = P; bSoftLinear = true; }
+				else if (Key == TEXT("softswing")) { SoftSwing = P; bSoftSwing = true; }
+				else { SoftTwist = P; bSoftTwist = true; }
+			}
+		}
 		else if (Key == TEXT("drivemode")) { DriveMode = Value; bOk = Value == TEXT("twistswing") || Value == TEXT("slerp") || Value == TEXT("twist") || Value == TEXT("swing"); }
 		else
 		{
@@ -225,6 +253,37 @@ bool ASceneRecorder::SpawnConstraint(const FString& Name, const TArray<FString>&
 			if (bSlerp) { Joint->SetOrientationDriveSLERP(true); }
 			else { Joint->SetOrientationDriveTwistAndSwing(bTwist, bSwing); }
 		}
+	}
+	{
+		FConstraintProfileProperties& Profile = Joint->ConstraintInstance.ProfileInstance;
+		if (bSoftLinear) { Profile.LinearLimit.bSoftConstraint = true; Profile.LinearLimit.Stiffness = SoftLinear.X; Profile.LinearLimit.Damping = SoftLinear.Y; }
+		if (bSoftSwing) { Profile.ConeLimit.bSoftConstraint = true; Profile.ConeLimit.Stiffness = SoftSwing.X; Profile.ConeLimit.Damping = SoftSwing.Y; }
+		if (bSoftTwist) { Profile.TwistLimit.bSoftConstraint = true; Profile.TwistLimit.Stiffness = SoftTwist.X; Profile.TwistLimit.Damping = SoftTwist.Y; }
+		if (bSoftLinear || bSoftSwing || bSoftTwist)
+		{
+			UE_LOG(LogUnrealRsJoints, Display, TEXT("softlimits %s linear %d %.3f %.3f cone %d %.3f %.3f twist %d %.3f %.3f"), *Name,
+				int32(Profile.LinearLimit.bSoftConstraint), Profile.LinearLimit.Stiffness, Profile.LinearLimit.Damping,
+				int32(Profile.ConeLimit.bSoftConstraint), Profile.ConeLimit.Stiffness, Profile.ConeLimit.Damping,
+				int32(Profile.TwistLimit.bSoftConstraint), Profile.TwistLimit.Stiffness, Profile.TwistLimit.Damping);
+		}
+	}
+	if (bHasLinDrive || bHasLinPosTarget || bHasLinVelTarget)
+	{
+		const bool bX = LinDriveAxes.Contains(TEXT("x")), bY = LinDriveAxes.Contains(TEXT("y")), bZ = LinDriveAxes.Contains(TEXT("z"));
+		Joint->SetLinearDriveParams(float(LinDrive.X), float(LinDrive.Y), float(LinDrive.Z));
+		if (bHasLinPosTarget)
+		{
+			Joint->SetLinearPositionTarget(LinPosTarget);
+			Joint->SetLinearPositionDrive(bX, bY, bZ);
+		}
+		if (bHasLinVelTarget)
+		{
+			Joint->SetLinearVelocityTarget(LinVelTarget);
+			Joint->SetLinearVelocityDrive(bX, bY, bZ);
+		}
+		FString Text;
+		FLinearDriveConstraint::StaticStruct()->ExportText(Text, &Joint->ConstraintInstance.ProfileInstance.LinearDrive, nullptr, nullptr, PPF_None, nullptr);
+		UE_LOG(LogUnrealRsJoints, Display, TEXT("lineardrive %s %s"), *Name, *Text);
 	}
 	// Frames from where the joint and the bodies are now.
 	Joint->SetConstrainedComponents(Body1, NAME_None, Body2, NAME_None);

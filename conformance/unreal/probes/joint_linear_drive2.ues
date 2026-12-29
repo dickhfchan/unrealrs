@@ -1,0 +1,24 @@
+# Probe: linear drives between two simulated bodies, under gravity, and acting
+# off the body's centre. 20 cm boxes, joints with the angular motions locked
+# unless noted and the linear ones free. Gravity -980.
+# Pair: an 8 kg box and an 80 kg box 40 cm apart, the joint at the first,
+# driven to 50 cm along x (strength 100), floating (gravity off by holding
+# both on z drives, strength 1000, velocity 10 toward 0 cm/s).
+# Hold*: one box driven to its start height on z under gravity, strength 100
+# or 1000, with velocity strength 10 (velocity target 0) or none.
+# Arm: the joint 30 cm to the box's side (+y), angular motions free, the drive
+# pulling it 50 cm along x, under gravity held by a z drive as Hold1000.
+spawn Actor PairA loc=0,-1000,0 box=10,10,10 collision=block physics=true
+spawn Actor PairB loc=40,-1000,0 box=10,10,10 collision=block physics=true mass=80
+spawn PhysicsConstraint JPair loc=0,-1000,0 actor1=PairA actor2=PairB x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=50,0,0 lindrive=100,0,0 lindriveaxes=x
+spawn PhysicsConstraint JPairA loc=0,-1000,0 actor1=PairA x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=0,0,0 linveltarget=0,0,0 lindrive=1000,10,0 lindriveaxes=z
+spawn PhysicsConstraint JPairB loc=40,-1000,0 actor1=PairB x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=0,0,0 linveltarget=0,0,0 lindrive=1000,10,0 lindriveaxes=z
+spawn Actor Hold100 loc=0,-700,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JHold100 loc=0,-700,0 actor1=Hold100 x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=0,0,0 linveltarget=0,0,0 lindrive=100,10,0
+spawn Actor Hold1000 loc=0,-500,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JHold1000 loc=0,-500,0 actor1=Hold1000 x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=0,0,0 linveltarget=0,0,0 lindrive=1000,10,0
+spawn Actor HoldU loc=0,-300,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JHoldU loc=0,-300,0 actor1=HoldU x=free y=free z=free swing1=locked swing2=locked twist=locked linpostarget=0,0,0 lindrive=1000,0,0
+spawn Actor Arm loc=0,0,0 box=10,10,10 collision=block physics=true
+spawn PhysicsConstraint JArm loc=0,30,0 actor1=Arm x=free y=free z=free linpostarget=50,0,0 linveltarget=0,0,0 lindrive=100,10,0
+run 120

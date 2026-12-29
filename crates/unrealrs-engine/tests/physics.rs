@@ -660,3 +660,24 @@ fn a_turned_cube_landing_flat_on_a_box_tilts_as_its_corners_are_pushed_out_in_tu
     assert!((r.pitch - 0.17).abs() < 0.01, "{r:?}");
     assert!((r.roll + 0.575).abs() < 0.01, "{r:?}");
 }
+
+#[test]
+fn a_body_below_kill_z_goes_the_frame_it_falls_there_a_projectile_the_next() {
+    // killz_movers.ues: both cross kill_z in frame 61.
+    let mut s = Session::new(World::new);
+    s.run_script(
+        "set kill_z=-500
+spawn Actor B loc=0,0,0 radius=20 collision=block physics=true
+spawn Actor P loc=0,300,0 radius=10 collision=block vel=0,0,0",
+    );
+    s.run_script("run 60");
+    assert!(loc(&s, "B").z > -500.0 && loc(&s, "P").z > -500.0);
+    s.run_script("run 1");
+    assert!(
+        s.world.find_actor("B").is_none(),
+        "gone in the frame it fell below"
+    );
+    assert!(loc(&s, "P").z < -500.0, "still there, below");
+    s.run_script("run 1");
+    assert!(s.world.find_actor("P").is_none());
+}
