@@ -74,6 +74,109 @@ fn numbers(j: &Json) -> Vec<f64> {
         .collect()
 }
 
+/// `/Engine/BasicShapes/*` against Unreal's own assets
+/// (`recordings/basic_shapes.jsonl`, from `import/dump_basic_shapes.py`):
+/// size, which way up, the sphere's mesh, and each shape's simple collision.
+#[test]
+fn basic_shapes_are_unreals() {
+    use unrealrs_core::Vector;
+    use unrealrs_engine::Shape;
+    let text =
+        std::fs::read_to_string(import_dir().join("../recordings/basic_shapes.jsonl")).unwrap();
+    let mut seen = 0;
+    for line in text.lines() {
+        let rec = Json::parse(line).unwrap();
+        let name = rec.get("shape").and_then(Json::as_str).unwrap();
+        let m = Model::basic_shape(name).unwrap();
+        // Bounds.
+        let b = rec.get("bounds").and_then(Json::as_array).unwrap();
+        let (lo, hi) = (numbers(&b[0]), numbers(&b[1]));
+        for k in 0..3 {
+            let axis = |p: &Vector| [p.x, p.y, p.z][k];
+            let min = m.points.iter().map(axis).fold(f64::MAX, f64::min);
+            let max = m.points.iter().map(axis).fold(f64::MIN, f64::max);
+            assert!(
+                (min - lo[k]).abs() < 1e-3 && (max - hi[k]).abs() < 1e-3,
+                "{name} axis {k}"
+            );
+        }
+        // The top: a point (the cone's tip, the sphere's pole) or a face.
+        let top = numbers(rec.get("top").unwrap());
+        let high = m.points.iter().map(|p| p.z).fold(f64::MIN, f64::max);
+        let spread = m
+            .points
+            .iter()
+            .filter(|p| p.z > high - 0.01)
+            .map(|p| p.x.hypot(p.y))
+            .fold(0.0, f64::max);
+        assert!((high - top[0]).abs() < 1e-3, "{name}");
+        assert_eq!(
+            spread < 1.0,
+            top[1] < 1.0,
+            "{name}: top spread {spread} against {}",
+            top[1]
+        );
+        if name == "Sphere" {
+            let count = |k: &str| rec.get(k).and_then(Json::as_f64).unwrap() as usize;
+            assert_eq!(m.triangles.len(), count("triangles"));
+            assert_eq!(m.points.len(), count("points"));
+        }
+        // Collision.
+        let c = rec.get("collision").unwrap();
+        let list = |k: &str| c.get(k).and_then(Json::as_array).unwrap().to_vec();
+        let shape = Model::basic_collision(name, Vector::ONE).unwrap();
+        match shape {
+            Shape::Box { half_extent } => {
+                let full = numbers(&list("boxes")[0]);
+                assert_eq!(
+                    [
+                        half_extent.x * 2.0,
+                        half_extent.y * 2.0,
+                        half_extent.z * 2.0
+                    ],
+                    [full[0], full[1], full[2]],
+                    "{name}"
+                );
+            }
+            Shape::Sphere { radius } => {
+                let r = list("spheres")[0].as_array().unwrap()[0].as_f64().unwrap();
+                assert!((radius - r).abs() < 1e-3, "{name}");
+            }
+            Shape::Convex(hull) => {
+                // Unreal's hull points (all its hulls'), and ours: each of
+                // ours is one of Unreal's, and each of Unreal's lies inside ours.
+                let theirs: Vec<Vector> = list("convex")
+                    .iter()
+                    .flat_map(|h| h.as_array().unwrap().to_vec())
+                    .map(|p| {
+                        let p = numbers(&p);
+                        Vector::new(p[0], p[1], p[2])
+                    })
+                    .collect();
+                for p in hull.points() {
+                    assert!(
+                        theirs.iter().any(|q| (*p - *q).size() < 0.01),
+                        "{name}: {p:?} is not one of Unreal's hull points"
+                    );
+                }
+                for q in &theirs {
+                    // Inside every face's plane (faces wound either way: the
+                    // hull's centre is inside).
+                    let inside = hull.faces().iter().all(|f| {
+                        let n = (f[1] - f[0]).cross(f[2] - f[0]);
+                        let side = |p: Vector| (p - f[0]).dot(n) / n.size();
+                        side(*q) * side(Vector::ZERO).signum() >= -0.01
+                    });
+                    assert!(inside, "{name}: Unreal's {q:?} is outside ours");
+                }
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 5);
+}
+
 #[test]
 fn models_import_as_unreal_imports_them() {
     let dir = import_dir();

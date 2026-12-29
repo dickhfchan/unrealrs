@@ -90,7 +90,7 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
                 // An actor showing a model shows it, not its collision (as
                 // Unreal hides collision shapes in game); one whose own shape
                 // is the model's mesh draws it translucent if that overlaps.
-                if c.collides && shape.name.is_empty() && matches!(shape.shape, Shape::Mesh(_)) {
+                if c.collides && shape.name.is_empty() {
                     model_overlaps = shape.response == CollisionResponse::Overlap;
                 }
                 continue;

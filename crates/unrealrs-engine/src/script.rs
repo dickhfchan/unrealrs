@@ -97,7 +97,8 @@ One command per line; # starts a comment.
                          actor shows it instead of its collision shapes. With no
                          other shape it is also the actor's static triangle mesh.
                          model=/Engine/BasicShapes/Cube|Sphere|Cylinder|Cone|Plane
-                         needs no file: 100 cm across, in the actor's colour
+                         needs no file: 100 cm across, in the actor's colour, with
+                         Unreal's simple collision (it may move: physics=true)
           [modelloc=x,y,z] [modelrot=p,y,r] [modelscale=s|x,y,z]   the model's
                          place on the actor, such as its feet on a capsule's base
           [collision=overlap|block|ignore]      default overlap
@@ -2252,9 +2253,22 @@ pub(crate) fn spawn_actor(
         Some(file) => Some((file, load_model(world, read, file)?)),
         None => None,
     };
-    // An actor whose only shape is its model collides with the model's triangles.
+    // An actor whose only shape is its model collides with the model's triangles,
+    // or with a basic shape's simple collision, which may move.
     let model_collides = model.is_some() && shape.is_none();
-    if let (Some((_, m)), true) = (&model, model_collides) {
+    let basic = model
+        .as_ref()
+        .and_then(|(file, _)| file.strip_prefix(crate::model::BASIC_SHAPES));
+    if let (Some(name), true) = (basic, model_collides) {
+        let collision = crate::model::Model::basic_collision(name, model_relative.scale)
+            .ok_or_else(|| format!("model: no collision for basic shape {name}"))?;
+        let mut s = ShapeComponent::new(collision);
+        s.relative = Transform {
+            scale: Vector::ONE,
+            ..model_relative
+        };
+        shape = Some(s);
+    } else if let (Some((_, m)), true) = (&model, model_collides) {
         let moving = physics || character.is_some() || movement.is_some() || spin.is_some();
         if moving {
             return Err(format!(

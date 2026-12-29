@@ -139,7 +139,8 @@ Building it showed what an agent was missing, and the gaps are closed:
 - `RestartLevel()` builds the level again from the start (the session's `savescene` record), in a session
   and in the play server, and `IsInputKeyDown(GetPlayerController(0), "R")` lets a game offer it;
 - `model=/Engine/BasicShapes/Cube` (or `Sphere`, `Cylinder`, `Cone`, `Plane`) shows one of the engine's
-  basic shapes, 100 cm across, in the actor's colour, with no file to write;
+  basic shapes, in the actor's colour, with no file to write. They match UE 5.8.4's own assets in size,
+  orientation and simple collision, so one can move or simulate physics (`physics=true`);
 - the `play` tool above, so an agent can hand its game to a person.
 
 ## What exists

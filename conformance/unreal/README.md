@@ -327,6 +327,19 @@ All sixteen files match. What the recordings showed:
   the mean of the face normals around the point that the corner reaches across soft edges, weighted
   by each face's area times its angle there. `s` lines and UV seams change nothing.
 
+**Basic shapes.** `import/dump_basic_shapes.py` (run as `import.sh` runs `dump_import.py`, with
+only `UNREALRS_IMPORT_OUT` set) writes the engine's own `/Engine/BasicShapes/` assets to
+`recordings/basic_shapes.jsonl`: their bounds, which way up they are, their triangle and point
+counts, and the simple collision each carries. All five are 100 cm across and centred on their
+origin. The cone's tip is up. The sphere is 32 sides round by 15 rings at steps of 1/16 of a turn
+(482 points, 960 triangles). Their collision: the cube a 100 cm box, the sphere a 50 cm sphere,
+the cylinder one 32-sided convex prism, the cone four convex hulls whose union is its 24-sided
+base and tip, and the plane a box 100 by 100 with no depth. `model=/Engine/BasicShapes/<name>`
+in unrealrs makes the same shapes. An actor whose only shape is the model collides with that
+simple collision (the cone with one hull of the same points), so a basic shape can move or
+simulate physics. `models.rs` `basic_shapes_are_unreals` checks bounds, top, the sphere's mesh
+and the collision against the recording.
+
 ## Level exporter
 
 `export/export.sh <map> <out.ues>` plays a map headless with the conformance game mode and writes

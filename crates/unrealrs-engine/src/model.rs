@@ -45,6 +45,16 @@ pub struct Material {
     pub texture: Option<Arc<Texture>>,
 }
 
+/// `sides` points round a circle of radius `r` at height `z`, from +x.
+fn basic_ring(sides: usize, z: f64, r: f64) -> Vec<Vector> {
+    (0..sides)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / sides as f64;
+            Vector::new(r * a.cos(), r * a.sin(), z)
+        })
+        .collect()
+}
+
 /// Where the engine's basic shapes are, as `model=` names them.
 pub const BASIC_SHAPES: &str = "/Engine/BasicShapes/";
 
@@ -365,15 +375,13 @@ impl Model {
     /// `Plane` (100 by 100, facing up). They have no material, so they show
     /// the actor's colour (`tag=color:rrggbb`).
     pub fn basic_shape(name: &str) -> Option<Model> {
-        const SIDES: usize = 16;
-        let ring = |z: f64, r: f64| -> Vec<Vector> {
-            (0..SIDES)
-                .map(|i| {
-                    let a = std::f64::consts::TAU * i as f64 / SIDES as f64;
-                    Vector::new(r * a.cos(), r * a.sin(), z)
-                })
-                .collect()
+        // As many sides as Unreal's (`recordings/basic_shapes.jsonl`): the
+        // cylinder 32, the cone 24, the sphere 32 round by 15 rings.
+        let sides = match name.to_ascii_lowercase().as_str() {
+            "cone" => 24,
+            _ => 32,
         };
+        let ring = |z: f64, r: f64| basic_ring(sides, z, r);
         let mut points: Vec<Vector> = Vec::new();
         let mut quads: Vec<Vec<usize>> = Vec::new();
         let add = |points: &mut Vec<Vector>, p: &[Vector]| -> Vec<usize> {
@@ -414,19 +422,19 @@ impl Model {
                 if top_r > 0.0 {
                     let top = add(&mut points, &ring(50.0, top_r));
                     quads.push(top.clone());
-                    for i in 0..SIDES {
-                        let j = (i + 1) % SIDES;
+                    for i in 0..sides {
+                        let j = (i + 1) % sides;
                         quads.push(vec![bottom[i], bottom[j], top[j], top[i]]);
                     }
                 } else {
                     let tip = add(&mut points, &[Vector::new(0.0, 0.0, 50.0)])[0];
-                    for i in 0..SIDES {
-                        quads.push(vec![bottom[i], bottom[(i + 1) % SIDES], tip]);
+                    for i in 0..sides {
+                        quads.push(vec![bottom[i], bottom[(i + 1) % sides], tip]);
                     }
                 }
             }
             "sphere" => {
-                const RINGS: usize = 8;
+                const RINGS: usize = 16;
                 let south = add(&mut points, &[Vector::new(0.0, 0.0, -50.0)])[0];
                 let rings: Vec<Vec<usize>> = (1..RINGS)
                     .map(|k| {
@@ -435,8 +443,8 @@ impl Model {
                     })
                     .collect();
                 let north = add(&mut points, &[Vector::new(0.0, 0.0, 50.0)])[0];
-                for i in 0..SIDES {
-                    let j = (i + 1) % SIDES;
+                for i in 0..sides {
+                    let j = (i + 1) % sides;
                     quads.push(vec![south, rings[0][i], rings[0][j]]);
                     quads.push(vec![north, rings[RINGS - 2][i], rings[RINGS - 2][j]]);
                     for r in rings.windows(2) {
@@ -471,6 +479,44 @@ impl Model {
             }
         }
         model.finish().ok()
+    }
+
+    /// The simple collision Unreal's basic shape `name` carries, at `scale`
+    /// (`recordings/basic_shapes.jsonl`): the cube a box, the sphere a sphere
+    /// (a hull of its points if scaled unevenly), the cylinder a 32-sided
+    /// prism, the cone a hull of its 24-sided base and tip (Unreal splits it
+    /// into four hulls whose union is that), the plane a box with no depth.
+    pub fn basic_collision(name: &str, scale: Vector) -> Option<crate::collision::Shape> {
+        use crate::collision::{Hull, Shape};
+        let s = Vector::new(scale.x.abs(), scale.y.abs(), scale.z.abs());
+        let hull = |points: Vec<Vector>| -> Option<Shape> {
+            let scaled: Vec<Vector> = points
+                .into_iter()
+                .map(|p| Vector::new(p.x * s.x, p.y * s.y, p.z * s.z))
+                .collect();
+            Some(Shape::Convex(Arc::new(Hull::new(&scaled).ok()?)))
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "cube" => Some(Shape::Box {
+                half_extent: s * 50.0,
+            }),
+            "plane" => Some(Shape::Box {
+                half_extent: Vector::new(50.0 * s.x, 50.0 * s.y, 0.0),
+            }),
+            "sphere" if s.x == s.y && s.y == s.z => Some(Shape::Sphere { radius: 50.0 * s.x }),
+            "sphere" => hull(Model::basic_shape(name)?.points),
+            "cylinder" => {
+                let mut points = basic_ring(32, -50.0, 50.0);
+                points.extend(basic_ring(32, 50.0, 50.0));
+                hull(points)
+            }
+            "cone" => {
+                let mut points = basic_ring(24, -50.0, 50.0);
+                points.push(Vector::new(0.0, 0.0, 50.0));
+                hull(points)
+            }
+            _ => None,
+        }
     }
 
     /// Checks a model read from a file and works out its face colours.
