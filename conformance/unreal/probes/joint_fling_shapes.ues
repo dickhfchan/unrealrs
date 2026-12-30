@@ -1,0 +1,20 @@
+# Probe: which bodies inertia conditioning raises. Gravity off; each body
+# starts at 200 cm/s along y with a ball joint to the world 40 cm along +x
+# from its centre, mass 8 kg. Box<s>: a box of side s; Cap<r>_<hh>: a
+# capsule (radius, half height) lying along y; Ball: a 10 cm ball.
+set gravity_z=0
+spawn Actor Box50 loc=0,-1500,0 box=25,25,25 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JBox50 loc=40,-1500,0 actor1=Box50
+spawn Actor Box60 loc=0,-1200,0 box=30,30,30 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JBox60 loc=40,-1200,0 actor1=Box60
+spawn Actor Cap10_50 loc=0,-600,0 rot=0,0,90 capsule=10,50 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JCap10_50 loc=40,-600,0 actor1=Cap10_50
+spawn Actor Cap20_50 loc=0,-300,0 rot=0,0,90 capsule=20,50 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JCap20_50 loc=40,-300,0 actor1=Cap20_50
+spawn Actor Cap30_50 loc=0,0,0 rot=0,0,90 capsule=30,50 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JCap30_50 loc=40,0,0 actor1=Cap30_50
+spawn Actor Cap10_20 loc=0,300,0 rot=0,0,90 capsule=10,20 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JCap10_20 loc=40,300,0 actor1=Cap10_20
+spawn Actor Ball loc=0,600,0 radius=10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JBall loc=40,600,0 actor1=Ball
+run 10

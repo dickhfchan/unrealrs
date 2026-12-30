@@ -285,9 +285,18 @@ pub(crate) fn compound_mass(world: &World, id: ActorId) -> Option<CompoundMass> 
             scale: placed.scale,
         };
         let part = Spread::of(shape).placed(&local);
-        let size = 3.0_f64.sqrt()
-            * (part.second[0][0] + part.second[1][1] + part.second[2][2]).sqrt()
-            / part.volume.sqrt().max(1e-300);
+        // A capsule's size is its half height (`joint_fling_shapes.ues`:
+        // capsules of half height 50 and radius 10, 20 or 30 are conditioned
+        // alike, as if 50 cm across).
+        let size = match shape {
+            Shape::Capsule { half_height, .. } => {
+                half_height * placed.scale.x.abs().max(placed.scale.z.abs())
+            }
+            _ => {
+                3.0_f64.sqrt() * (part.second[0][0] + part.second[1][1] + part.second[2][2]).sqrt()
+                    / part.volume.sqrt().max(1e-300)
+            }
+        };
         parts.push(part);
         reach.push((part.centroid, size));
     }
@@ -616,8 +625,13 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
                 .iter()
                 .any(|(_, c)| c.actor1 == Some(id) || c.actor2 == Some(id));
             let reach = constraints::joint_reach(&joints, id);
-            let inertia =
-                conditioned_inertia(props.unit_inertia * rb.mass, rb.mass, reach, props.extent);
+            let inertia = conditioned_inertia(
+                props.unit_inertia * rb.mass,
+                rb.mass,
+                reach,
+                props.extent,
+                true,
+            );
             bodies.push(Body {
                 id,
                 rb,
@@ -688,7 +702,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         // A free sphere left as it is keeps no moments: `inv_inertia` gives
         // it 2/5 m r².
         let inertia = inertia
-            .map(|i| (i, conditioned_inertia(i, rb.mass, reach, extent)))
+            .map(|i| (i, conditioned_inertia(i, rb.mass, reach, extent, false)))
             .and_then(|(i, c)| (jointed || radius.is_none() || c != i).then_some(c));
         bodies.push(Body {
             id,
@@ -960,15 +974,14 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     }
 }
 
-/// Inertia conditioning, as UE 5.8.4 applies it to a small body, jointed or
-/// not: each principal moment is raised to at least 0.4 m max(d, e) max(d, 20)
-/// (kg cm²), for its farthest joint d cm from its centre (0 with none) and its
-/// own largest half extent e; a body more than 20 cm in half extent, or
-/// whose largest moment reaches 10000 kg cm², is left as it is. The test is
-/// of size, not moment: a 40 cm box (half extent 20, its own moment 2133 kg
-/// cm² over 0.4 m 20²) flung round a joint 40 cm out turns exactly as a 10
-/// cm ball does there (`joint_fling.ues` `B40_40`), where a 30 cm ball and
-/// a 100 cm plate keep their own moments.
+/// Inertia conditioning, as UE 5.8.4 applies it: each principal moment is
+/// raised to at least 0.4 m a max(a, 20) (kg cm²), where a = max(d, e) for
+/// the body's farthest joint d cm from its centre (0 with none) and its own
+/// extent e (a box's or ball's largest half extent, a capsule's half height).
+/// A body whose largest moment reaches 10000 kg cm² is left as it is, and so
+/// is a free body of several shapes, a hull or a capsule more than 20 cm in
+/// extent (fitted: `single_capsule.ues`, `compound_offset.ues`; free boxes of
+/// half extent 40 are conditioned, `rigid_box_slide.ues` `Tall`, `Slab`).
 ///
 /// Free bodies (`inertia_roll.ues`, `mesh_roll.ues`): a ball of radius r
 /// under 20 cm rolls as if its moment were 0.4 m r · 20, not 0.4 m r² (down a
@@ -977,21 +990,23 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
 /// at 129.6 cm/s, not 141.8), whatever its mass, but a 10 cm ball of 250 kg
 /// (10000 kg cm²) rolls as a solid sphere where one of 249 kg does not.
 ///
-/// Fitted to `joint_inertia.ues` (the first frame's fall of a body hung
-/// level from one joint shows its moment about the hinge line): 10 cm
-/// spheres and 20 cm boxes of several proportions held 12-100 cm from the
-/// joint turn as if their moment were 0.4 m d² from 20 cm out (a ball as wide
-/// as the joint is far) and 0.4 m · 20 · max(d, 10) nearer in; a 100 × 100 ×
-/// 10 plate and a 30 cm ball keep their own moments however far the joint.
-fn conditioned_inertia(i: Vector, mass: f64, reach: f64, extent: f64) -> Vector {
+/// Jointed bodies (`joint_inertia.ues`, `joint_fling.ues`,
+/// `joint_fling_shapes.ues`): balls of 5-20 cm and boxes of 10-60 cm flung
+/// round a joint 12-60 cm away turn as each other at the same distance,
+/// as if their moment were 0.4 m d² from 20 cm out and 0.4 m · 20 · d nearer
+/// in, a box's own larger moment notwithstanding; capsules of half height 50
+/// turn alike whatever their radius, as if 0.4 m 50² (a = e = 50); a 100 ×
+/// 100 × 10 plate and a 30 cm ball, both over 10000 kg cm², keep their own.
+fn conditioned_inertia(i: Vector, mass: f64, reach: f64, extent: f64, compound: bool) -> Vector {
     const DISTANCE: f64 = 20.0;
     const RATIO: f64 = 0.4;
     const HEAVY: f64 = 10_000.0;
     let most = i.x.max(i.y).max(i.z);
-    if extent > DISTANCE || most >= HEAVY {
+    if most >= HEAVY || (compound && reach == 0.0 && extent > DISTANCE) {
         return i;
     }
-    let least = RATIO * mass * reach.max(extent) * reach.max(DISTANCE);
+    let across = reach.max(extent);
+    let least = RATIO * mass * across * across.max(DISTANCE);
     Vector::new(i.x.max(least), i.y.max(least), i.z.max(least))
 }
 

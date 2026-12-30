@@ -329,3 +329,34 @@ run 1",
     );
     assert!((yaw("Box") + 3.40).abs() < 0.05, "{}", yaw("Box"));
 }
+
+#[test]
+fn a_jointed_capsule_is_conditioned_by_its_half_height() {
+    // joint_fling_shapes.ues: capsules of half height 50 flung round a joint
+    // 40 cm away turn alike whatever their radius (2.93° the first frame),
+    // and a 60 cm box turns as a 10 cm ball does there (3.40°).
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let (_, error) = s.run_script(
+        "set gravity_z=0
+spawn Actor C1 loc=0,0,0 rot=0,0,90 capsule=10,50 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint J1 loc=40,0,0 actor1=C1
+spawn Actor C3 loc=0,300,0 rot=0,0,90 capsule=30,50 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint J3 loc=40,300,0 actor1=C3
+spawn Actor Box loc=0,600,0 box=30,30,30 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint J4 loc=40,600,0 actor1=Box
+run 1",
+    );
+    assert_eq!(error, None);
+    let yaw = |n: &str| {
+        let t = s.world.world_transform(s.world.find_actor(n).unwrap());
+        t.rotation.rotator().yaw
+    };
+    assert!(
+        (yaw("C1") - yaw("C3")).abs() < 1e-6,
+        "{} {}",
+        yaw("C1"),
+        yaw("C3")
+    );
+    assert!((yaw("C1") + 2.93).abs() < 0.02, "{}", yaw("C1"));
+    assert!((yaw("Box") + 3.40).abs() < 0.05, "{}", yaw("Box"));
+}

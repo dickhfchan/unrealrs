@@ -60,6 +60,7 @@ probe/joint_door_hit	3.6521	0
 probe/joint_door	14.7693	0
 probe/joint_drive	4.6814	0
 probe/joint_fixed	3.5071	0
+probe/joint_fling_shapes	0.0749	0
 probe/joint_fling	0.8545	0
 probe/joint_inertia	1.7679	0
 probe/joint_linear_drive	0.0001	0
@@ -123,7 +124,7 @@ probe/push_stand	1004.0039	5
 probe/push_walk	1961.7331	57
 probe/rigid_ball_hit	9.8133	0
 probe/rigid_bounce_threshold	0.0544	0
-probe/rigid_box_slide	4.1490	0
+probe/rigid_box_slide	1.8276	0
 probe/rigid_box_stack	0.2959	0
 probe/rigid_box_threshold	0.1790	0
 probe/rigid_box_tip	2.9918	0
