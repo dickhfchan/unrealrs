@@ -1206,7 +1206,9 @@ Open differences:
      joint again once a body of added shapes starts simulating). The wedge there, its centre of
      mass off its origin and its principal axes tilted 60°, turns 3.16° and rolls -0.36° in its
      first frame where unrealrs's turns 3.06° and rolls +0.65°, so how Unreal raises unequal
-     moments is not known; the drive gain of 1.5 is fitted, not explained; angular soft limits other than
+     moments is not known (scaling the whole tensor until its largest moment reaches the least,
+     rather than raising each moment, brings the wedge to 3.11° and +0.45° but breaks
+     `joint_inertia`, 1.8 to 16 cm); the drive gain of 1.5 is fitted, not explained; angular soft limits other than
      Unreal's default are not modelled.
    `parentdominates` is matched (`joint_parent_dominates.ues`): the joint moves only the child
    (actor1), its parent as if of no end of mass, whatever the masses, while the child is held to the
