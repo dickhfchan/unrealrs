@@ -60,6 +60,7 @@ probe/joint_door_hit	3.6521	0
 probe/joint_door	14.7693	0
 probe/joint_drive	4.6814	0
 probe/joint_fixed	3.5071	0
+probe/joint_fling_hulls	0.9157	0
 probe/joint_fling_shapes	0.0749	0
 probe/joint_fling	0.8545	0
 probe/joint_inertia	1.7679	0

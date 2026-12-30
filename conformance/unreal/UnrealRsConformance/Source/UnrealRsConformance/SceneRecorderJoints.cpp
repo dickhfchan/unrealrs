@@ -296,6 +296,7 @@ bool ASceneRecorder::SpawnConstraint(const FString& Name, const TArray<FString>&
 	}
 	// Frames from where the joint and the bodies are now.
 	Joint->SetConstrainedComponents(Body1, NAME_None, Body2, NAME_None);
+	JointBodies.Emplace(Joint, Body1, Body2);
 	Actors.Emplace(Name, Actor);
 	Joints.Emplace(Name, Joint);
 	return true;

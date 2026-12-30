@@ -211,6 +211,11 @@ private:
 	TArray<FString> ComponentOrder;
 	/** Compound bodies (`spawn Actor <Name> physics=true` with no shape) waiting for their shapes. */
 	TArray<TTuple<FString, TWeakObjectPtr<class UPrimitiveComponent>, FBodySettings>> PendingBodies;
+	// Each joint with the bodies it holds, so one holding a body that only
+	// starts simulating at `run` (a body of added shapes, rebuilt then) can
+	// be bound again once it does.
+	TArray<TTuple<TWeakObjectPtr<class UPhysicsConstraintComponent>, TWeakObjectPtr<class UPrimitiveComponent>,
+		TWeakObjectPtr<class UPrimitiveComponent>>> JointBodies;
 	TArray<FString> Recording;
 	/** Joints spawned with `spawn PhysicsConstraint`, and those seen broken. */
 	TArray<TPair<FString, TWeakObjectPtr<class UPhysicsConstraintComponent>>> Joints;

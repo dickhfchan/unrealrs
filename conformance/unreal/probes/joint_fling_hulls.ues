@@ -1,0 +1,24 @@
+# Probe: inertia conditioning of jointed hulls. Gravity off; each body starts
+# at 200 cm/s along y with a ball joint to the world 40 cm along +x from its
+# centre, mass 8 kg. H<s>: a convex hull of a cube of side s; Wedge:
+# single_convex's wedge (40 x 60 x 30, its origin at the joint's height);
+# Ball: a 10 cm ball.
+set gravity_z=0
+spawn Actor H30 loc=0,-3000,0 physics=true vel=0,200,0 mass=8
+add H30 S convex=-15,-15,-15;15,-15,-15;-15,15,-15;15,15,-15;-15,-15,15;15,-15,15;-15,15,15;15,15,15 collision=block
+spawn PhysicsConstraint JH30 loc=40,-3000,0 actor1=H30
+spawn Actor H40 loc=0,-2700,0 physics=true vel=0,200,0 mass=8
+add H40 S convex=-20,-20,-20;20,-20,-20;-20,20,-20;20,20,-20;-20,-20,20;20,-20,20;-20,20,20;20,20,20 collision=block
+spawn PhysicsConstraint JH40 loc=40,-2700,0 actor1=H40
+spawn Actor H60 loc=0,-2400,0 physics=true vel=0,200,0 mass=8
+add H60 S convex=-30,-30,-30;30,-30,-30;-30,30,-30;30,30,-30;-30,-30,30;30,-30,30;-30,30,30;30,30,30 collision=block
+spawn PhysicsConstraint JH60 loc=40,-2400,0 actor1=H60
+spawn Actor H80 loc=0,-2100,0 physics=true vel=0,200,0 mass=8
+add H80 S convex=-40,-40,-40;40,-40,-40;-40,40,-40;40,40,-40;-40,-40,40;40,-40,40;-40,40,40;40,40,40 collision=block
+spawn PhysicsConstraint JH80 loc=40,-2100,0 actor1=H80
+spawn Actor Wedge loc=0,-1800,0 physics=true vel=0,200,0 mass=8
+add Wedge S convex=-20,-30,0;20,-30,0;-20,-30,30;-20,30,0;20,30,0;-20,30,30 collision=block
+spawn PhysicsConstraint JWedge loc=40,-1800,0 actor1=Wedge
+spawn Actor Ball loc=0,-1500,0 radius=10 collision=block physics=true vel=0,200,0 mass=8
+spawn PhysicsConstraint JBall loc=40,-1500,0 actor1=Ball
+run 10

@@ -636,6 +636,7 @@ Bodies on `PhysicsConstraint`s, in open space unless a floor is named (`kill_z` 
 | `joint_parent_dominates.ues` | pairs of 20 cm boxes on a ball joint, child or parent moving at 200 cm/s, with and without `parentdominates`, an 80 kg child, a child pulled straight away, a child jointed to the world | a dominating parent is not moved by the joint at all, and the child moves as if jointed to the world, but following the parent |
 | `joint_fling.ues` | balls of 5-20 cm and boxes of 10-40 cm flung at 200 cm/s round a joint to the world 12-60 cm away | the inertia conditioning's exemption is by size: a box of half extent 20 is conditioned; the shape does not matter |
 | `joint_fling_shapes.ues` | boxes of 50 and 60 cm, capsules of radius 10-30 and half height 20 or 50, and a ball, flung round a joint 40 cm away | jointed bodies are conditioned whatever their size or own moment, to 0.4 m a², a the joint's distance or a capsule's half height |
+| `joint_fling_hulls.ues` | cube hulls of 30-80 cm, `single_convex`'s wedge and a ball flung round a joint 40 cm away | a jointed hull is conditioned as a box of its widest half span |
 
 ### Compound bodies
 
@@ -850,6 +851,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_parent_dominates.ues` | 1.50 cm | the swinging children, as the world-jointed `WorldC` (box inertia conditioning); pairs without dominance 0.24 |
 | `probes/joint_fling.ues` | 0.85 cm | every lane 1-2% fast at 12-20 cm from the joint, as above |
 | `probes/joint_fling_shapes.ues` | 0.07 cm | every lane within the solver's 0.5% |
+| `probes/joint_fling_hulls.ues` | 0.92 cm | `Wedge` (unequal moments, above); the cube hulls within the solver's 0.5% |
 | `probes/push_walk.ues` | 1962 cm (57 event frames, was 64) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 2.3); boxes, once pushed hard, tip and tumble differently (open difference 11), and which edge of a box a push meets turns on a tilt of hundredths of a degree: `BoxD_B` now tips at frame 44 as Unreal's does, within 0.75 cm to frame 45, then misses the second hit (`BoxD` 63.0, `_B` 271); `BoxM5` 0.01 (`_B` 1972), `BoxM50` 53.3 (`_B` 147), `BoxM200` 53.0 (`_B` 59.4), `BoxM1000` 126, `Slow` 22.9 (`_B` 291), `Tall` 69.0 (`_B` 268), `Fast` 225 (`_B` 898) |
 | `probes/push_props.ues` | 10206 cm (41 event frames, was 39; every lane parting at the frame it did) | `NoPhys`, `Init0` match; `Push0` 3.2 (its box nudged 0.8 cm); `ZOffTop` 2.2, `ZOff` 34.0 (`_B` 317); `Push1e5` 25.8 (`_B` 116); the others are `BoxD` with another push and tumble alike (open difference 11): characters 29–66, boxes 87–5570 (`PerKg`) |
 | `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
@@ -1198,8 +1200,13 @@ Open differences:
      every body still turns as if 39-79 kg cm² lighter than in Unreal (1.8% at 20 cm, 0.2% at 60),
      the same for every shape, which no factor or size term gives, so from the solver it seems;
      `single_convex` `Wedge` falls off its edge as if conditioned (2.7 cm, 14.6 as it is), but
-     conditioning free hulls breaks `single_capsule` and `compound_offset`, and the recorder
-     cannot yet joint a hull (a body added to an actor after it is spawned) to test them; the drive gain of 1.5 is fitted, not explained; angular soft limits other than
+     conditioning free hulls breaks `single_capsule` and `compound_offset`. Jointed hulls are
+     conditioned as boxes are, a hull's extent its half span along its widest axis
+     (`joint_fling_hulls.ues`: cube hulls of 30-80 cm match boxes; the recorder now binds a
+     joint again once a body of added shapes starts simulating). The wedge there, its centre of
+     mass off its origin and its principal axes tilted 60°, turns 3.16° and rolls -0.36° in its
+     first frame where unrealrs's turns 3.06° and rolls +0.65°, so how Unreal raises unequal
+     moments is not known; the drive gain of 1.5 is fitted, not explained; angular soft limits other than
      Unreal's default are not modelled.
    `parentdominates` is matched (`joint_parent_dominates.ues`): the joint moves only the child
    (actor1), its parent as if of no end of mass, whatever the masses, while the child is held to the

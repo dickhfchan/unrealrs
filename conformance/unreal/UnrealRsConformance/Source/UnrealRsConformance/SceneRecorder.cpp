@@ -32,6 +32,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/PhysicsConstraintComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogUnrealRs, Log, All);
 // Per-frame velocities of characters and simulated bodies, and characters' hits,
@@ -1195,6 +1196,22 @@ void ASceneRecorder::StartPendingBodies()
 			Compound->Rebuild();
 		}
 		StartBody(Pending.Get<0>(), Body, Pending.Get<2>());
+	}
+	for (const auto& Held : JointBodies)
+	{
+		UPhysicsConstraintComponent* Joint = Held.Get<0>().Get();
+		UPrimitiveComponent* Body1 = Held.Get<1>().Get();
+		UPrimitiveComponent* Body2 = Held.Get<2>().Get();
+		const bool bPending = PendingBodies.ContainsByPredicate([&](const TTuple<FString, TWeakObjectPtr<UPrimitiveComponent>, FBodySettings>& Pending)
+		{
+			const UPrimitiveComponent* Body = Pending.Get<1>().Get();
+			return Body && (Body == Body1 || Body == Body2);
+		});
+		if (Joint && Body1 && bPending)
+		{
+			Joint->SetConstrainedComponents(Body1, NAME_None, Body2, NAME_None);
+			UE_LOG(LogUnrealRs, Display, TEXT("joint %s bound again once its bodies started"), *Joint->GetOwner()->GetName());
+		}
 	}
 	PendingBodies.Reset();
 }

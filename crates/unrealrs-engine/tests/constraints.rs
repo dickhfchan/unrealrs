@@ -360,3 +360,41 @@ run 1",
     assert!((yaw("C1") + 2.93).abs() < 0.02, "{}", yaw("C1"));
     assert!((yaw("Box") + 3.40).abs() < 0.05, "{}", yaw("Box"));
 }
+
+#[test]
+fn a_jointed_hull_is_conditioned_by_its_widest_half_span() {
+    // joint_fling_hulls.ues: a 60 cm cube hull flung round a joint 40 cm away
+    // turns as a 10 cm ball there (3.40° the first frame), an 80 cm one by
+    // its own moment (2.86°).
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let cube = |h: i32| {
+        let mut corners = Vec::new();
+        for z in [-h, h] {
+            for y in [-h, h] {
+                for x in [-h, h] {
+                    corners.push(format!("{x},{y},{z}"));
+                }
+            }
+        }
+        corners.join(";")
+    };
+    let (_, error) = s.run_script(&format!(
+        "set gravity_z=0
+spawn Actor H60 loc=0,0,0 physics=true vel=0,200,0 mass=8
+add H60 S convex={} collision=block
+spawn PhysicsConstraint J1 loc=40,0,0 actor1=H60
+spawn Actor H80 loc=0,300,0 physics=true vel=0,200,0 mass=8
+add H80 S convex={} collision=block
+spawn PhysicsConstraint J2 loc=40,300,0 actor1=H80
+run 1",
+        cube(30),
+        cube(40)
+    ));
+    assert_eq!(error, None);
+    let yaw = |n: &str| {
+        let t = s.world.world_transform(s.world.find_actor(n).unwrap());
+        t.rotation.rotator().yaw
+    };
+    assert!((yaw("H60") + 3.40).abs() < 0.05, "{}", yaw("H60"));
+    assert!((yaw("H80") + 2.86).abs() < 0.05, "{}", yaw("H80"));
+}

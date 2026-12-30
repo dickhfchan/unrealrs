@@ -285,14 +285,38 @@ pub(crate) fn compound_mass(world: &World, id: ActorId) -> Option<CompoundMass> 
             scale: placed.scale,
         };
         let part = Spread::of(shape).placed(&local);
-        // A capsule's size is its half height (`joint_fling_shapes.ues`:
-        // capsules of half height 50 and radius 10, 20 or 30 are conditioned
-        // alike, as if 50 cm across).
+        // A shape's size is its largest half extent: a capsule's half
+        // height, a hull's half span along its widest axis
+        // (`joint_fling_shapes.ues`: capsules of half height 50 and radius
+        // 10, 20 or 30 are conditioned alike, as if 50 cm across;
+        // `joint_fling_hulls.ues`: a 60 cm cube hull as a 60 cm box).
+        let sc = Vector::new(
+            placed.scale.x.abs(),
+            placed.scale.y.abs(),
+            placed.scale.z.abs(),
+        );
         let size = match shape {
-            Shape::Capsule { half_height, .. } => {
-                half_height * placed.scale.x.abs().max(placed.scale.z.abs())
+            Shape::Capsule { half_height, .. } => half_height * sc.x.max(sc.z),
+            Shape::Sphere { radius } => radius * sc.x,
+            Shape::Box { half_extent } => (half_extent.x * sc.x)
+                .max(half_extent.y * sc.y)
+                .max(half_extent.z * sc.z),
+            Shape::Convex(hull) => {
+                let span = |f: fn(&Vector) -> f64| {
+                    let (lo, hi) = hull
+                        .points()
+                        .iter()
+                        .map(f)
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                            (lo.min(v), hi.max(v))
+                        });
+                    0.5 * (hi - lo).max(0.0)
+                };
+                (span(|p| p.x) * sc.x)
+                    .max(span(|p| p.y) * sc.y)
+                    .max(span(|p| p.z) * sc.z)
             }
-            _ => {
+            Shape::Mesh(_) => {
                 3.0_f64.sqrt() * (part.second[0][0] + part.second[1][1] + part.second[2][2]).sqrt()
                     / part.volume.sqrt().max(1e-300)
             }
