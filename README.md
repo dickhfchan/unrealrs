@@ -143,6 +143,20 @@ Building it showed what an agent was missing, and the gaps are closed:
   orientation and simple collision, so one can move or simulate physics (`physics=true`);
 - the `play` tool above, so an agent can hand its game to a person.
 
+`examples/crates.ues` is a second game made the same way, a physics one: throw balls (F) along where the
+camera looks to knock six simulated crates off a table before the minute is up.
+`crates/unrealrs-engine/tests/crate_game.rs` plays it. It showed these gaps, now closed:
+- `AddImpulse` in Blueprint pushes a simulated body as well as a character (`velchange` true scales it by
+  the body's mass);
+- a body's ball radius takes the actor's scale, so a scaled sphere (a 0.3 `BasicShapes/Sphere` is a
+  15 cm ball) rests on another instead of being thrown up off it;
+- Blueprint input events: `InputKey(Key, State)` when a key is `Pressed` or `Released`, and
+  `InputAction(Action, State, Value)` for each Enhanced Input event. They reach the player's pawn, its
+  controller and any actor that has called `EnableInput(self, GetPlayerController(0))` (undone by
+  `DisableInput`), so a game reacts to a press without polling `IsInputKeyDown` each tick;
+- `GetControlRotation` and `GetBaseAimRotation`, for aiming where the player looks;
+- `Character` as a script class's parent.
+
 ## What exists
 
 | Crate | Contents |

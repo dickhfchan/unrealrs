@@ -1586,6 +1586,42 @@ fn store(slot: &mut BpValue, v: BpValue, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A player's input this frame, raised on a script actor that hears it (its
+/// controller, its pawn, an actor that called `EnableInput`): `InputKey(Key,
+/// Event)` for each key that went down (`Pressed`) or came up (`Released`),
+/// as a Blueprint key event, then `InputAction(Action, Event, Value)` for each
+/// Enhanced Input action event (`Started`, `Triggered`, `Ongoing`,
+/// `Canceled`, `Completed`), as an EnhancedInputAction event, with the
+/// action's value as a vector.
+pub(crate) fn input_events(
+    world: &mut World,
+    id: ActorId,
+    keys: &[(String, bool)],
+    actions: &[(String, crate::input::TriggerEvent, Vector)],
+) {
+    for (key, down) in keys {
+        let args = vec![
+            BpValue::Str(key.clone()),
+            BpValue::Str(if *down { "Pressed" } else { "Released" }.into()),
+        ];
+        if !world.is_valid(id) {
+            return;
+        }
+        world.with_behavior_as::<ScriptBehavior, _>(id, |b, w| b.event(id, w, "InputKey", args));
+    }
+    for (action, event, value) in actions {
+        let args = vec![
+            BpValue::Str(action.clone()),
+            BpValue::Str(event.name().into()),
+            BpValue::Vector(*value),
+        ];
+        if !world.is_valid(id) {
+            return;
+        }
+        world.with_behavior_as::<ScriptBehavior, _>(id, |b, w| b.event(id, w, "InputAction", args));
+    }
+}
+
 /// Calls a script function on another actor.
 fn call_on(
     world: &mut World,
@@ -2018,6 +2054,31 @@ pub fn call_builtin(
             world.set_location(id, at + arg(&a, 1, name)?.vector()?);
             BpValue::None
         }
+        "getcontrolrotation" | "getbaseaimrotation" => {
+            // A controller's control rotation, or the one controlling a pawn
+            // (APawn::GetControlRotation); a pawn with no controller gives its
+            // own rotation, as GetBaseAimRotation does.
+            let id = actor(world, 0)?;
+            let own = |w: &World| BpValue::Rotator(w.world_transform(id).rotation.rotator());
+            if let Some(pc) = world.behavior::<crate::PlayerController>(id) {
+                BpValue::Rotator(pc.control_rotation)
+            } else if let Some(pc) = world
+                .actors_of_class("PlayerController")
+                .into_iter()
+                .filter_map(|c| world.behavior::<crate::PlayerController>(c))
+                .find(|c| c.pawn == Some(id))
+            {
+                BpValue::Rotator(pc.control_rotation)
+            } else if let Some(m) = world.component::<CharacterMovementComponent>(id) {
+                if m.control_rotation == unrealrs_core::Rotator::default() {
+                    own(world)
+                } else {
+                    BpValue::Rotator(m.control_rotation)
+                }
+            } else {
+                own(world)
+            }
+        }
         "getactorrotation" => {
             BpValue::Rotator(world.world_transform(actor(world, 0)?).rotation.rotator())
         }
@@ -2072,10 +2133,20 @@ pub fn call_builtin(
             let id = actor(world, 0)?;
             let impulse = arg(&a, 1, name)?.vector()?;
             let change = a.get(2).map_or(Ok(false), BpValue::truthy)?;
-            let m = world
-                .component_mut::<CharacterMovementComponent>(id)
-                .ok_or_else(|| "AddImpulse: not a character".to_string())?;
-            m.add_impulse(impulse, change);
+            if let Some(m) = world.component_mut::<CharacterMovementComponent>(id) {
+                m.add_impulse(impulse, change);
+            } else if let Some(rb) = world.component::<crate::physics::RigidBodyComponent>(id) {
+                // A simulated body's AddImpulse, at its centre: with
+                // velocity change, the impulse is that change times its mass.
+                let scale = if change { rb.mass } else { 1.0 };
+                let at = world.location(id);
+                crate::physics::add_impulse_at(world, id, impulse * scale, at);
+            } else {
+                return Err(format!(
+                    "AddImpulse: {} is neither a character nor a simulated body",
+                    world.actor_name(id)
+                ));
+            }
             BpValue::None
         }
         "launchcharacter" => {
@@ -2252,6 +2323,29 @@ pub fn call_builtin(
         }
         // IsInputKeyDown(PlayerController, Key): Key an EKeys name (W, R,
         // SpaceBar, LeftMouseButton, ...).
+        "enableinput" | "disableinput" => {
+            // EnableInput(target, PlayerController) / DisableInput.
+            let target = actor(world, 0)?;
+            let pc = actor(world, 1)?;
+            let enable = n == "enableinput";
+            let pc = world
+                .behavior_mut::<crate::PlayerController>(pc)
+                .ok_or_else(|| {
+                    format!(
+                        "{}: the second argument is not a player controller",
+                        if enable {
+                            "EnableInput"
+                        } else {
+                            "DisableInput"
+                        }
+                    )
+                })?;
+            pc.input_enabled.retain(|&a| a != target);
+            if enable {
+                pc.input_enabled.push(target);
+            }
+            BpValue::None
+        }
         "isinputkeydown" => {
             let pc = actor(world, 0)?;
             let key = arg(&a, 1, name)?;

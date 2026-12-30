@@ -33,8 +33,12 @@ One command per line; # starts a comment.
                            end
                          lines: defaults <spawn pairs>, var <Name> = <value>,
                          event <BeginPlay|Tick(dt)|EndPlay(reason)|ActorBeginOverlap(o)|
-                         ActorEndOverlap(o)|Hit(o, loc, normal)|AnyDamage(d, by, causer)>
-                         ... end, function <Name>(<params>) ... end; statements let,
+                         ActorEndOverlap(o)|Hit(o, loc, normal)|AnyDamage(d, by, causer)|
+                         InputKey(key, state)|InputAction(action, state, value)>
+                         ... end (input events reach the player's pawn and controller,
+                         and an actor after EnableInput(self, GetPlayerController(0)):
+                         InputKey per key Pressed or Released, InputAction per Enhanced
+                         Input event Started, Triggered, Ongoing, Canceled, Completed), function <Name>(<params>) ... end; statements let,
                          =, +=, if/elif/else/end, while, for x in, return, break,
                          continue; expressions: numbers (1 int, 1.0 float), \"text\",
                          true, false, None, self, [a, b], + - * / %, == != < <= > >=,
@@ -49,7 +53,10 @@ One command per line; # starts a comment.
                          actors: GetActorLocation SetActorLocation GetActorRotation
                            SetActorRotation AddActorWorldOffset AddActorWorldRotation
                            GetActorForwardVector GetVelocity SetVelocity
-                           AddImpulse(a, v, velchange) LaunchCharacter(a, v, xy, z)
+                           AddImpulse(a, v, velchange) (a character or simulated body)
+                           LaunchCharacter(a, v, xy, z) GetControlRotation(pawn | pc)
+                           GetBaseAimRotation(pawn) (where the player aims)
+                           EnableInput(a, pc) DisableInput(a, pc)
                            DestroyActor SpawnActor(class, loc[, rot]) SetLifeSpan
                            ActorHasTag AddTag RemoveTag GetObjectName GetClassName
                            IsA(a, class) IsValid ApplyDamage(target, amount[, by, causer])

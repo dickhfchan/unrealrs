@@ -684,8 +684,12 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
         let shape = world
             .component::<ShapeComponent>(id)
             .map(|s| s.shape.clone());
+        // As the actor's scale makes it (a 50 cm sphere scaled by 0.3, as
+        // `/Engine/BasicShapes/Sphere` at 0.3 is, is a 15 cm ball).
         let radius = match shape {
-            Some(Shape::Sphere { radius }) => Some(radius),
+            Some(Shape::Sphere { radius }) => {
+                Some(radius * world.world_transform(id).scale.x.abs())
+            }
             _ => None,
         };
         let inertia = match shape {

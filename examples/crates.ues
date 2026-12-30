@@ -1,0 +1,85 @@
+# Crate toss: knock the six crates off the table before the minute is up.
+# Run it with `unrealrs play examples/crates.ues`: WASD to move, the mouse
+# or arrows to aim, F to throw a ball, R to play again when it ends.
+set kill_z=-2000
+spawn Actor Ground loc=0,0,-50 box=3000,3000,50 collision=block tag=color:3f5a3a
+spawn Actor Table loc=1500,0,100 box=300,300,100 collision=block tag=color:8a6a4a
+class Crate : Actor
+  defaults model=/Engine/BasicShapes/Cube scale=0.6 physics=true mass=20 collision=block tag=crate
+  event EndPlay(Reason)
+    # Knocked into the moat or off the edge of the world.
+    if Reason == "Destroyed"
+      GetActorOfClass("CrateGame").CrateDown()
+    end
+  end
+end
+class Ball : Actor
+  defaults model=/Engine/BasicShapes/Sphere scale=0.3 physics=true mass=40 collision=block lifespan=6 tag=color:ffcc33
+end
+class Moat : Actor
+  defaults box=2900,2900,20 collision=overlap
+  event ActorBeginOverlap(Other)
+    if ActorHasTag(Other, "crate")
+      DestroyActor(Other)
+    end
+  end
+end
+class CrateGame : Info
+  var Down = 0
+  var Total = 0
+  var TimeLeft = 60.0
+  var Cooldown = 0.0
+  var Over = false
+  event BeginPlay
+    Total = Length(GetAllActorsWithTag("crate"))
+    SetWidgetText("Score", "Crates 0 / " + Total, "top-left")
+    SetWidgetText("Clock", "60", "top-right")
+    SetHUDText("Knock every crate off the table. F fires.")
+    EnableInput(self, GetPlayerController(0))
+  end
+  function CrateDown()
+    Down += 1
+    SetWidgetText("Score", "Crates " + Down + " / " + Total, "top-left")
+    if Down >= Total and not Over
+      Over = true
+      SetHUDText("Cleared with " + Round(TimeLeft) + " s left! R plays again.")
+    end
+  end
+  event Tick(dt)
+    if Over
+      if IsInputKeyDown(GetPlayerController(0), "R")
+        RestartLevel()
+      end
+      return
+    end
+    TimeLeft -= dt
+    SetWidgetText("Clock", ToString(Round(TimeLeft)), "top-right")
+    if TimeLeft <= 0
+      Over = true
+      SetHUDText("Time! " + Down + " of " + Total + ". R plays again.")
+      return
+    end
+    Cooldown -= dt
+  end
+  event InputKey(Key, State)
+    if Key == "F" and State == "Pressed" and not Over and Cooldown <= 0
+      Cooldown = 0.3
+      let me = GetPlayerPawn(0)
+      let aim = GetForwardVector(GetControlRotation(me))
+      let ball = SpawnActor("Ball", GetActorLocation(me) + aim * 80 + Vector(0, 0, 60))
+      AddImpulse(ball, aim * 2600 + Vector(0, 0, 600), true)
+      PlaySound2D("Shoot")
+    end
+  end
+end
+spawn Moat Pit loc=0,0,20
+spawn CrateGame Game
+spawn Crate C1 loc=1500,-60,230
+spawn Crate C2 loc=1500,0,230
+spawn Crate C3 loc=1500,60,230
+spawn Crate C4 loc=1500,-30,290
+spawn Crate C5 loc=1500,30,290
+spawn Crate C6 loc=1500,0,350
+spawn Pawn Player loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 player=true
+camera Player arm=400 loc=0,0,80 pawncontrol=true
+inputdefaults Player

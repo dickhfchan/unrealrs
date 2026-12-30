@@ -615,6 +615,9 @@ pub struct PlayerController {
     pub control_rotation: unrealrs_core::Rotator,
     /// Mapping contexts, held keys, action states and bindings.
     pub input: crate::input::PlayerInput,
+    /// Actors that called `EnableInput` with this controller: they hear its
+    /// key and action events in Blueprint, as its pawn and itself do.
+    pub input_enabled: Vec<ActorId>,
     /// Script input held each frame (`input <Pawn> move=`): the value of a
     /// `Move` binding, X right and Y forward.
     pub held_move: unrealrs_core::Vector,

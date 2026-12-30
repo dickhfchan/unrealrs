@@ -310,8 +310,10 @@ pub struct ActionInstance {
 }
 
 /// A key's held value (buttons read 1 in X).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct KeyState {
+    /// The key's name as it was pressed (`EKeys`, such as `SpaceBar`).
+    name: String,
     value: Vector,
     /// Mouse movement: back to zero after one frame.
     delta: bool,
@@ -333,6 +335,8 @@ pub struct PlayerInput {
     pub contexts: Vec<(String, i32)>,
     pub bindings: Vec<ActionBinding>,
     keys: BTreeMap<String, KeyState>,
+    /// The keys down when input was last processed, by name, for key events.
+    keys_before: BTreeMap<String, String>,
     memory: BTreeMap<(String, usize), MappingMemory>,
     actions: BTreeMap<String, ActionInstance>,
 }
@@ -352,6 +356,7 @@ impl PlayerInput {
         let k = key.to_ascii_lowercase();
         let delta = is_delta_key(&k);
         let entry = self.keys.entry(k).or_insert(KeyState {
+            name: key.to_string(),
             value: Vector::ZERO,
             delta,
         });
@@ -366,6 +371,31 @@ impl PlayerInput {
     /// Lets go of every key.
     pub fn release_all(&mut self) {
         self.keys.clear();
+    }
+
+    /// The keys that went down (`true`) or came up since the last call, by
+    /// name, for Blueprint key events (`Pressed`, `Released`). Mouse movement
+    /// is left out.
+    pub fn key_changes(&mut self) -> Vec<(String, bool)> {
+        let now: BTreeMap<String, String> = self
+            .keys
+            .iter()
+            .filter(|(_, k)| !k.delta)
+            .map(|(id, k)| (id.clone(), k.name.clone()))
+            .collect();
+        let mut changes: Vec<(String, bool)> = self
+            .keys_before
+            .iter()
+            .filter(|(id, _)| !now.contains_key(*id))
+            .map(|(_, name)| (name.clone(), false))
+            .collect();
+        changes.extend(
+            now.iter()
+                .filter(|(id, _)| !self.keys_before.contains_key(*id))
+                .map(|(_, name)| (name.clone(), true)),
+        );
+        self.keys_before = now;
+        changes
     }
 
     /// Whether the key is down.
@@ -611,15 +641,33 @@ pub(crate) fn process_players(world: &mut World, dt: f64) {
         else {
             continue;
         };
-        controller.process_input(world, dt);
+        let fired = controller.process_input(world, dt);
+        let keys = controller.input.key_changes();
+        // Who hears this player's input in Blueprint: the controller, its
+        // pawn and any actor that called EnableInput with it.
+        let mut listeners = vec![pc];
+        listeners.extend(controller.pawn.filter(|&p| world.is_valid(p)));
+        controller.input_enabled.retain(|&a| world.is_valid(a));
+        for &a in &controller.input_enabled {
+            if !listeners.contains(&a) {
+                listeners.push(a);
+            }
+        }
         if let Some(slot) = world.behavior_mut::<PlayerController>(pc) {
             *slot = controller;
+        }
+        if fired.is_empty() && keys.is_empty() {
+            continue;
+        }
+        for listener in listeners {
+            crate::blueprint::input_events(world, listener, &keys, &fired);
         }
     }
 }
 
 impl PlayerController {
-    fn process_input(&mut self, world: &mut World, dt: f64) {
+    /// Returns the action events raised this frame: (action, event, value).
+    fn process_input(&mut self, world: &mut World, dt: f64) -> Vec<(String, TriggerEvent, Vector)> {
         let fired = self.input.evaluate(&world.input_assets, dt);
         let mut moves = Vector::ZERO;
         let mut look = (0.0, 0.0);
@@ -658,7 +706,7 @@ impl PlayerController {
         self.control_rotation = control;
         self.blend_elapsed += dt;
         let Some(pawn) = self.pawn.filter(|&p| world.is_valid(p)) else {
-            return;
+            return fired;
         };
         let crouch = self.crouch.take();
         let jump = self.jump_held;
@@ -700,6 +748,7 @@ impl PlayerController {
                 }
             }
         }
+        fired
     }
 }
 

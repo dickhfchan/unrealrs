@@ -22,6 +22,9 @@ pub(crate) fn register_builtins(world: &mut World) {
         Box::new(crate::framework::PlayerStart::default())
     });
     world.register_class("Pawn", Some("Actor"), plain);
+    // ACharacter: a pawn that walks (its capsule and character movement come
+    // from `walk=`, as for a Pawn spawned with it).
+    world.register_class("Character", Some("Pawn"), plain);
     world.register_class("Info", Some("Actor"), plain);
     world.register_class("Controller", Some("Actor"), plain);
     world.register_class("PlayerController", Some("Controller"), || {
