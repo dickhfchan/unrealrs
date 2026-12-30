@@ -854,7 +854,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/joint_fling_hulls.ues` | 0.92 cm | `Wedge` (unequal moments, above); the cube hulls within the solver's 0.5% |
 | `probes/push_walk.ues` | 1962 cm (57 event frames, was 64) | balls: `Ball` 0.22, `Ball_B` 0.016, `BallM200` 8.6 (`_B` 11.2); `Off35` 0.10, `Angle30` 0.58 (`_B` 2.3); boxes, once pushed hard, tip and tumble differently (open difference 11), and which edge of a box a push meets turns on a tilt of hundredths of a degree: `BoxD_B` now tips at frame 44 as Unreal's does, within 0.75 cm to frame 45, then misses the second hit (`BoxD` 63.0, `_B` 271); `BoxM5` 0.01 (`_B` 1972), `BoxM50` 53.3 (`_B` 147), `BoxM200` 53.0 (`_B` 59.4), `BoxM1000` 126, `Slow` 22.9 (`_B` 291), `Tall` 69.0 (`_B` 268), `Fast` 225 (`_B` 898) |
 | `probes/push_props.ues` | 10206 cm (41 event frames, was 39; every lane parting at the frame it did) | `NoPhys`, `Init0` match; `Push0` 3.2 (its box nudged 0.8 cm); `ZOffTop` 2.2, `ZOff` 34.0 (`_B` 317); `Push1e5` 25.8 (`_B` 116); the others are `BoxD` with another push and tumble alike (open difference 11): characters 29–66, boxes 87–5570 (`PerKg`) |
-| `probes/push_stand.ues` | 1029 cm | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` 11.2, its 5 kg plank 1029 (open difference 11) |
+| `probes/push_stand.ues` | 35.4 cm (was 1004) | `Ride` 0.078; `FallBoxM5`, `OnBox*`, `FallSide` 0.12 or less; `FallEdge` 2.4; `Saw` 35.4 and `SawS3` 32.7, after 9 frames of tipping within 1.7 cm, when the character slides off the steepened plank; `WalkOn` and its 5 kg plank stay flat on the floor as in Unreal |
 | `probes/compound_mass.ues` | 0 | none |
 | `probes/compound_l.ues` | 668 cm (was 317) | `Free` 0.0001 cm in free flight, 668 cm after it lands spinning at 120 deg/s (chaotic once it lands); `Tilt` 4.3 (was 26); `Flat` 0.13, `Post` 1.7; `Tilt` 26, `Spin` 35 (landing on an edge or corner while turning: open difference 5) |
 | `probes/compound_dumbbell.ues` | 4.46 cm (was 3.84) | every lane 2.3 cm or less (`Slide`, `End`; `Tilt` 0.03, was 1.9; `Drop` 0.0004), a ball of `End` 4.5 |
@@ -863,7 +863,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/compound_stack.ues` | 14.1 cm (was 14.6) | the tables, the cube and the bottom L 0.19 cm or less, `T5` dropped onto a table 1.1; `Lb`, the crossed L on top, 9.6 (a shape of it 21.9) as it slides off |
 | `probes/single_capsule.ues` | 54.6 cm | `Roll` 0.21, `Drop` 0.97, `Push` 4.3, `Tip20` 5.5, `Tip5` 8.6, `Hit` 8.6 (`HitBall` 22 after); `Side` 54.6 (132 before the sliding friction hold): shot near one end it rolls about its axis faster and yaws less here (was: `Tip5` 66, `Roll` 286, `Side` 192, `Push` 47, `Hit` 66, none of them turning) |
 | `probes/single_convex.ues` | 29.5 cm | `Lean` 1.5, `Pyramid` 8.8 (tipping off the edge matches to 0.3 cm for 20 frames), `Wedge` 14.6 (turns 0.41° in its first frame where Unreal's turns 0.33°), `Rock` 26.1 (36.9 before conditioning was exempted by size, not moment) once it tumbles on landing (open difference 5; it lands nearer Unreal's with its inertia conditioned, 2.7 cm off 10 frames on where it was 4.5, but tumbles apart later) |
-| `probes/push_drop.ues` | 51.2 cm (was 50.7) | `Drop*` boxes and characters match but `DropEdge` (character 2.0, box 46.4 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.06 or less; `ThrowBox` 28.2; `Rep`, `Rep0` 17.3 (open difference 11) |
+| `probes/push_drop.ues` | 30.8 cm | `Drop*` boxes and characters match but `DropEdge` (box 10.8 after it slides off the head); `ThrowBall*`, `ThrowOff`, `Roll` 0.04 or less; `ThrowBox` 30.8; `Rep`, `Rep0` match (the ball falls clear of the capsule on Unreal's frames) |
 | `probes/damage_point.ues` | 0.012 cm | `Rball` 0.012 (a ball shot along the floor, rolling); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_radial.ues` | 3.17 cm | `Ibox2` 3.2 from frame 37 and `Fbody` 0.04, boxes landing on or resting on the floor (open difference 5); every other lane within 0.01; every damage event in its frame |
 | `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
@@ -1266,12 +1266,13 @@ Open differences:
      was pushed out), and brakes less while it rocks) and misses
      it. With friction 1 a sliding box rides its leading edge instead (−0.12°), which
      unrealrs gives only in part (−0.01°);
-   - a 100 kg character standing on a 5 kg plank on the floor (`push_stand.ues` `WalkOn`): the
-     weight at the plank's end tips it through the floor in unrealrs, while in Unreal the plank
-     stays put until the character walks off;
-   - an overlapping ball is pushed apart over several frames in unrealrs, to touching in one in
-     Unreal (`Rep`); `RepulsionForce`, the touch forces and `bScalePushForceToVelocity` showed
-     no effect and are read but unused;
+   - a 100 kg character standing on a 5 kg plank on the floor (`push_stand.ues` `WalkOn`) now
+     leaves it lying flat, as in Unreal: a pressed body's contacts are found where free flight would
+     have put it without the press (its far end would otherwise be tipped out of reach in the step
+     and then turned through the floor). `push_walk` `Fast`, already metres off, ends nearer
+     Unreal's (1010 cm, was 1028) with one more differing event frame;
+   - `RepulsionForce`, the touch forces and `bScalePushForceToVelocity` showed no effect and are
+     read but unused (a ball spawned overlapping a capsule, `push_drop.ues` `Rep`, now matches);
    - hit events for simulated bodies' own contacts are matched (`rigid_hit_events.ues`): with
      `hitevents=true` (the recorder sets `bNotifyRigidBodyCollision` on the root shape), a body logs
      `Hit <Body> <Other>` each frame it is awake and a contact pushes it against another actor,

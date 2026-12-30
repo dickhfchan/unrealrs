@@ -807,7 +807,7 @@ pub(crate) fn step_bodies(world: &mut World, dt: f64) {
     let mut manifolds: Vec<ManifoldContact> = Vec::new();
     for a in 0..bodies.len() {
         let me = bodies[a].id;
-        let mut found = world.body_manifolds(me, CONTACT_REACH);
+        let mut found = pressed_manifolds(world, &bodies[a], dt);
         let deepest =
             |m: &crate::collision::Manifold| m.points.iter().map(|p| p.1).fold(f64::MIN, f64::max);
         found.sort_by(|x, y| deepest(&y.3).total_cmp(&deepest(&x.3)));
@@ -1032,6 +1032,49 @@ fn conditioned_inertia(i: Vector, mass: f64, reach: f64, extent: f64, compound: 
     let across = reach.max(extent);
     let least = RATIO * mass * across * across.max(DISTANCE);
     Vector::new(i.x.max(least), i.y.max(least), i.z.max(least))
+}
+
+/// The body's contacts, as `World::body_manifolds` finds them where free
+/// flight put it; for a body pressed on this step (a character's weight),
+/// where free flight would have put it without the press, carried to where
+/// it is: the press is pushed back out by the contact (`pressed`), so the
+/// points are those of the pose the press is undone to. A 5 kg plank with a
+/// 100 kg character at one end is otherwise tipped so far in the step that
+/// its other end is out of reach and is then turned through the floor
+/// (`push_stand.ues` `WalkOn`).
+fn pressed_manifolds(
+    world: &mut World,
+    body: &Body,
+    dt: f64,
+) -> Vec<(ActorId, usize, usize, crate::collision::Manifold)> {
+    if body.pressed == (Vector::ZERO, Vector::ZERO) {
+        return world.body_manifolds(body.id, CONTACT_REACH);
+    }
+    let now = world.world_transform(body.id);
+    let rotation =
+        RigidBodyComponent::spin(body.start_rotation, body.free_spin - body.pressed.1, dt);
+    let x = body.x - body.pressed.0 * dt;
+    let unpressed = Transform {
+        rotation,
+        translation: x - rotation.rotate_vector(body.com),
+        ..now
+    };
+    world.set_world_transform(body.id, unpressed);
+    let mut found = world.body_manifolds(body.id, CONTACT_REACH);
+    world.set_world_transform(body.id, now);
+    let carry = |(p, depth): (Vector, f64), n: Vector| {
+        let q = body.x
+            + body
+                .rotation
+                .rotate_vector(rotation.inverse().rotate_vector(p - x));
+        (q, depth + (p - q).dot(n))
+    };
+    for (_, _, _, m) in &mut found {
+        let n = m.normal;
+        m.points = m.points.iter().map(|&p| carry(p, n)).collect();
+        m.settled = m.settled.iter().map(|&p| carry(p, n)).collect();
+    }
+    found
 }
 
 /// Free flight: gravity, then damping on the new velocity, then the move at

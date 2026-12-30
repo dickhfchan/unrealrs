@@ -121,8 +121,8 @@ probe/projectile_slope_opts	44.3696	40
 probe/projectile_slope	0.1274	0
 probe/push_drop	30.8214	0
 probe/push_props	10205.6375	41
-probe/push_stand	1004.0039	5
-probe/push_walk	1961.7331	57
+probe/push_stand	35.4017	5
+probe/push_walk	1961.7331	58
 probe/rigid_ball_hit	9.8133	0
 probe/rigid_bounce_threshold	0.0544	0
 probe/rigid_box_slide	1.8276	0

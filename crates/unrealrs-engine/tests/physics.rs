@@ -681,3 +681,25 @@ spawn Actor P loc=0,300,0 radius=10 collision=block vel=0,0,0",
     s.run_script("run 1");
     assert!(s.world.find_actor("P").is_none());
 }
+
+#[test]
+fn a_character_standing_at_a_light_planks_end_does_not_tip_it_through_the_floor() {
+    // push_stand.ues `WalkOn`: a 100 kg character on one end of a 5 kg plank
+    // lying on the floor leaves it flat.
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let (_, error) = s.run_script(
+        "spawn Actor Floor loc=0,0,-10 box=8000,8000,10 collision=block
+spawn Actor Plank loc=0,0,5.01 box=100,50,5 mass=5 collision=block physics=true
+spawn Pawn P loc=-60,0,62.16 capsule=20,50 collision=block walk=0,0
+run 20",
+    );
+    assert_eq!(error, None);
+    let id = s.world.find_actor("Plank").unwrap();
+    let t = s.world.world_transform(id);
+    assert!((t.translation.z - 5.0).abs() < 0.05, "{:?}", t.translation);
+    assert!(
+        t.rotation.rotator().pitch.abs() < 0.05,
+        "{:?}",
+        t.rotation.rotator()
+    );
+}
