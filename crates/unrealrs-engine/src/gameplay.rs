@@ -752,6 +752,25 @@ struct Floor {
     /// The normal of the walkable surface stood on: the contact's, or on an
     /// edge, that of the surface the edge belongs to.
     plane: Vector,
+    /// For a floor only a line trace found, the swept shape's own gap to
+    /// what it met first (that it could not stand on).
+    sweep_gap: Option<f64>,
+}
+
+impl Floor {
+    /// Whether the floor check moves the character to `FLOOR_GAP` above it:
+    /// when the gap is outside the band, but not, on a floor only a line
+    /// trace found, when the swept shape is nearer than the band to what it
+    /// met while the line's floor is not (UE 5.8.4, `mesh_back_walk.ues`
+    /// `T3` walking down terrain whose triangles face down: 1.79 cm from
+    /// the swept shape and 3.05 by the line, it keeps its height; the next
+    /// frame, 2.7 and 4.0, it drops by the line's).
+    fn adjusts(&self) -> bool {
+        !self.sweep_gap.is_some_and(|swept| {
+            swept < CharacterMovementComponent::MIN_FLOOR_DIST
+                && self.gap >= CharacterMovementComponent::MIN_FLOOR_DIST
+        })
+    }
 }
 
 /// How a character pushes the simulated bodies it walks into and stands on
@@ -1161,6 +1180,11 @@ impl CharacterMovementComponent {
     /// is perched on (`stands_on_edge`). Otherwise, when the swept shape first
     /// meets a surface too steep to stand on (such as a steep slope beside the
     /// character), a line straight down from the bottom of the shape decides.
+    /// The plane a move follows over a floor only a line trace found: none, the
+    /// move stays level (`ComputeGroundMovementDelta` leaves a move along a
+    /// floor hit by a line trace as it is, as its documentation says).
+    const LINE_FLOOR_PLANE: Vector = Vector::new(0.0, 0.0, 1.0);
+
     fn find_floor(&self, owner: ActorId, world: &World) -> Option<Floor> {
         self.find_floor_within(owner, world, Self::FLOOR_REACH, false)
     }
@@ -1187,6 +1211,7 @@ impl CharacterMovementComponent {
             actor: hit.actor,
             normal: hit.normal,
             plane,
+            sweep_gap: None,
         };
         let hit = world.sweep_floor(owner, Vector::new(0.0, 0.0, -reach), stepped_up)?;
         // A sweep that starts inside something the character could not stand
@@ -1209,7 +1234,8 @@ impl CharacterMovementComponent {
                 height: line.location.z,
                 actor: line.actor,
                 normal: line.normal,
-                plane: line.normal,
+                plane: Self::LINE_FLOOR_PLANE,
+                sweep_gap: None,
             });
         }
         let plane = if walkable(&hit) {
@@ -1234,12 +1260,13 @@ impl CharacterMovementComponent {
             None => world
                 .line_trace_below(owner, reach)
                 .filter(walkable)
-                .map(|hit| Floor {
-                    gap: hit.distance,
-                    height: hit.location.z,
-                    actor: hit.actor,
-                    normal: hit.normal,
-                    plane: hit.normal,
+                .map(|line| Floor {
+                    gap: line.distance,
+                    height: line.location.z,
+                    actor: line.actor,
+                    normal: line.normal,
+                    plane: Self::LINE_FLOOR_PLANE,
+                    sweep_gap: Some(hit.distance),
                 }),
         }
     }
@@ -1268,9 +1295,12 @@ impl CharacterMovementComponent {
     }
 
     /// Moves vertically to `FLOOR_GAP` above the floor if the gap is outside the band.
-    fn keep_floor_gap(owner: ActorId, world: &mut World, gap: f64) {
+    fn keep_floor_gap(owner: ActorId, world: &mut World, floor: &Floor) {
         let slack = Self::ROUNDING_SLACK;
-        if !(Self::MIN_FLOOR_DIST - slack..=Self::MAX_FLOOR_DIST + slack).contains(&gap) {
+        let gap = floor.gap;
+        if floor.adjusts()
+            && !(Self::MIN_FLOOR_DIST - slack..=Self::MAX_FLOOR_DIST + slack).contains(&gap)
+        {
             world.move_actor(owner, Vector::new(0.0, 0.0, Self::FLOOR_GAP - gap), true);
         }
     }
@@ -1960,7 +1990,7 @@ impl CharacterMovementComponent {
         match found {
             Some(floor) => {
                 if !keep {
-                    Self::keep_floor_gap(owner, world, floor.gap);
+                    Self::keep_floor_gap(owner, world, &floor);
                     self.floor_accepted = floor.gap >= 0.0;
                 }
                 self.press_base(owner, world, floor.actor, floor.height);
@@ -2014,7 +2044,7 @@ impl CharacterMovementComponent {
             self.silent = false;
             if self.last_blocker.is_none() {
                 if let Some(floor) = self.find_floor(owner, world) {
-                    Self::keep_floor_gap(owner, world, floor.gap);
+                    Self::keep_floor_gap(owner, world, &floor);
                     let moved = world.location(owner) - before;
                     self.velocity = Vector::new(moved.x, moved.y, 0.0) / dt;
                     return;
@@ -2811,7 +2841,7 @@ impl CharacterMovementComponent {
             else if self.falling {
                 if let Some(floor) = self.find_floor(owner, world) {
                     self.falling = false;
-                    Self::keep_floor_gap(owner, world, floor.gap);
+                    Self::keep_floor_gap(owner, world, &floor);
                     self.set_base(world, floor.actor);
                 }
             }

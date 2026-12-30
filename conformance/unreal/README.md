@@ -869,7 +869,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/damage_impulse.ues` | 0.12 cm | `U40`, landing after its 40 cm/s launch, for a frame; every other lane, `G*` included, within 0.01; events in their frames |
 | `probes/mesh_walk.ues` | 0.33 cm | the terrain lanes `T1`–`T3`, 0.12 cm from their first floor check on the slope (started 8 cm above it) and up to 0.33 by the end; every other lane within 0.07 cm (`S2`, slow on the stairs), most within 0.001; events differ in 3 frames (when two hikers brush) |
 | `probes/mesh_bounce.ues` | 647 cm (was 358) | none (was 57); `B1`, `B3`, projectiles whose bounces die out on the 30° slope, slide down it and off its end as in Unreal (0.005 cm; were 1207 cm, stopping on the slope); `K1`, the ball rolling down the slope, within 2.6 cm for 106 frames (was 95 cm by then) now its inertia is conditioned as in Unreal, until `B3` sliding down meets it (frame 114) and the two part (`K1` 647, `B3` 137); `K4` 37, a box landing on terrain; `K5` 9.0, `K6` 2.4, a box landing flat across the seam; every other lane within 3 cm |
-| `probes/mesh_back_walk.ues` | 1061 cm | the terrain lanes, whose walkers stall and slide on faces turned over; `R1`/`R3` 4.7 and 9.9 cm pressed against the ramp; every other lane within 0.05 cm |
+| `probes/mesh_back_walk.ues` | 113 cm | the terrain lanes from frame 47 on (`T4` standing, then `T3` where it stalls), and Unreal's hits with the terrain walking down it (frames 26-29) that unrealrs does not report; `R1`/`R3` 4.7 and 9.9 cm pressed against the ramp; every other lane within 0.05 cm. On a floor only the line trace finds, a move stays level, and the floor check keeps the height while the swept capsule is nearer than the band to the faces though the line's floor is not (`T3` frames 11-16); with these the terrain lanes match to frame 47 (was 1061 cm from frame 2) |
 | `probes/mesh_back_bounce.ues` | 76.4 cm (was 1207) | none (was 57); the projectiles as in `mesh_bounce.ues` (`B4`, crossing terrain triangles, too); the bodies fall through as in Unreal (`K3` 45 cm, `K7` 77 cm on the way, turned by the contacts they still meet) |
 | `probes/framework_auto.ues`, `probes/framework_match.ues` | 0 | none; every event in its frame (the game mode, game state, controller and player state are not recorded) |
 | `probes/bp_library.ues` | 0 | none; every call's answer |
@@ -1297,7 +1297,10 @@ Open differences:
      triangle's first 20.0, and every point merged round one outline 27.3; with any of them the
      unturned cubes' tilt does not follow the distance off the seam as Unreal's does;
    - which triangle's face is reported at an edge two triangles share is fitted from one stair
-     edge; walking on terrain facing down, which way characters stall and slide differs.
+     edge; walking on terrain facing down, characters follow Unreal to frame 47 now (a move over a
+     floor only the line trace finds stays level, and the height is kept while the swept capsule
+     is nearer than the band, `mesh_back_walk.ues`), but where they stall and slide later differs,
+     and Unreal reports hits with the faces walking down them that unrealrs does not.
 13. **Tick order of actors spawned mid-frame.** Where an actor spawned while the frame ticked joins
    its group's order from the next frame on matches eight probes (`tick_spawn*.ues`) event for
    event: the first two spawned in a run lead their groups, the rest tick last. Why two is not

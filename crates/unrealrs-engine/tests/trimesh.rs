@@ -438,6 +438,40 @@ fn back_faces_block_casts_but_not_bodies_or_walking() {
 }
 
 #[test]
+fn walking_down_terrain_of_back_faces_keeps_height_until_the_line_finds_the_band_passed() {
+    // mesh_back_walk.ues `T3`: down terrain whose triangles face down, a
+    // character stands on what its floor check's line trace finds. It moves
+    // level, and keeps its height while its swept capsule is nearer the
+    // faces than the band though the line's floor is beyond it. UE 5.8.4,
+    // frames 11-16: 100.97, 100.97, 99.10, 99.10, 96.93 at 16.
+    let mut s = Session::new(World::new);
+    s.base_dir = Some(std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../conformance/unreal/probes"
+    )));
+    let (_, err) = s.run_script(
+        "spawn Actor Terrain loc=0,4000,0 mesh=meshes/back/terrain.obj collision=block\n\
+         spawn Pawn T3 loc=-300,4220,108.40 capsule=34,88 collision=block walk=0.6,0",
+    );
+    assert_eq!(err, None);
+    let id = s.world.find_actor("T3").unwrap();
+    let mut z = Vec::new();
+    for _ in 0..16 {
+        s.exec_line("run 1").unwrap();
+        z.push(s.world.location(id).z);
+    }
+    for (frame, want) in [
+        (11, 100.97),
+        (12, 100.97),
+        (13, 99.10),
+        (14, 99.10),
+        (16, 96.93),
+    ] {
+        assert!(close(z[frame - 1], want, 0.01), "frame {frame}: {:?}", z);
+    }
+}
+
+#[test]
 fn a_cube_landing_flat_on_a_triangle_tilts_less_than_on_a_box() {
     // mesh_rest_push.ues `L1` and box_land_yaw.ues `B30`: a 40 cm cube turned
     // 30 degrees dropped flat from 40 cm. UE 5.8.4 the frame after it lands:
