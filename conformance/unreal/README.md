@@ -923,7 +923,10 @@ Open differences:
      all match), or a hit on a surface it was moving away from, becomes a slide, on a floor or a slope
      of any angle up to 60° at least; a slide moves first and brakes after, and gains gravity along
      the slope (`projectile_slope*.ues`). Left open: a ball rolling off a slope's side edge falls off
-     it differently after the first frames (`projectile_slope_edges.ues` `Side150`), and with
+     it differently after the first frames (`projectile_slope_edges.ues` `Side150`: from the frame
+     its centre passes the edge Unreal's gains 7.3 cm/s down the slope, near the frictionless 8.2,
+     where unrealrs keeps the slide's 5.4; braking and pulling by the normal where the slide ends,
+     or ending the slide once the hit normal turns by 0.8°, both make the first frames worse), and with
      `MinFrictionFraction` a slide on a slope brakes by it in only some frames in Unreal, every frame
      in unrealrs (`projectile_slope_opts.ues` `O10_AM5`, `O30_AM5`).
    Characters falling past an edge's corner (`edges.ues`, `edge_limit_fine.ues`) slide off it at a
