@@ -189,6 +189,9 @@ pub struct ShapeComponent {
     /// with the `BlockAll` profile scenes give shapes. Radial damage reaches
     /// only shapes of the dynamic types (see `crate::damage`).
     pub object_type: Option<ObjectType>,
+    /// Its responses to particular channels, where they differ from
+    /// `response` (`SetCollisionResponseToChannel`, `respond=pawn:ignore`).
+    pub channel_responses: Vec<(crate::collision::Channel, CollisionResponse)>,
 }
 
 /// A shape's collision object type (`ECollisionChannel` as an object type).
@@ -230,6 +233,7 @@ impl ShapeComponent {
             name: String::new(),
             attach_parent: String::new(),
             object_type: None,
+            channel_responses: Vec::new(),
         }
     }
     pub fn sphere(radius: f64) -> Self {
@@ -1242,7 +1246,12 @@ impl CharacterMovementComponent {
         {
             let half = Self::half_height(owner, world);
             let at = world.location(owner);
-            let line = world.line_trace(at, at - Vector::new(0.0, 0.0, half + reach), &[owner])?;
+            let line = world.line_trace_as(
+                owner,
+                at,
+                at - Vector::new(0.0, 0.0, half + reach),
+                &[owner],
+            )?;
             return (!line.start_penetrating && walkable(&line)).then_some(Floor {
                 gap: line.distance - half,
                 height: line.location.z,

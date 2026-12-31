@@ -4,10 +4,12 @@ use std::collections::{BTreeSet, HashMap};
 use unrealrs_core::{json_str, num, Json, Quat, Rotator, Transform, Value, Vector};
 
 use crate::collision::{
-    mesh_hit_better, overlapping_pairs, Aabb, CollisionResponse, Manifold, MeshContact, Shape,
-    Solid,
+    mesh_hit_better, overlapping_pairs, Aabb, Channel, CollisionResponse, Manifold, MeshContact,
+    Querier, Responses, Shape, Solid,
 };
-use crate::gameplay::{self, ShapeComponent};
+use crate::gameplay::{
+    self, CharacterMovementComponent, ObjectType, ProjectileMovementComponent, ShapeComponent,
+};
 use crate::tags::{GameplayTagContainer, GameplayTagRegistry};
 
 /// A generational handle to an actor (the role `TWeakObjectPtr<AActor>` plays
@@ -268,6 +270,9 @@ pub struct Actor {
     pub life_span: f64,
     /// Spawned by the game framework at startup; left out of `World::save_json`.
     pub transient: bool,
+    /// The object type of its shapes that set none, from the movement or
+    /// body component it was given (see `World::default_object_type`).
+    pub(crate) default_object: Channel,
     /// Whether damage reaches it (`bCanBeDamaged`; see `crate::damage`).
     pub can_be_damaged: bool,
     /// Its gameplay tags (what `IGameplayTagAssetInterface::GetOwnedGameplayTags`
@@ -331,6 +336,15 @@ struct Timer {
     /// Set outside the timer phase by `set_timer_from_frame_end`: the frame's
     /// timer phase passes it by once.
     skip_once: bool,
+}
+
+/// How a cast judges shallow contacts (see `World::cast_with`).
+#[derive(Clone, Copy, Debug)]
+struct CastMode {
+    /// A contact the mover only slides along blocks.
+    grazes_block: bool,
+    /// Any move that closes on a shape it meets is blocked by it.
+    closing: bool,
 }
 
 /// A function bound to a script actor's event dispatcher (`BindEvent`).
@@ -801,6 +815,7 @@ impl World {
             tick_group: TickGroup::PrePhysics,
             life_span: 0.0,
             transient: false,
+            default_object: Channel::WorldStatic,
             can_be_damaged: true,
             gameplay_tags: GameplayTagContainer::new(),
             tick_prerequisites: Vec::new(),
@@ -1146,6 +1161,16 @@ impl World {
     pub fn add_component(&mut self, id: ActorId, component: impl Component) -> bool {
         match self.actor_mut(id) {
             Some(actor) => {
+                let any: &dyn Any = &component;
+                if any.is::<CharacterMovementComponent>() {
+                    actor.default_object = Channel::Pawn;
+                } else if any.is::<crate::physics::RigidBodyComponent>() {
+                    actor.default_object = Channel::PhysicsBody;
+                } else if any.is::<ProjectileMovementComponent>()
+                    && actor.default_object == Channel::WorldStatic
+                {
+                    actor.default_object = Channel::WorldDynamic;
+                }
                 actor.components.push(Some(Box::new(component)));
                 true
             }
@@ -1196,6 +1221,26 @@ impl World {
             })
     }
 
+    /// Runs `f` on each of the actor's shape components; how many there were.
+    pub fn for_each_shape_mut(
+        &mut self,
+        id: ActorId,
+        mut f: impl FnMut(&mut ShapeComponent),
+    ) -> usize {
+        let Some(actor) = self.actor_mut(id) else {
+            return 0;
+        };
+        let mut count = 0;
+        for c in actor.components.iter_mut().flatten() {
+            let any: &mut dyn Any = c.as_mut();
+            if let Some(shape) = any.downcast_mut::<ShapeComponent>() {
+                f(shape);
+                count += 1;
+            }
+        }
+        count
+    }
+
     // ---- collision queries ---------------------------------------------
 
     /// The actor's collision shapes placed in world space.
@@ -1206,6 +1251,58 @@ impl World {
                 Some((Solid::new(&shape.shape, &placed?), shape.response))
             })
             .collect()
+    }
+
+    /// The actor's collision shapes placed in world space, each with how it
+    /// responds to each channel.
+    fn solid_responses(&self, id: ActorId) -> Vec<(Solid, Responses)> {
+        let object = self.default_object_type(id);
+        self.shapes(id)
+            .into_iter()
+            .filter_map(|(shape, placed)| {
+                Some((
+                    Solid::new(&shape.shape, &placed?),
+                    Self::responses(shape, object),
+                ))
+            })
+            .collect()
+    }
+
+    fn responses(shape: &ShapeComponent, object: Channel) -> Responses {
+        Responses {
+            response: shape.response,
+            overrides: shape.channel_responses.clone(),
+            object: shape.object_type.map_or(object, |o| match o {
+                ObjectType::WorldStatic => Channel::WorldStatic,
+                ObjectType::WorldDynamic => Channel::WorldDynamic,
+                ObjectType::PhysicsBody => Channel::PhysicsBody,
+                ObjectType::Pawn => Channel::Pawn,
+            }),
+        }
+    }
+
+    /// The object type of the actor's shapes that set none: a character's
+    /// is `Pawn`, a simulated body's `PhysicsBody`, a projectile's or a
+    /// moving platform's `WorldDynamic`, anything else's `WorldStatic`.
+    /// (Recorded as the component is added: a component is checked out of
+    /// its actor while it ticks.)
+    fn default_object_type(&self, id: ActorId) -> Channel {
+        self.actor(id)
+            .map_or(Channel::WorldStatic, |a| a.default_object)
+    }
+
+    /// The query of the actor moving its own (root) shape.
+    pub(crate) fn mover_query(&self, id: ActorId) -> Querier {
+        let object = self.default_object_type(id);
+        let root = self
+            .shapes(id)
+            .into_iter()
+            .find(|(s, _)| s.name.is_empty())
+            .map(|(s, _)| Self::responses(s, object));
+        match root {
+            Some(r) => Querier::Mover(r),
+            None => Querier::Trace(Channel::Visibility),
+        }
     }
 
     /// The actor's shape components with their world transforms, in order. A
@@ -1277,6 +1374,18 @@ impl World {
         self.sweep_sphere(start, end, 0.0, ignore)
     }
 
+    /// `line_trace` as `id`'s own shape meets things (a character's floor
+    /// checks), rather than along the Visibility channel.
+    pub(crate) fn line_trace_as(
+        &self,
+        id: ActorId,
+        start: Vector,
+        end: Vector,
+        ignore: &[ActorId],
+    ) -> Option<Hit> {
+        self.sweep_sphere_by(start, end, 0.0, ignore, &self.mover_query(id))
+    }
+
     /// `SweepSingle` with a sphere: the first blocking shape a sphere of `radius`
     /// touches while its centre moves from `start` to `end`.
     pub fn sweep_sphere(
@@ -1286,12 +1395,30 @@ impl World {
         radius: f64,
         ignore: &[ActorId],
     ) -> Option<Hit> {
+        self.sweep_sphere_by(
+            start,
+            end,
+            radius,
+            ignore,
+            &Querier::Trace(Channel::Visibility),
+        )
+    }
+
+    /// `sweep_sphere` by a query: along a trace channel, or as a shape moving.
+    pub(crate) fn sweep_sphere_by(
+        &self,
+        start: Vector,
+        end: Vector,
+        radius: f64,
+        ignore: &[ActorId],
+        query: &Querier,
+    ) -> Option<Hit> {
         let mover = Solid::Round {
             a: start,
             b: start,
             radius,
         };
-        self.cast(&mover, start, end - start, ignore, false)
+        self.cast(&mover, start, end - start, ignore, false, query)
     }
 
     /// `SweepMulti` with a sphere (a line with `radius` 0): every shape that
@@ -1305,7 +1432,20 @@ impl World {
         radius: f64,
         ignore: &[ActorId],
     ) -> Vec<(Hit, bool)> {
-        let block = self.sweep_sphere(start, end, radius, ignore);
+        let query = Querier::Trace(Channel::Visibility);
+        self.sweep_sphere_multi_by(start, end, radius, ignore, &query)
+    }
+
+    /// `sweep_sphere_multi` by a query (see `sweep_sphere_by`).
+    pub(crate) fn sweep_sphere_multi_by(
+        &self,
+        start: Vector,
+        end: Vector,
+        radius: f64,
+        ignore: &[ActorId],
+        query: &Querier,
+    ) -> Vec<(Hit, bool)> {
+        let block = self.sweep_sphere_by(start, end, radius, ignore, query);
         let limit = block.as_ref().map_or(1.0, |b| b.time);
         let mover = Solid::Round {
             a: start,
@@ -1319,9 +1459,9 @@ impl World {
                 continue;
             }
             let nearest = self
-                .solids(id)
+                .solid_responses(id)
                 .into_iter()
-                .filter(|(_, response)| *response == CollisionResponse::Overlap)
+                .filter(|(_, responses)| query.meets(responses) == CollisionResponse::Overlap)
                 .filter_map(|(solid, _)| solid.sweep(&mover, delta))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((time, normal)) = nearest.filter(|(time, _)| *time <= limit) {
@@ -1383,6 +1523,7 @@ impl World {
             end - start.translation,
             ignore,
             false,
+            &Querier::Trace(Channel::Visibility),
         )
     }
 
@@ -1407,8 +1548,13 @@ impl World {
         delta: Vector,
         ignore: &[ActorId],
         grazes_block: bool,
+        query: &Querier,
     ) -> Option<Hit> {
-        self.cast_with(mover, origin, delta, ignore, grazes_block, false)
+        let mode = CastMode {
+            grazes_block,
+            closing: false,
+        };
+        self.cast_with(mover, origin, delta, ignore, mode, query)
     }
 
     /// `cast`; with `closing`, any move that closes on a shape it meets is
@@ -1419,17 +1565,23 @@ impl World {
         origin: Vector,
         delta: Vector,
         ignore: &[ActorId],
-        grazes_block: bool,
-        closing: bool,
+        mode: CastMode,
+        query: &Querier,
     ) -> Option<Hit> {
+        let CastMode {
+            grazes_block,
+            closing,
+        } = mode;
         let swept = mover.aabb().union(&mover.translated(delta).aabb());
         let mut best: Option<Hit> = None;
         for id in self.actor_ids() {
             if ignore.contains(&id) {
                 continue;
             }
-            for (whole, response) in self.solids(id) {
-                if response != CollisionResponse::Block || !swept.overlaps(&whole.aabb()) {
+            for (whole, responses) in self.solid_responses(id) {
+                if query.meets(&responses) != CollisionResponse::Block
+                    || !swept.overlaps(&whole.aabb())
+                {
                     continue;
                 }
                 // A mesh is cast against triangle by triangle, each judged
@@ -1522,13 +1674,16 @@ impl World {
         };
         let moved = solid.translated(location - self.location(id));
         let bounds = moved.aabb();
+        let query = self.mover_query(id);
         let mut found = Vec::new();
         for other in self.actor_ids() {
             if other == id {
                 continue;
             }
-            for (s, response) in self.solids(other) {
-                if response != CollisionResponse::Block || !bounds.overlaps(&s.aabb()) {
+            for (s, responses) in self.solid_responses(other) {
+                if query.meets(&responses) != CollisionResponse::Block
+                    || !bounds.overlaps(&s.aabb())
+                {
                     continue;
                 }
                 if let Some((normal, depth)) = moved.penetration(&s) {
@@ -1551,8 +1706,9 @@ impl World {
         reach: f64,
     ) -> Vec<(ActorId, usize, usize, Manifold)> {
         let mut found = Vec::new();
-        for (i, (solid, response)) in self.solids(id).into_iter().enumerate() {
-            if response != CollisionResponse::Block {
+        // A pair is in contact if each blocks the other's object type.
+        for (i, (solid, mine)) in self.solid_responses(id).into_iter().enumerate() {
+            if mine.response != CollisionResponse::Block && mine.overrides.is_empty() {
                 continue;
             }
             let bounds = solid.aabb();
@@ -1564,8 +1720,10 @@ impl World {
                 if other == id {
                     continue;
                 }
-                for (j, (s, response)) in self.solids(other).into_iter().enumerate() {
-                    if response != CollisionResponse::Block || !bounds.overlaps(&s.aabb()) {
+                for (j, (s, theirs)) in self.solid_responses(other).into_iter().enumerate() {
+                    if mine.between(&theirs) != CollisionResponse::Block
+                        || !bounds.overlaps(&s.aabb())
+                    {
                         continue;
                     }
                     if let Some(m) = solid.manifold(&s, reach) {
@@ -1579,7 +1737,14 @@ impl World {
 
     pub fn sweep_actor(&self, id: ActorId, delta: Vector) -> Option<Hit> {
         let solid = self.blocking_solid(id)?;
-        self.cast(&solid, self.location(id), delta, &[id], false)
+        self.cast(
+            &solid,
+            self.location(id),
+            delta,
+            &[id],
+            false,
+            &self.mover_query(id),
+        )
     }
 
     /// The actor's own blocking shape as a character's floor checks see it: a
@@ -1640,7 +1805,8 @@ impl World {
     pub fn sweep_floor(&self, id: ActorId, delta: Vector, grazes_block: bool) -> Option<Hit> {
         let solid = self.floor_solid(id)?;
         let location = self.location(id);
-        let hit = self.cast(&solid, location, delta, &[id], grazes_block)?;
+        let query = self.mover_query(id);
+        let hit = self.cast(&solid, location, delta, &[id], grazes_block, &query)?;
         let Solid::Round { radius, .. } = solid else {
             return Some(hit);
         };
@@ -1654,6 +1820,7 @@ impl World {
             delta - up,
             &[id],
             grazes_block,
+            &query,
         )?;
         Some(Hit {
             distance: hit.distance - radius,
@@ -1686,6 +1853,7 @@ impl World {
             Vector::new(0.0, 0.0, -reach),
             &[id],
             false,
+            &self.mover_query(id),
         )?;
         let contact_z = low.z - inset - hit.distance - hit.normal.z * narrowed_radius;
         Some((hit, contact_z))
@@ -1695,8 +1863,15 @@ impl World {
     /// below it by more than `TOUCHING`, rather than only touching it.
     fn buried(&self, solid: &Solid, location: Vector, id: ActorId) -> bool {
         let up = Vector::new(0.0, 0.0, Self::TOUCHING);
-        self.cast(&solid.translated(up), location + up, -up, &[id], false)
-            .is_some_and(|hit| hit.time == 0.0)
+        self.cast(
+            &solid.translated(up),
+            location + up,
+            -up,
+            &[id],
+            false,
+            &self.mover_query(id),
+        )
+        .is_some_and(|hit| hit.time == 0.0)
     }
 
     /// Whether `hit` met an edge or corner of a box or convex hull (its normal is
@@ -1742,7 +1917,7 @@ impl World {
         let solid = self.floor_solid(id)?;
         let location = self.location(id);
         let start = Vector::new(location.x, location.y, solid.aabb().min.z);
-        self.line_trace(start, start - Vector::new(0.0, 0.0, reach), &[id])
+        self.line_trace_as(id, start, start - Vector::new(0.0, 0.0, reach), &[id])
     }
 
     /// The height of the contact point of a hit from sweeping the actor's round
@@ -1785,7 +1960,7 @@ impl World {
         let past = location + outward * (radius * sin + Self::PAST_CONTACT);
         let start = Vector::new(past.x, past.y, location.z);
         let end = Vector::new(past.x, past.y, solid.aabb().min.z - reach);
-        Some((inset, contact_z, self.line_trace(start, end, &[id])))
+        Some((inset, contact_z, self.line_trace_as(id, start, end, &[id])))
     }
 
     /// How far past a contact (cm) `surface_past_contact` looks.
@@ -1941,7 +2116,17 @@ impl World {
     ) -> Option<Hit> {
         let start = self.location(id);
         let hit = match self.blocking_solid(id) {
-            Some(solid) if sweep => self.cast_with(&solid, start, delta, ignore, false, closing),
+            Some(solid) if sweep => self.cast_with(
+                &solid,
+                start,
+                delta,
+                ignore,
+                CastMode {
+                    grazes_block: false,
+                    closing,
+                },
+                &self.mover_query(id),
+            ),
             _ => None,
         };
         let Some(hit) = hit else {
@@ -2359,11 +2544,11 @@ impl World {
     }
 
     fn update_overlaps(&mut self) {
-        let shapes: Vec<(ActorId, Vec<(Solid, CollisionResponse)>)> = self
+        let shapes: Vec<(ActorId, Vec<(Solid, Responses)>)> = self
             .actor_ids()
             .into_iter()
             .filter(|&id| self.raw(id).is_some_and(|a| a.begun))
-            .map(|id| (id, self.solids(id)))
+            .map(|id| (id, self.solid_responses(id)))
             .filter(|(_, solids)| !solids.is_empty())
             .collect();
         // Broad phase: only actors whose bounding boxes overlap are tested shape by shape.
@@ -2376,11 +2561,12 @@ impl World {
                     .fold(first, |all, (solid, _)| all.union(&solid.aabb()))
             })
             .collect();
-        // A pair overlaps when the weaker of two shapes' responses is Overlap and they touch.
-        let touching = |a: &[(Solid, CollisionResponse)], b: &[(Solid, CollisionResponse)]| {
+        // A pair overlaps when the weaker of each shape's response to the
+        // other's object type is Overlap, and they touch.
+        let touching = |a: &[(Solid, Responses)], b: &[(Solid, Responses)]| {
             a.iter().any(|(sa, ra)| {
                 b.iter()
-                    .any(|(sb, rb)| (*ra).min(*rb) == CollisionResponse::Overlap && sa.overlaps(sb))
+                    .any(|(sb, rb)| ra.between(rb) == CollisionResponse::Overlap && sa.overlaps(sb))
             })
         };
         let mut current = BTreeSet::new();

@@ -256,6 +256,105 @@ impl CollisionResponse {
     }
 }
 
+/// A collision channel (`ECollisionChannel`): what a shape is, as an object
+/// type, or what a trace looks along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    WorldStatic,
+    WorldDynamic,
+    Pawn,
+    PhysicsBody,
+    /// The trace channel Blueprint traces use by default.
+    Visibility,
+    Camera,
+}
+
+impl Channel {
+    /// `pawn:ignore,visibility:block`: responses to channels.
+    pub fn parse_responses(text: &str) -> Result<Vec<(Channel, CollisionResponse)>, String> {
+        text.split(',')
+            .filter(|p| !p.is_empty())
+            .map(|pair| {
+                let (c, r) = pair
+                    .split_once(':')
+                    .ok_or_else(|| format!("'{pair}' is not channel:response"))?;
+                Ok((
+                    Channel::parse(c).ok_or_else(|| {
+                        format!("unknown channel '{c}' (WorldStatic, WorldDynamic, Pawn, PhysicsBody, Visibility, Camera)")
+                    })?,
+                    CollisionResponse::parse(r)
+                        .ok_or_else(|| format!("unknown response '{r}' (Ignore, Overlap, Block)"))?,
+                ))
+            })
+            .collect()
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().trim_start_matches("ecc_") {
+            "worldstatic" => Self::WorldStatic,
+            "worlddynamic" => Self::WorldDynamic,
+            "pawn" => Self::Pawn,
+            "physicsbody" => Self::PhysicsBody,
+            "visibility" => Self::Visibility,
+            "camera" => Self::Camera,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::WorldStatic => "WorldStatic",
+            Self::WorldDynamic => "WorldDynamic",
+            Self::Pawn => "Pawn",
+            Self::PhysicsBody => "PhysicsBody",
+            Self::Visibility => "Visibility",
+            Self::Camera => "Camera",
+        }
+    }
+}
+
+/// How one shape responds to each channel: `response`, except where
+/// `overrides` says otherwise; and what it is, as an object type.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Responses {
+    pub response: CollisionResponse,
+    pub overrides: Vec<(Channel, CollisionResponse)>,
+    pub object: Channel,
+}
+
+impl Responses {
+    pub fn to(&self, channel: Channel) -> CollisionResponse {
+        self.overrides
+            .iter()
+            .find(|(c, _)| *c == channel)
+            .map_or(self.response, |(_, r)| *r)
+    }
+
+    /// How two shapes interact: the weaker of each one's response to the
+    /// other's object type, as with Unreal's collision channels.
+    pub fn between(&self, other: &Responses) -> CollisionResponse {
+        self.to(other.object).min(other.to(self.object))
+    }
+}
+
+/// Who asks a collision query: a shape moving (its responses), or a trace
+/// along a channel, which blocks on whatever responds Block to the channel.
+#[derive(Clone, Debug)]
+pub(crate) enum Querier {
+    Mover(Responses),
+    Trace(Channel),
+}
+
+impl Querier {
+    /// How a shape with `target` responses meets this query.
+    pub fn meets(&self, target: &Responses) -> CollisionResponse {
+        match self {
+            Querier::Mover(mover) => mover.between(target),
+            Querier::Trace(channel) => target.to(*channel),
+        }
+    }
+}
+
 /// A shape placed in world space.
 #[derive(Clone, Debug)]
 pub(crate) enum Solid {

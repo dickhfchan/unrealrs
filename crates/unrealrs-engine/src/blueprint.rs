@@ -2934,6 +2934,64 @@ pub fn call_builtin(
                 })?;
             BpValue::Bool(pc.input.is_down(key))
         }
+        // Collision channels, on every shape of the actor.
+        "setcollisionresponsetochannel"
+        | "setcollisionresponsetoallchannels"
+        | "setcollisionobjecttype" => {
+            let id = actor(world, 0)?;
+            let text = arg(&a, 1, name)?.string()?.to_string();
+            let response = |t: &str| {
+                crate::CollisionResponse::parse(t.trim_start_matches("ECR_"))
+                    .ok_or_else(|| format!("{name}: '{t}' is not Ignore, Overlap or Block"))
+            };
+            let count = match n.as_str() {
+                "setcollisionresponsetochannel" => {
+                    let channel = crate::collision::Channel::parse(&text)
+                        .ok_or_else(|| format!("{name}: unknown channel '{text}'"))?;
+                    let r = response(arg(&a, 2, name)?.string()?)?;
+                    world.for_each_shape_mut(id, |s| {
+                        s.channel_responses.retain(|(c, _)| *c != channel);
+                        s.channel_responses.push((channel, r));
+                    })
+                }
+                "setcollisionresponsetoallchannels" => {
+                    let r = response(&text)?;
+                    world.for_each_shape_mut(id, |s| {
+                        s.response = r;
+                        s.channel_responses.clear();
+                    })
+                }
+                _ => {
+                    let object = crate::gameplay::ObjectType::parse(text.trim_start_matches("ECC_"))
+                        .ok_or_else(|| format!("{name}: '{text}' is not WorldStatic, WorldDynamic, PhysicsBody or Pawn"))?;
+                    world.for_each_shape_mut(id, |s| s.object_type = Some(object))
+                }
+            };
+            if count == 0 {
+                return Err(format!(
+                    "{name}: {} has no collision shape",
+                    world.actor_name(id)
+                ));
+            }
+            BpValue::None
+        }
+        "getcollisionresponsetochannel" => {
+            let id = actor(world, 0)?;
+            let text = arg(&a, 1, name)?.string()?.to_string();
+            let channel = crate::collision::Channel::parse(&text)
+                .ok_or_else(|| format!("{name}: unknown channel '{text}'"))?;
+            let shape = world
+                .component::<crate::gameplay::ShapeComponent>(id)
+                .ok_or_else(|| {
+                    format!("{name}: {} has no collision shape", world.actor_name(id))
+                })?;
+            let r = shape
+                .channel_responses
+                .iter()
+                .find(|(c, _)| *c == channel)
+                .map_or(shape.response, |(_, r)| *r);
+            BpValue::Str(r.name().into())
+        }
         // Traces and overlaps (UKismetSystemLibrary): they ignore the
         // calling actor, as the nodes' bIgnoreSelf does by default, and any
         // actor or array of actors given last.
@@ -2949,12 +3007,27 @@ pub fn call_builtin(
             } else {
                 0.0
             };
-            let mut ignore = ignored_actors(a.get(if sphere { 3 } else { 2 }));
+            let fixed = if sphere { 3 } else { 2 };
+            let mut ignore = ignored_actors(
+                a[fixed.min(a.len())..]
+                    .iter()
+                    .find(|v| !matches!(v, BpValue::Str(_))),
+            );
             ignore.push(me);
+            // An optional trace channel, by name ("Visibility", the default, or "Camera", ...).
+            let channel = match a[fixed.min(a.len())..].iter().find_map(|v| match v {
+                BpValue::Str(c) => Some(c.clone()),
+                _ => None,
+            }) {
+                Some(c) => crate::collision::Channel::parse(&c)
+                    .ok_or_else(|| format!("{name}: unknown channel '{c}'"))?,
+                None => crate::collision::Channel::Visibility,
+            };
+            let query = crate::collision::Querier::Trace(channel);
             if n.starts_with("multi") {
                 BpValue::Array(
                     world
-                        .sweep_sphere_multi(start, end, radius, &ignore)
+                        .sweep_sphere_multi_by(start, end, radius, &ignore, &query)
                         .iter()
                         .map(|(hit, blocking)| {
                             BpValue::Hit(Box::new(BpHit::new(hit, *blocking, start, end, radius)))
@@ -2963,7 +3036,7 @@ pub fn call_builtin(
                 )
             } else {
                 world
-                    .sweep_sphere(start, end, radius, &ignore)
+                    .sweep_sphere_by(start, end, radius, &ignore, &query)
                     .map_or(BpValue::None, |hit| {
                         BpValue::Hit(Box::new(BpHit::new(&hit, true, start, end, radius)))
                     })

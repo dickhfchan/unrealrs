@@ -178,6 +178,14 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   with `SetMovementMode(pawn, "Flying")` (`"Walking"` falls and lands), moves in 3D by its input
   (`walk=x,y,z`, `input <Pawn> walk=x,y,z`), with `MaxFlySpeed` and `BrakingDecelerationFlying`, no gravity,
   sliding along what it hits; checked against UE 5.8.4 (`fly_basics.ues`, within 0.42 cm).
+- collision channels: a shape's response to particular channels (`respond=pawn:ignore,visibility:block`,
+  `SetCollisionResponseToChannel`, `SetCollisionResponseToAllChannels`, `SetCollisionObjectType`) over
+  its `collision=`. Two shapes meet by the weaker of each one's response to the other's object type (a
+  character is a Pawn, a simulated body a PhysicsBody, a projectile WorldDynamic, others WorldStatic,
+  unless `object=` says otherwise), in moves, overlaps and body contacts; a trace by the shape's response
+  to its channel: Visibility for Blueprint traces, damage and sight, Camera for the camera arm, and the
+  character's own for its floor checks. With no channel responses set, nothing changes (every recorded
+  scene is as before). There are no custom channels or profiles.
 
 ## What exists
 

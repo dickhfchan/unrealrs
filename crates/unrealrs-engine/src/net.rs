@@ -354,6 +354,7 @@ struct ShapeSnapshot {
     name: String,
     attach_parent: String,
     object_type: Option<ObjectType>,
+    channel_responses: Vec<(crate::collision::Channel, CollisionResponse)>,
 }
 
 /// What a client applies to an actor it spawns for a replicated one.
@@ -771,6 +772,7 @@ pub(crate) fn on_spawned(world: &mut World, id: ActorId) {
         shape.name = s.name;
         shape.attach_parent = s.attach_parent;
         shape.object_type = s.object_type;
+        shape.channel_responses = s.channel_responses;
         world.add_component(id, shape);
     }
     let name = world.actor_name(id);
@@ -1379,6 +1381,7 @@ impl NetSession {
                             name: sc.name.clone(),
                             attach_parent: sc.attach_parent.clone(),
                             object_type: sc.object_type,
+                            channel_responses: sc.channel_responses.clone(),
                         })
                         .collect();
                     let actor = server.actor(id);

@@ -56,7 +56,7 @@ pub use anim::{
     MontageSection, RootKey, RootMotionKind, RootMotionMode, RootMotionSource,
 };
 pub use camera::{CameraComponent, SpringArmComponent, ViewInfo};
-pub use collision::{CollisionResponse, Shape};
+pub use collision::{Channel, CollisionResponse, Shape};
 pub use constraints::{ConstraintMotion, PhysicsConstraintComponent};
 pub use damage::{DamageEvent, DamageHit, DamageType, PreventionChannel, RadialDamageParams};
 pub use framework::{

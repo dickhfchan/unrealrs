@@ -73,6 +73,13 @@ One command per line; # starts a comment.
                            EnableInput(a, pc) DisableInput(a, pc)
                            SetMovementMode(pawn, \"Flying\" | \"Walking\" | \"Falling\")
                            GetMovementMode(pawn)
+                         collision: SetCollisionResponseToChannel(a, \"Pawn\", \"Ignore\")
+                           SetCollisionResponseToAllChannels(a, \"Overlap\")
+                           SetCollisionObjectType(a, \"WorldDynamic\")
+                           GetCollisionResponseToChannel(a, \"Camera\") (on all of a's shapes;
+                           channels WorldStatic WorldDynamic Pawn PhysicsBody Visibility
+                           Camera); traces take an optional channel name last
+                           (default Visibility)
                          wiring: BindEvent(source, \"OnX\", [target,] \"Function\")
                            UnbindEvent(same) UnbindAllEvents(source, \"OnX\")
                            CallDispatcher(\"OnX\", args...) (runs every bound function, in
@@ -142,6 +149,14 @@ One command per line; # starts a comment.
           [bCanBeDamaged=false]   damage passes it by
           [object=worldstatic|worlddynamic|physicsbody|pawn]   its shape's object type;
                          radial damage reaches only the dynamic ones
+          [respond=<channel>:<response>,...]   its responses to particular channels
+                         (WorldStatic, WorldDynamic, Pawn, PhysicsBody, Visibility,
+                         Camera; Ignore, Overlap, Block), over collision=: two shapes
+                         meet by the weaker of each one's response to the other's
+                         object type (a character is a Pawn, a simulated body a
+                         PhysicsBody, a projectile WorldDynamic, others WorldStatic); a
+                         trace by the shape's response to its channel (Blueprint
+                         traces Visibility, the camera arm Camera)
           [lifespan=<s>] [tag=<t>] [tickgroup=PrePhysics|DuringPhysics|PostPhysics|PostUpdateWork]
           (tags: tag=color:rrggbb draws it in that colour; tag=solid draws its
            overlap shapes opaque, as for a pickup, not translucent as for a trigger)
@@ -2166,6 +2181,7 @@ pub(crate) fn spawn_actor(
     let mut root_motion_mode = None;
     let mut damageable = true;
     let mut object = None;
+    let mut channel_responses = Vec::new();
     let mut spin: Option<Vector> = None;
     // Rigid-body settings, applied once the body exists: (key, value).
     let mut body: Vec<(&str, f64, Option<Vector>)> = Vec::new();
@@ -2259,6 +2275,7 @@ pub(crate) fn spawn_actor(
                 )
             }
             "bCanBeDamaged" => damageable = flag(k, v)?,
+            "respond" => channel_responses = crate::collision::Channel::parse_responses(v)?,
             "object" => {
                 object = Some(
                     crate::gameplay::ObjectType::parse(v)
@@ -2369,6 +2386,7 @@ pub(crate) fn spawn_actor(
     if let Some(shape) = shape {
         let mut shape = shape.with_response(response.unwrap_or(CollisionResponse::Overlap));
         shape.object_type = object;
+        shape.channel_responses = channel_responses;
         world.add_component(id, shape);
     }
     if physics {

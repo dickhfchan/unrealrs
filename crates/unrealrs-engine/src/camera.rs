@@ -176,7 +176,14 @@ impl SpringArmComponent {
                         || world.component::<ProjectileMovementComponent>(id).is_some()
                 })
                 .collect();
-            match world.sweep_sphere(origin, desired, self.probe_size, &ignore) {
+            // The arm probes along the Camera channel.
+            match world.sweep_sphere_by(
+                origin,
+                desired,
+                self.probe_size,
+                &ignore,
+                &crate::collision::Querier::Trace(crate::collision::Channel::Camera),
+            ) {
                 Some(hit) => origin + (desired - origin) * hit.time,
                 None => desired,
             }

@@ -652,3 +652,55 @@ fn a_ball_sliding_off_the_end_of_a_slope_falls_freely() {
     assert!(!movement.stopped);
     assert!(s.world.location(id).z < -200.0);
 }
+
+#[test]
+fn collision_channels_let_pawns_through_and_traces_see_through_glass() {
+    let mut s = unrealrs_engine::script::Session::new(World::new);
+    let (log, err) = s.run_script(
+        "class Eye : Actor
+  event BeginPlay
+    let at = GetActorLocation(self)
+    PrintString(\"visibility \" + ToString(LineTraceByChannel(at, at + Vector(2000, 0, 0)).HitActor))
+    PrintString(\"camera \" + ToString(LineTraceByChannel(at, at + Vector(2000, 0, 0), \"Camera\").HitActor))
+    SetCollisionResponseToChannel(GetActorOfClass(\"Glass\"), \"Camera\", \"Ignore\")
+    PrintString(\"now \" + ToString(LineTraceByChannel(at, at + Vector(2000, 0, 0), \"Camera\").HitActor))
+    PrintString(\"glass to camera \" + GetCollisionResponseToChannel(GetActorOfClass(\"Glass\"), \"Camera\"))
+  end
+end
+class Glass : Actor
+end
+class PlayerOnly : Actor
+  event ActorBeginOverlap(Other)
+    PrintString(\"trigger \" + ToString(Other))
+  end
+end
+spawn Actor Ground loc=0,0,-50 box=4000,4000,50 collision=block
+spawn Actor Ghost loc=500,0,100 box=20,300,100 collision=block respond=pawn:ignore
+spawn Glass G loc=0,1500,100 box=20,300,100 collision=block respond=visibility:ignore
+spawn Actor Wall loc=600,1500,100 box=20,300,100 collision=block
+spawn PlayerOnly T loc=300,-600,100 box=50,50,100 collision=ignore respond=pawn:overlap
+spawn Pawn P loc=0,0,90.15 capsule=34,88 collision=block walk=1,0
+spawn Pawn Q loc=0,-600,90.15 capsule=34,88 collision=block walk=1,0
+spawn Actor Bolt loc=0,200,100 radius=10 collision=block vel=800,0,0 gravity=0
+spawn Actor Dart loc=0,-500,100 radius=10 collision=block vel=800,0,0 gravity=0
+spawn Eye E loc=-300,1500,100
+run 60",
+    );
+    assert_eq!(err, None);
+    let has = |t: &str| log.iter().any(|l| l.ends_with(t));
+    // Glass ignores Visibility: a trace sees the wall behind it; along the
+    // Camera channel it blocks, until set to ignore that too.
+    assert!(has("visibility Wall"), "{log:?}");
+    assert!(has("camera G"), "{log:?}");
+    assert!(has("now Wall"), "{log:?}");
+    assert!(has("glass to camera Ignore"), "{log:?}");
+    // The ghost wall ignores pawns: a character walks through it, a
+    // projectile (WorldDynamic) stops at it.
+    let x = |n: &str| s.world.location(s.world.find_actor(n).unwrap()).x;
+    assert!(x("P") > 500.0, "{}", x("P"));
+    assert!(log.iter().any(|l| l.ends_with("Hit Bolt Ghost")), "{log:?}");
+    assert!(x("Bolt") < 480.0);
+    // The trigger overlaps pawns only: Q sets it off, the dart does not.
+    assert!(has("trigger Q"), "{log:?}");
+    assert!(!log.iter().any(|l| l.contains("trigger Dart")), "{log:?}");
+}
