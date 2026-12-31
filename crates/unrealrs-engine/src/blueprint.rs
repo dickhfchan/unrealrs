@@ -291,6 +291,20 @@ impl BpValue {
         })
     }
 
+    /// An RPC argument as a Blueprint value: an actor's name is that actor.
+    fn from_net(value: &Value, world: &World) -> BpValue {
+        match value {
+            Value::Bool(b) => BpValue::Bool(*b),
+            Value::Int(i) => BpValue::Int(*i),
+            Value::Float(f) => BpValue::Float(*f),
+            Value::Vector(v) => BpValue::Vector(*v),
+            Value::Str(s) => match world.find_actor(s) {
+                Some(id) => BpValue::Actor(id),
+                None => BpValue::Str(s.clone()),
+            },
+        }
+    }
+
     /// A property value given as the type of `like` (a variable's current value).
     fn from_property(value: &Value, like: &BpValue) -> Option<BpValue> {
         Some(match (like, value) {
@@ -308,6 +322,7 @@ impl BpValue {
             (BpValue::Rotator(_), Value::Vector(v)) => {
                 BpValue::Rotator(Rotator::new(v.x, v.y, v.z))
             }
+            (BpValue::Enum(e), Value::Str(s)) => BpValue::Enum(Box::new((e.0.clone(), s.clone()))),
             _ => return None,
         })
     }
@@ -364,6 +379,8 @@ pub struct ScriptClass {
     dispatchers: Vec<String>,
     /// Interfaces it implements (`implements Interactable`), the parent's first.
     interfaces: Vec<String>,
+    /// Variables that replicate (`var X = 0 replicated[=condition] [repnotify]`).
+    replicated: Vec<crate::net::RepProperty>,
 }
 
 #[derive(Clone, Debug)]
@@ -372,6 +389,101 @@ struct Routine {
     event: bool,
     params: Vec<String>,
     body: Vec<Stmt>,
+    /// For a custom event that is an RPC (`event ServerFire() server
+    /// reliable`): where it runs, and whether it is reliable.
+    rpc: Option<RpcSpec>,
+}
+
+/// Splits a `var` line's value from its trailing `replicated[=condition]`
+/// and `repnotify[=always]` words: the value, and the property if it replicates.
+fn replication_words(
+    name: &str,
+    expr: &str,
+) -> Result<(String, Option<crate::net::RepProperty>), String> {
+    use crate::net::{RepCondition, RepProperty};
+    let mut expr = expr.trim().to_string();
+    let (mut condition, mut notify, mut always) = (None, false, false);
+    while let Some((head, word)) = expr.rsplit_once(char::is_whitespace) {
+        let (key, value) = word.split_once('=').unwrap_or((word, ""));
+        match key {
+            "replicated" => {
+                condition = Some(match value {
+                    "" => RepCondition::None,
+                    "initial" => RepCondition::InitialOnly,
+                    "owner" => RepCondition::OwnerOnly,
+                    "skipowner" => RepCondition::SkipOwner,
+                    "simulated" => RepCondition::SimulatedOnly,
+                    "autonomous" => RepCondition::AutonomousOnly,
+                    "initialorowner" => RepCondition::InitialOrOwner,
+                    _ => {
+                        return Err(format!(
+                            "replicated= is initial, owner, skipowner, simulated, autonomous \
+                             or initialorowner, got '{value}'"
+                        ))
+                    }
+                });
+            }
+            "repnotify" => {
+                notify = true;
+                always = match value {
+                    "" => false,
+                    "always" => true,
+                    _ => return Err(format!("repnotify= is always, got '{value}'")),
+                };
+            }
+            _ => break,
+        }
+        expr = head.trim_end().to_string();
+    }
+    if notify && condition.is_none() {
+        return Err(format!("var {name}: repnotify needs replicated"));
+    }
+    Ok((
+        expr,
+        condition.map(|c| {
+            let p = RepProperty::new(static_name(name)).condition(c);
+            match (notify, always) {
+                (true, true) => p.notify_always(),
+                (true, false) => p.notify(),
+                _ => p,
+            }
+        }),
+    ))
+}
+
+/// Where an RPC event runs, and whether it is reliable.
+type RpcSpec = (crate::net::RpcKind, bool);
+
+/// Splits an `event` line's signature from its trailing RPC words
+/// (`server|client|multicast [reliable|unreliable]`).
+fn rpc_words(text: &str) -> Result<(&str, Option<RpcSpec>), String> {
+    use crate::net::RpcKind;
+    let text = text.trim();
+    let split = match text.rfind(')') {
+        Some(i) => i + 1,
+        None => text.find(char::is_whitespace).unwrap_or(text.len()),
+    };
+    let (sig, words) = text.split_at(split);
+    let (mut kind, mut reliable) = (None, false);
+    for w in words.split_whitespace() {
+        match w {
+            "server" => kind = Some(RpcKind::Server),
+            "client" => kind = Some(RpcKind::Client),
+            "multicast" | "netmulticast" => kind = Some(RpcKind::NetMulticast),
+            "reliable" => reliable = true,
+            "unreliable" => reliable = false,
+            _ => {
+                return Err(format!(
+                    "expected server, client, multicast, reliable or unreliable after the \
+                     signature, got '{w}'"
+                ))
+            }
+        }
+    }
+    if reliable && kind.is_none() {
+        return Err("reliable needs server, client or multicast".into());
+    }
+    Ok((sig, kind.map(|k| (k, reliable))))
 }
 
 impl ScriptClass {
@@ -426,6 +538,7 @@ impl ScriptClass {
                 routines: Vec::new(),
                 dispatchers: Vec::new(),
                 interfaces: Vec::new(),
+                replicated: Vec::new(),
             },
         };
         let lines: Vec<(usize, String)> = lines
@@ -490,7 +603,10 @@ impl ScriptClass {
                     if !is_ident(var) {
                         return Err(fail(format!("bad variable name '{var}'")));
                     }
-                    let expr = parse_expr(expr).map_err(fail)?;
+                    let (expr, rep) = replication_words(var, expr).map_err(fail)?;
+                    class.replicated.retain(|r| !r.name.eq_ignore_ascii_case(var));
+                    class.replicated.extend(rep);
+                    let expr = parse_expr(&expr).map_err(fail)?;
                     let value = eval_const(&expr, types).map_err(fail)?;
                     match class
                         .vars
@@ -521,7 +637,11 @@ impl ScriptClass {
                     at += 1;
                 }
                 "event" | "function" => {
-                    let (routine_name, params) = parse_signature(rest).map_err(fail)?;
+                    let (sig, rpc) = rpc_words(rest).map_err(fail)?;
+                    if rpc.is_some() && word == "function" {
+                        return Err(fail("only a custom event can be an RPC".into()));
+                    }
+                    let (routine_name, params) = parse_signature(sig).map_err(fail)?;
                     at += 1;
                     let (body, next) = parse_block(&lines, at, &["end"])
                         .map_err(|e| format!("class {name}, {word} {routine_name}: {e}"))?;
@@ -537,6 +657,7 @@ impl ScriptClass {
                         event: word == "event",
                         params,
                         body,
+                        rpc,
                     };
                     class
                         .routines
@@ -1459,6 +1580,9 @@ impl ScriptBehavior {
         let routine = class
             .routine(name)
             .ok_or_else(|| format!("{} has no function '{name}'", class.name))?;
+        if send_rpc(world, me, routine, &args)? {
+            return Ok(BpValue::None);
+        }
         self.run(me, world, routine, args)
     }
 
@@ -1964,11 +2088,26 @@ impl Exec<'_> {
                     return Ok(());
                 }
                 match self.own_var(name) {
-                    Some(slot) => store(slot, v, name),
-                    None => Err(format!(
-                        "unknown name '{name}' (declare it with let or var)"
-                    )),
+                    Some(slot) => store(slot, v, name)?,
+                    None => {
+                        return Err(format!(
+                            "unknown name '{name}' (declare it with let or var)"
+                        ))
+                    }
                 }
+                // Setting a RepNotify variable calls its OnRep_ here too, as
+                // Blueprint's Set w/ Notify does.
+                let class = self.class;
+                if class
+                    .replicated
+                    .iter()
+                    .any(|r| r.notify && r.name.eq_ignore_ascii_case(name))
+                {
+                    if let Some(routine) = class.routine(&format!("OnRep_{name}")) {
+                        self.call_own(routine, Vec::new())?;
+                    }
+                }
+                Ok(())
             }
             Expr::Field(base, field) => {
                 let holder = self.eval(base)?;
@@ -2235,6 +2374,9 @@ impl Exec<'_> {
 
     /// Calls one of this class's functions, on this actor.
     fn call_own(&mut self, routine: &Routine, args: Vec<BpValue>) -> Result<BpValue, String> {
+        if send_rpc(self.world, self.me, routine, &args)? {
+            return Ok(BpValue::None);
+        }
         if args.len() > routine.params.len() {
             return Err(format!(
                 "{} takes {} arguments, got {}",
@@ -2450,6 +2592,37 @@ pub fn click_widget(world: &mut World, name: &str) -> Result<(), String> {
 }
 
 /// Calls a script function on another actor.
+/// Sends a call to an RPC event through the net driver, which runs it where
+/// Unreal's routing says; true if it was sent. A standalone game runs it
+/// here, at once (false).
+fn send_rpc(
+    world: &mut World,
+    me: ActorId,
+    routine: &Routine,
+    args: &[BpValue],
+) -> Result<bool, String> {
+    if routine.rpc.is_none() || crate::net::net_mode(world) == crate::net::NetMode::Standalone {
+        return Ok(false);
+    }
+    let values = args
+        .iter()
+        .map(|a| {
+            a.to_property(Some(world))
+                .ok_or_else(|| format!("{}: an RPC cannot take {}", routine.name, a.type_name()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some((kind, reliable)) = routine.rpc else {
+        return Ok(false);
+    };
+    let decl = crate::net::RpcDecl {
+        name: static_name(&routine.name),
+        kind,
+        reliable,
+    };
+    crate::net::call_declared_rpc(world, me, decl, values);
+    Ok(true)
+}
+
 fn call_on(
     world: &mut World,
     id: ActorId,
@@ -2598,16 +2771,44 @@ impl Behavior for ScriptBehavior {
         self.native.set_property(name, value)
     }
     fn replicated_properties(&self) -> Vec<crate::net::RepProperty> {
-        self.native.replicated_properties()
+        let mut out = self.native.replicated_properties();
+        out.extend(self.class.replicated.iter().copied());
+        out
     }
     fn on_rep(&mut self, me: ActorId, property: &str, old: &Value, world: &mut World) {
         self.native.on_rep(me, property, old, world);
+        // A RepNotify variable's OnRep_<Name> function (or event).
+        let handler = format!("OnRep_{property}");
+        if self.class.routine(&handler).is_some() {
+            if let Err(e) = self.call(me, world, &handler, Vec::new()) {
+                world.log(format!("ScriptError {}.{handler}: {e}", self.class.name));
+            }
+        }
     }
     fn rpcs(&self) -> Vec<crate::net::RpcDecl> {
-        self.native.rpcs()
+        let mut out = self.native.rpcs();
+        for r in &self.class.routines {
+            if let Some((kind, reliable)) = r.rpc {
+                out.push(crate::net::RpcDecl {
+                    name: static_name(&r.name),
+                    kind,
+                    reliable,
+                });
+            }
+        }
+        out
     }
     fn rpc(&mut self, me: ActorId, function: &str, args: &[Value], world: &mut World) {
-        self.native.rpc(me, function, args, world);
+        let class = self.class.clone();
+        match class.routine(function).filter(|r| r.rpc.is_some()) {
+            Some(routine) => {
+                let args = args.iter().map(|v| BpValue::from_net(v, world)).collect();
+                if let Err(e) = self.run(me, world, routine, args) {
+                    world.log(format!("ScriptError {}.{}: {e}", class.name, routine.name));
+                }
+            }
+            None => self.native.rpc(me, function, args, world),
+        }
     }
 }
 
@@ -4114,6 +4315,47 @@ pub fn call_builtin(
                 .play(frame, &sound, location, volume, pitch)
                 .map_err(|e| format!("{name}: {e}"))?;
             BpValue::None
+        }
+        // Networking: roles and net mode (Switch Has Authority is
+        // `if HasAuthority(self)`).
+        "hasauthority" | "getlocalrole" | "getremoterole" | "islocallycontrolled" | "getowner" => {
+            use crate::net::{self, NetMode, NetRole};
+            let id = match a.first() {
+                Some(_) => actor_arg(world, &a, 0, name)?,
+                None => me,
+            };
+            match n.as_str() {
+                "hasauthority" => BpValue::Bool(net::has_authority(world, id)),
+                "getlocalrole" => BpValue::Str(net::role(world, id).name().to_string()),
+                "getremoterole" => BpValue::Str(net::remote_role(world, id).name().to_string()),
+                "getowner" => actor_value(net::owner(world, id)),
+                _ => BpValue::Bool(match net::net_mode(world) {
+                    NetMode::Client => net::role(world, id) == NetRole::AutonomousProxy,
+                    NetMode::DedicatedServer => false,
+                    NetMode::Standalone => crate::framework::controller_of(world, id)
+                        .is_some_and(|c| world.player_controllers().contains(&c)),
+                }),
+            }
+        }
+        "setowner" => {
+            let id = actor_arg(world, &a, 0, name)?;
+            let owner = match a.get(1) {
+                Some(BpValue::None) | None => None,
+                Some(_) => Some(actor_arg(world, &a, 1, name)?),
+            };
+            crate::net::set_owner(world, id, owner);
+            BpValue::None
+        }
+        "getnetmode" | "isserver" | "isdedicatedserver" | "isstandalone" => {
+            use crate::net::NetMode;
+            let mode = crate::net::net_mode(world);
+            match n.as_str() {
+                "getnetmode" => BpValue::Str(mode.name().to_string()),
+                // IsServer is true for a standalone game too, as Unreal's is.
+                "isserver" => BpValue::Bool(mode != NetMode::Client),
+                "isdedicatedserver" => BpValue::Bool(mode == NetMode::DedicatedServer),
+                _ => BpValue::Bool(mode == NetMode::Standalone),
+            }
         }
         // Sounds that can be stopped (an audio component): an id for
         // StopSound, FadeOutSound and IsSoundPlaying.

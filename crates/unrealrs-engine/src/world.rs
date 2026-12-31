@@ -619,6 +619,26 @@ impl World {
         Ok(())
     }
 
+    /// Gives `other` (a client's world) this world's Blueprint script
+    /// classes and types, so it can spawn the actors that replicate to it.
+    pub(crate) fn share_scripts(&self, other: &mut World) {
+        for (key, info) in &self.classes {
+            if let Factory::Script(c) = &info.factory {
+                other.classes.insert(
+                    key.clone(),
+                    ClassInfo {
+                        name: info.name.clone(),
+                        parent: info.parent.clone(),
+                        factory: Factory::Script(c.clone()),
+                    },
+                );
+            }
+        }
+        other.bp_types = self.bp_types.clone();
+        other.gas_effects = self.gas_effects.clone();
+        other.gas_abilities = self.gas_abilities.clone();
+    }
+
     /// A Blueprint script class's definition, if `class` is one.
     pub(crate) fn script_class(
         &self,

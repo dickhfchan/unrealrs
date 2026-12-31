@@ -539,6 +539,22 @@ Unreal (see Known simplifications), and `tests/net.rs` checks each one determini
   called on a client that does not own the actor is dropped with Unreal's warning (`RPCDropped No
   owning connection for actor ...`). Every actor has `ServerInput x,y,z` (a character's walk input,
   so a client can steer its pawn), and `ServerLog`, `ClientLog`, `MulticastLog`.
+- Blueprint: `var Health = 100 replicated` (or `replicated=owner`, `skipowner`, `initial`, `simulated`,
+  `autonomous`, `initialorowner`), with `repnotify` (or `repnotify=always`) to run the class's
+  `OnRep_Health` when a client receives it; setting it in Blueprint runs `OnRep_Health` there too, as Set
+  w/ Notify does. A class replicates with `defaults bReplicates=true`. `event ServerFire(Target) server
+  reliable` (or `client`, `multicast`) declares an RPC; calling it sends it through the net driver, and in
+  a standalone game it runs at once. Actor arguments travel as their names. Nodes: `HasAuthority`,
+  `GetLocalRole`, `GetRemoteRole`, `IsLocallyControlled`, `GetOwner`, `SetOwner`, `GetNetMode`, `IsServer`,
+  `IsDedicatedServer`, `IsStandalone`. Clients get the scene's script classes and types.
+- Prediction (`net ... predict=true`): a client moves the character it controls (its autonomous proxy) at
+  once by its own input, saves each frame's move and sends it with a time stamp (`ServerMove`). The server
+  moves the character by those inputs and sends back the time stamp of the move it last moved by, with
+  where that left it. Within √3 cm (`MAXPOSITIONERRORSQUARED` 3) the prediction stands. Otherwise the client
+  takes the server's position and velocity and moves again by its later saved moves (`ClientAdjustPosition`,
+  `ClientUpdatePosition`), logging `NetCorrection`. The client gets the character's movement settings with
+  its spawn. Actors of the map (spawned after `net`) that do not replicate are loaded on each client too, as
+  `bNetLoadOnClient` does, so a predicting client has the floor to walk on.
 - Relevancy: `bAlwaysRelevant`, ownership, `bOnlyRelevantToOwner`, `bNetUseOwnerRelevancy`,
   attachment and `NetCullDistanceSquared` from the connection's pawn; an actor irrelevant for 5 s
   (`RelevantTimeout`) is destroyed on that client and spawned again once relevant. `NetPriority`
@@ -799,8 +815,11 @@ not "a drop-in replacement for Unreal".
   (overlap) shapes are sorted by their farthest corner among themselves.
 - Replication is modelled from the documentation only: no recording compares it with Unreal, whose
   server and clients are separate real-time processes, so its timing is not frame-for-frame
-  repeatable. There is no client-side prediction: an autonomous proxy takes the server's position
-  (snapped) as updates arrive, where Unreal's character movement predicts locally and corrects;
+  repeatable. Prediction is off unless `predict=true`, when an autonomous proxy takes the server's
+  position (snapped) as updates arrive. With it on, the server moves a predicted character by the
+  input of the last move it received, on its own clock: moves are not combined or sent again, a
+  client's move does not carry its own location, and replaying moves after a correction raises that
+  character's hit and overlap events again; map actors spawned before `net` are not loaded on clients;
   no bandwidth limit (so `NetPriority` only orders), no `DORM_DormantPartial`, `COND_Custom`, push
   model, replication graph or Iris, no replicated subobjects or attachment, no map travel or login
   flow per client; RPCs run when the next frame's net update routes them, and a packet arrives at

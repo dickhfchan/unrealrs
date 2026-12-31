@@ -343,6 +343,8 @@ struct ActorNet {
     /// `FlushNetDormancy` asked for one more update.
     flush: bool,
     smooth: Option<Smooth>,
+    /// On the server, the time stamp of the owning client's last move.
+    ack: Option<f64>,
 }
 
 /// A copy of a shape, sent with an actor's spawn so the client's copy collides alike.
@@ -370,6 +372,9 @@ struct PendingSpawn {
     player_controller: bool,
     /// The client time it is taken in at (the frame starting).
     received: f64,
+    /// A character's movement settings (its `CharacterMovementComponent`'s
+    /// properties), for a client that predicts it.
+    character: Option<Vec<(&'static str, Value)>>,
 }
 
 /// A call waiting for the net driver to route or run it.
@@ -440,6 +445,7 @@ fn entry(world: &mut World, id: ActorId) -> Option<&mut ActorNet> {
                 net_id: None,
                 flush: false,
                 smooth: None,
+                ack: None,
             },
         );
     }
@@ -589,6 +595,17 @@ pub fn call_rpc(
     Ok(())
 }
 
+/// Calls an RPC by its declaration: for a behaviour calling its own RPC,
+/// which is busy (taken out of the world) while it runs.
+pub(crate) fn call_declared_rpc(world: &mut World, id: ActorId, decl: RpcDecl, args: Vec<Value>) {
+    world.net.outbox.push(RpcCall {
+        actor: id,
+        decl,
+        function: decl.name.to_string(),
+        args,
+    });
+}
+
 /// Runs every queued RPC here, as a standalone game does.
 pub fn run_local_rpcs(world: &mut World) {
     for _ in 0..1000 {
@@ -619,7 +636,9 @@ fn execute_rpc(world: &mut World, id: ActorId, function: &str, args: &[Value]) {
     }
     let name = world.actor_name(id);
     world.log(format!("RPC {name} {function}{}", args_text(args)));
-    if function == "ServerInput" {
+    // A character its client predicts moves by the client's moves instead.
+    let predicted = world.net.actors.get(&id).is_some_and(|a| a.ack.is_some());
+    if function == "ServerInput" && !predicted {
         if let (Some(Value::Vector(v)), Some(cmc)) = (
             args.first(),
             world.component_mut::<CharacterMovementComponent>(id),
@@ -761,6 +780,8 @@ pub(crate) fn on_spawned(world: &mut World, id: ActorId) {
                 offset: Vector::ZERO,
                 received: p.received,
             }),
+
+            ack: None,
         },
     );
     if p.player_controller {
@@ -825,6 +846,10 @@ pub struct NetConditions {
     pub loss: f64,
     /// Seconds a simulated proxy's error is smoothed over (0 snaps).
     pub smoothing: f64,
+    /// Client-side prediction of autonomous characters: the client moves
+    /// its own character at once and sends each move; the server moves it
+    /// with them and corrects the client when it strays.
+    pub predict: bool,
 }
 
 impl Default for NetConditions {
@@ -833,6 +858,7 @@ impl Default for NetConditions {
             latency: 0.0,
             loss: 0.0,
             smoothing: DEFAULT_SMOOTH_LOCATION_TIME,
+            predict: false,
         }
     }
 }
@@ -872,6 +898,15 @@ enum Msg {
         /// The owner's network id, when it changed.
         owner_net: Option<Option<u32>>,
         role: Option<NetRole>,
+        /// To a predicting owner: the time stamp of its last move the
+        /// server has moved by, which `movement` is the result of.
+        ack: Option<f64>,
+    },
+    /// A predicting client's move (`ServerMove`): its time stamp and input.
+    Move {
+        net_id: u32,
+        time: f64,
+        input: Vector,
     },
     Destroy {
         net_id: u32,
@@ -1010,6 +1045,8 @@ struct Channel {
     role_sent: Option<NetRole>,
     movement_sent: Option<Movement>,
     last_relevant: f64,
+    /// The move time stamp last acknowledged to this (owning) connection.
+    ack_sent: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -1028,7 +1065,28 @@ pub struct ClientWorld {
     pub(crate) events_reported: usize,
     /// Events of `world` already written to frame logs.
     pub(crate) events_logged: usize,
+    /// Each predicted character's moves not yet acknowledged, oldest first.
+    saved: BTreeMap<ActorId, Vec<SavedMove>>,
+    /// How many times the server corrected this client's prediction.
+    pub corrections: u32,
 }
+
+/// A move a client predicted (`FSavedMove_Character`): its time stamp, the
+/// frame's length and input, and where it left the character.
+#[derive(Clone, Copy, Debug)]
+struct SavedMove {
+    time: f64,
+    dt: f64,
+    input: Vector,
+    location: Vector,
+}
+
+/// The most a predicted position may be off before the server's is taken:
+/// `MAXPOSITIONERRORSQUARED` is 3 cm².
+const MAX_POSITION_ERROR: f64 = 1.732_050_807_568_877_2;
+
+/// The most saved moves kept per character (`MaxSavedMoveCount` is 96).
+const MAX_SAVED_MOVES: usize = 96;
 
 #[derive(Debug, Clone, Copy)]
 struct ServerActor {
@@ -1076,12 +1134,15 @@ impl NetSession {
             server.net.connections.push(pc);
             let mut world = make_world();
             world.net.mode = NetMode::Client;
+            server.share_scripts(&mut world);
             session.clients.push(ClientWorld {
                 world,
                 up: Link::default(),
                 actors: BTreeMap::new(),
                 events_reported: 0,
                 events_logged: 0,
+                saved: BTreeMap::new(),
+                corrections: 0,
             });
             session.connections.push(ServerConnection {
                 controller: pc,
@@ -1118,13 +1179,18 @@ impl NetSession {
             let now = server.time_seconds();
             for c in 0..self.clients.len() {
                 for msg in self.clients[c].up.receive(now) {
-                    if let Msg::Rpc {
-                        net_id,
-                        function,
-                        args,
-                    } = msg
-                    {
-                        self.server_rpc(server, c, net_id, &function, &args);
+                    match msg {
+                        Msg::Rpc {
+                            net_id,
+                            function,
+                            args,
+                        } => self.server_rpc(server, c, net_id, &function, &args),
+                        Msg::Move {
+                            net_id,
+                            time,
+                            input,
+                        } => self.server_move(server, c, net_id, time, input),
+                        _ => {}
                     }
                 }
             }
@@ -1142,6 +1208,27 @@ impl NetSession {
             .iter()
             .find(|(_, s)| s.net_id == net_id)
             .map(|(&id, _)| id)
+    }
+
+    /// A client's move for the character it controls: its input moves the
+    /// character this frame, and its time stamp is acknowledged.
+    fn server_move(&mut self, server: &mut World, c: usize, net_id: u32, time: f64, input: Vector) {
+        let Some(id) = self
+            .server_actor_of(net_id)
+            .filter(|&id| server.is_valid(id) && owning_connection(server, id) == Some(c))
+        else {
+            return;
+        };
+        let Some(entry) = server.net.actors.get_mut(&id) else {
+            return;
+        };
+        if entry.ack.is_some_and(|a| time <= a) {
+            return;
+        }
+        entry.ack = Some(time);
+        if let Some(cmc) = server.component_mut::<CharacterMovementComponent>(id) {
+            cmc.walk_input = input;
+        }
     }
 
     fn server_rpc(
@@ -1258,6 +1345,7 @@ impl NetSession {
                     movement,
                     owner_net,
                     role,
+                    ..
                 } = msg
                 {
                     if let Some(ch) = conn.channels.values_mut().find(|ch| ch.net_id == net_id) {
@@ -1338,10 +1426,20 @@ impl NetSession {
                     for (n, v) in &changed {
                         ch.shadow.insert(n.clone(), v.clone());
                     }
+                    // A predicting owner hears of each move it made, with
+                    // where the move left its character.
+                    let ack = server
+                        .net
+                        .actors
+                        .get(&id)
+                        .and_then(|a| a.ack)
+                        .filter(|_| is_owner && s.replicate_movement);
+                    let new_ack = ack.is_some() && ch.ack_sent != ack;
                     let mv = s.replicate_movement.then(|| movement(id));
-                    let mv = mv.filter(|m| ch.movement_sent != Some(*m));
+                    let mv = mv.filter(|m| new_ack || ch.movement_sent != Some(*m));
                     if mv.is_some() {
                         ch.movement_sent = mv;
+                        ch.ack_sent = ack;
                     }
                     let owner_change = (ch.owner_sent != Some(owner_net)).then_some(owner_net);
                     ch.owner_sent = Some(owner_net);
@@ -1359,6 +1457,9 @@ impl NetSession {
                                 movement: mv,
                                 owner_net: owner_change,
                                 role: role_change,
+                                // Only with the movement of the frame
+                                // that moved by it.
+                                ack: if new_ack && mv.is_some() { ack } else { None },
                             },
                             false,
                         );
@@ -1397,6 +1498,7 @@ impl NetSession {
                             role_sent: Some(role),
                             movement_sent: mv,
                             last_relevant: now,
+                            ack_sent: None,
                         },
                     );
                     conn.link.send(
@@ -1416,6 +1518,9 @@ impl NetSession {
                                 movement: mv,
                                 player_controller: id == pc,
                                 received: 0.0,
+                                character: server
+                                    .component::<CharacterMovementComponent>(id)
+                                    .map(|c| crate::world::Component::properties(c)),
                             }),
                         },
                         true,
@@ -1467,15 +1572,34 @@ impl NetSession {
         let msgs = self.connections[c].link.receive(now);
         let client = &mut self.clients[c];
         let smoothing = self.conditions.smoothing;
+        let predict = self.conditions.predict;
         let actors = &mut client.actors;
+        let saved = &mut client.saved;
+        let mut corrections = 0;
         client.world.tick_with(dt, |w| {
             for msg in msgs {
-                apply(actors, w, msg, smoothing);
+                let predicting = predict.then_some(&mut *saved);
+                corrections += apply(actors, w, msg, smoothing, predicting);
             }
         });
+        client.corrections += corrections;
         client.smooth(smoothing, dt);
+        if predict {
+            client.save_moves(dt);
+        }
         let calls = route_outbox(&mut client.world);
         for call in calls {
+            // A predicting client moves by its own input at once.
+            if predict && call.function == "ServerInput" {
+                if let (Some(Value::Vector(v)), Some(cmc)) = (
+                    call.args.first(),
+                    client
+                        .world
+                        .component_mut::<CharacterMovementComponent>(call.actor),
+                ) {
+                    cmc.walk_input = *v;
+                }
+            }
             if let Some(net_id) = client
                 .world
                 .net
@@ -1501,8 +1625,16 @@ impl NetSession {
 }
 
 /// Applies a message from the server to a client's world; `actors` maps
-/// network ids to the client's actors.
-fn apply(actors: &mut BTreeMap<u32, ActorId>, world: &mut World, msg: Msg, smoothing: f64) {
+/// network ids to the client's actors. With `saved` (prediction on), an
+/// update for a character the client predicts is checked against its saved
+/// moves. Returns 1 if that corrected the client, else 0.
+fn apply(
+    actors: &mut BTreeMap<u32, ActorId>,
+    world: &mut World,
+    msg: Msg,
+    smoothing: f64,
+    saved: Option<&mut BTreeMap<ActorId, Vec<SavedMove>>>,
+) -> u32 {
     match msg {
         Msg::Spawn {
             net_id,
@@ -1513,14 +1645,29 @@ fn apply(actors: &mut BTreeMap<u32, ActorId>, world: &mut World, msg: Msg, smoot
             owner_net,
         } => {
             if actors.contains_key(&net_id) {
-                return;
+                return 0;
             }
             spawn.owner = owner_net.and_then(|o| actors.get(&o).copied());
             spawn.received = world.time_seconds();
+            // A predicting client moves its own character itself.
+            let character = spawn
+                .character
+                .take()
+                .filter(|_| saved.is_some() && spawn.role == NetRole::AutonomousProxy);
             world.net.pending = Some(*spawn);
             match world.spawn(&class, transform, Some(&name)) {
                 Ok(id) => {
                     actors.insert(net_id, id);
+                    if let Some(props) = character {
+                        if world.component::<CharacterMovementComponent>(id).is_none() {
+                            world.add_component(id, CharacterMovementComponent::default());
+                        }
+                        if let Some(c) = world.component_mut::<CharacterMovementComponent>(id) {
+                            for (k, v) in &props {
+                                crate::world::Component::set_property(c, k, v);
+                            }
+                        }
+                    }
                 }
                 Err(e) => {
                     world.net.pending = None;
@@ -1534,9 +1681,10 @@ fn apply(actors: &mut BTreeMap<u32, ActorId>, world: &mut World, msg: Msg, smoot
             movement,
             owner_net,
             role,
+            ack,
         } => {
             let Some(id) = actors.get(&net_id).copied().filter(|&i| world.is_valid(i)) else {
-                return;
+                return 0;
             };
             if let Some(o) = owner_net {
                 let o = o.and_then(|o| actors.get(&o).copied());
@@ -1549,9 +1697,22 @@ fn apply(actors: &mut BTreeMap<u32, ActorId>, world: &mut World, msg: Msg, smoot
             }
             apply_props(world, id, &props);
             if let Some(m) = movement {
-                receive_movement(world, id, m, smoothing);
+                let predicted = crate::net::role(world, id) == NetRole::AutonomousProxy
+                    && world.component::<CharacterMovementComponent>(id).is_some();
+                match (saved, ack) {
+                    (Some(saved), Some(ack)) if predicted => {
+                        let moves = saved.entry(id).or_default();
+                        return u32::from(reconcile(world, id, m, ack, moves));
+                    }
+                    // Until the server has its moves, the client takes the
+                    // server's position.
+                    (Some(saved), None)
+                        if predicted && saved.get(&id).is_some_and(|m| !m.is_empty()) => {}
+                    _ => receive_movement(world, id, m, smoothing),
+                }
             }
         }
+        Msg::Move { .. } => {}
         Msg::Destroy { net_id } => {
             if let Some(id) = actors.remove(&net_id) {
                 if world.is_valid(id) {
@@ -1569,9 +1730,48 @@ fn apply(actors: &mut BTreeMap<u32, ActorId>, world: &mut World, msg: Msg, smoot
             }
         }
     }
+    0
 }
 
 impl ClientWorld {
+    /// Saves this frame's move of each character the client controls, and
+    /// sends it to the server.
+    fn save_moves(&mut self, dt: f64) {
+        let world = &self.world;
+        let time = world.time_seconds();
+        let mine: Vec<(ActorId, u32)> = world
+            .net
+            .actors
+            .iter()
+            .filter(|(_, a)| a.role == NetRole::AutonomousProxy)
+            .filter_map(|(&id, a)| Some((id, a.net_id?)))
+            .collect();
+        for (id, net_id) in mine {
+            let Some(cmc) = world.component::<CharacterMovementComponent>(id) else {
+                continue;
+            };
+            let input = cmc.last_input;
+            let moves = self.saved.entry(id).or_default();
+            moves.push(SavedMove {
+                time,
+                dt,
+                input,
+                location: world.location(id),
+            });
+            let excess = moves.len().saturating_sub(MAX_SAVED_MOVES);
+            moves.drain(..excess);
+            self.up.send(
+                Msg::Move {
+                    net_id,
+                    time,
+                    input,
+                },
+                false,
+            );
+        }
+        self.saved.retain(|id, _| world.is_valid(*id));
+    }
+
     /// Moves each smoothed simulated proxy to where it is now thought to be:
     /// extrapolated from when its movement arrived, with the error fading
     /// from that frame on.
@@ -1601,6 +1801,45 @@ impl ClientWorld {
             }
         }
     }
+}
+
+/// Checks a predicting client's move against where the server says it left
+/// the character: within `MAX_POSITION_ERROR` the prediction stands;
+/// otherwise the client takes the server's position and velocity and moves
+/// again by each later saved move (`ClientAdjustPosition`, then
+/// `ClientUpdatePosition`). Returns whether it corrected the client.
+fn reconcile(
+    world: &mut World,
+    id: ActorId,
+    m: Movement,
+    ack: f64,
+    moves: &mut Vec<SavedMove>,
+) -> bool {
+    const SAME: f64 = 1e-6;
+    let error = moves
+        .iter()
+        .find(|s| (s.time - ack).abs() < SAME)
+        .map(|s| (s.location - m.location).size());
+    moves.retain(|s| s.time > ack + SAME);
+    if error.is_some_and(|e| e <= MAX_POSITION_ERROR) {
+        return false;
+    }
+    let name = world.actor_name(id);
+    world.log(format!(
+        "NetCorrection {name} error={}",
+        error.map_or_else(|| "?".to_string(), |e| format!("{e:.1}"))
+    ));
+    let mut t = world.world_transform(id);
+    t.translation = m.location;
+    world.set_world_transform(id, t);
+    world.with_component::<CharacterMovementComponent, _>(id, |c, w| {
+        c.velocity = m.velocity;
+        for s in moves.iter_mut() {
+            c.replay(id, w, s.input, s.dt);
+            s.location = w.location(id);
+        }
+    });
+    true
 }
 
 /// A client takes replicated movement: an autonomous proxy is put there; a

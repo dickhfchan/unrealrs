@@ -858,6 +858,9 @@ pub struct CharacterMovementComponent {
     pub velocity: Vector,
     /// Desired direction of travel in the XY plane; length above 1 is clamped (`AddMovementInput`).
     pub walk_input: Vector,
+    /// The input the last tick moved with (held and added), which a
+    /// predicting client saves and sends as its move.
+    pub(crate) last_input: Vector,
     /// A velocity asked for by path following for the next walking move, in
     /// place of `walk_input` (`RequestDirectMove`); used up by that move.
     pub requested_velocity: Option<Vector>,
@@ -1037,6 +1040,7 @@ impl Default for CharacterMovementComponent {
         Self {
             velocity: Vector::ZERO,
             walk_input: Vector::ZERO,
+            last_input: Vector::ZERO,
             requested_velocity: None,
             max_walk_speed: 600.0,
             max_step_height: 45.0,
@@ -2895,6 +2899,14 @@ impl CharacterMovementComponent {
 }
 
 impl CharacterMovementComponent {
+    /// Moves the character again with a saved move's input, as a client
+    /// does replaying its moves after a correction (`ClientUpdatePosition`).
+    pub(crate) fn replay(&mut self, owner: ActorId, world: &mut World, input: Vector, dt: f64) {
+        let held = std::mem::replace(&mut self.walk_input, input);
+        self.tick_moving(owner, world, dt);
+        self.walk_input = held;
+    }
+
     fn tick_moving(&mut self, owner: ActorId, world: &mut World, dt: f64) {
         if !world.check_still_in_world(owner) {
             return;
@@ -3066,6 +3078,7 @@ impl Component for CharacterMovementComponent {
         self.anim_root_motion = crate::anim::update(world, owner, dt);
         let pending = std::mem::replace(&mut self.pending_input, Vector::ZERO);
         if pending == Vector::ZERO {
+            self.last_input = self.walk_input;
             self.tick_moving(owner, world, dt);
         } else {
             // This tick's movement input on top of the held input.
@@ -3075,6 +3088,7 @@ impl Component for CharacterMovementComponent {
                 input = input / input.size();
             }
             self.walk_input = input;
+            self.last_input = input;
             self.tick_moving(owner, world, dt);
             self.walk_input = held;
         }

@@ -38,6 +38,11 @@ One command per line; # starts a comment.
                          after the spawn line's own; then event ConstructionScript runs,
                          then BeginPlay),
                          dispatcher <OnName>(<params>), implements <Interface>[, ...],
+                         var <Name> = <value> replicated[=initial|owner|skipowner|
+                         simulated|autonomous|initialorowner] [repnotify[=always]]
+                         (OnRep_<Name> runs on clients when it arrives, and where it is
+                         set), event <Name>(<params>) server|client|multicast [reliable]
+                         (an RPC: calling it sends it; standalone, it runs at once),
                          event <BeginPlay|Tick(dt)|EndPlay(reason)|ActorBeginOverlap(o)|
                          ActorEndOverlap(o)|Hit(o, loc, normal)|AnyDamage(d, by, causer)|
                          InputKey(key, state)|InputAction(action, state, value)>
@@ -139,6 +144,10 @@ One command per line; # starts a comment.
                            SetWidgetImage(name, image[, anchor]) SetWidgetPanel(name,
                            \"row\"|\"column\"[, anchor]) SetWidgetParent(name, panel|\"\")
                            SetWidgetSize(name, w, h)
+                           HasAuthority([actor]) GetLocalRole([actor]) GetRemoteRole([actor])
+                           IsLocallyControlled([pawn]) GetOwner([actor]) SetOwner(actor,
+                           owner|None) GetNetMode() IsServer() IsDedicatedServer()
+                           IsStandalone()
                            SpawnSound2D(sound[, vol, pitch]) SpawnSoundAtLocation(sound,
                            loc[, vol, pitch]) return an id for StopSound(id),
                            FadeOutSound(id, seconds) and IsSoundPlaying(id)
@@ -398,10 +407,14 @@ One command per line; # starts a comment.
     trace <x,y,z> <x,y,z> [radius=<cm>]   first blocking hit along the segment
     dump                             print world state as JSON
     net clients=<n> [latency=<ms>|<s>s] [loss=<0..1>|<n>%] [seed=<n>] [smoothing=<s>]
-                         make this world a dedicated server with n clients joined by
+          [predict=true]   make this world a dedicated server with n clients joined by
                          an in-memory net driver (latency one way, each way; loss per
                          packet, seeded); each client gets PC_client<N> on the server.
-                         Again without clients= to change the conditions
+                         Again without clients= to change the conditions. predict=true:
+                         a client moves its own character at once and sends each move;
+                         the server moves it by them and corrects the client when it
+                         strays (NetCorrection in the client's log). Actors spawned after
+                         net that do not replicate are loaded on the clients too
     on server|client<N> <command>    run a command in that world (not run, net, on,
                          reset, save, load); `on client1 dump` inspects a client
     spawn ... [bReplicates=] [bReplicateMovement=] [bAlwaysRelevant=]
@@ -1251,7 +1264,8 @@ impl Session {
                     positional,
                     &args.pairs,
                     &read,
-                )?
+                )?;
+                self.share_scripts();
             }
             ("particles", [name]) => {
                 let def = crate::particles::parse_system(&self.world.particles, name, &args.pairs)?;
@@ -1673,6 +1687,7 @@ impl Session {
                         .map_err(|_| format!("seed: expected a whole number, got '{v}'"))?
                 }
                 "smoothing" => conditions.smoothing = number(k, v)?.max(0.0),
+                "predict" => conditions.predict = v == "true",
                 _ => return Err(format!("unknown net option '{k}'")),
             }
         }
@@ -1823,7 +1838,27 @@ impl Session {
         let defaults = crate::blueprint::class_defaults(&self.world, class);
         pairs.extend(defaults.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         pairs.extend(args.pairs.iter().copied());
-        spawn_actor(&mut self.world, class, name, &pairs, &read).map(|_| ())
+        let id = spawn_actor(&mut self.world, class, name, &pairs, &read)?;
+        // An actor of the map that does not replicate is loaded on each
+        // client too (`bNetLoadOnClient`), as its level is there.
+        if let Some(net) = &mut self.net {
+            if !crate::net::settings(&self.world, id).replicates {
+                let name = self.world.actor_name(id);
+                let local: Vec<(&str, &str)> = pairs
+                    .iter()
+                    .copied()
+                    .filter(|(k, _)| !crate::net::is_net_key(k) && *k != "player")
+                    .collect();
+                for i in 0..net.clients.len() {
+                    if let Some(client) = net.client_mut(i) {
+                        if let Err(e) = spawn_actor(client, class, Some(&name), &local, &read) {
+                            client.log(format!("MapLoadFailed {name}: {e}"));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn match_command(&mut self, command: &str) -> Result<(), String> {
@@ -2196,7 +2231,19 @@ impl Session {
             load_model(&mut self.world, &read, file)?;
         }
         self.world.register_script_class(class)?;
+        self.share_scripts();
         Ok(vec![format!("class {name} defined")])
+    }
+
+    /// Gives the clients' worlds the server's script classes and types.
+    fn share_scripts(&mut self) {
+        if let Some(net) = &mut self.net {
+            for i in 0..net.clients.len() {
+                if let Some(client) = net.client_mut(i) {
+                    self.world.share_scripts(client);
+                }
+            }
+        }
     }
 
     /// A line inside `ability ... end`.

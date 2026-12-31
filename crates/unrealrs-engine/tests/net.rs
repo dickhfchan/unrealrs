@@ -142,7 +142,11 @@ fn roles_follow_ownership_and_who_spawned_the_actor() {
     assert!(net::is_owned_locally(c1, h1));
     let crate1 = c1.find_actor("Crate").unwrap();
     assert_eq!(net::role(c1, crate1), NetRole::SimulatedProxy);
-    assert!(c1.find_actor("Rock").is_none(), "Rock does not replicate");
+    // Rock does not replicate: the client loads its own copy with the map,
+    // over which it has authority.
+    let rock1 = c1.find_actor("Rock").unwrap();
+    assert_eq!(net::role(c1, rock1), NetRole::Authority);
+    assert_eq!(net::remote_role(c1, rock1), NetRole::None);
     // The player controller replicates only to its own client.
     assert!(c1.find_actor("PC_client1").is_some());
     assert!(c1.find_actor("PC_client2").is_none());
@@ -547,4 +551,178 @@ fn rep_condition_and_property_builders() {
         .notify();
     assert!(p.notify && !p.notify_always);
     assert_eq!(p.condition, RepCondition::OwnerOnly);
+}
+
+#[test]
+fn blueprint_classes_replicate_variables_and_call_rpcs() {
+    let s = session(
+        "net clients=2 latency=20ms\n\
+         class Door : Actor\n\
+         \x20 defaults box=50,10,100 collision=block bReplicates=true\n\
+         \x20 var Open = false replicated repnotify\n\
+         \x20 var Code = 7 replicated=owner\n\
+         \x20 var Local = 1\n\
+         \x20 event BeginPlay\n\
+         \x20   if GetNetMode() == \"NM_Client\"\n\
+         \x20     PrintString(\"door role \" + GetLocalRole(self) + \" authority \" + HasAuthority(self))\n\
+         \x20     ServerOpen(\"please\")\n\
+         \x20   end\n\
+         \x20 end\n\
+         \x20 function OnRep_Open\n\
+         \x20   PrintString(\"door open \" + Open + \" on \" + GetNetMode())\n\
+         \x20 end\n\
+         \x20 event ServerOpen(Word) server reliable\n\
+         \x20   PrintString(\"asked \" + Word + \" server \" + IsServer())\n\
+         \x20   Open = true\n\
+         \x20   Code = 42\n\
+         \x20   Local = 5\n\
+         \x20   Boom(GetActorLocation(self), self)\n\
+         \x20 end\n\
+         \x20 event Boom(Where, Who) multicast reliable\n\
+         \x20   PrintString(\"boom \" + Where.X + \" by \" + GetObjectName(Who) + \" on \" + GetNetMode())\n\
+         \x20 end\n\
+         end\n\
+         spawn Door D loc=300,0,100 owner=client1\n\
+         run 30",
+    );
+    // Both clients spawned it with the class; only the owner's Server RPC ran.
+    assert_eq!(
+        messages(client(&s, 0), "door role"),
+        ["door role ROLE_SimulatedProxy authority false"]
+    );
+    assert_eq!(messages(&s.world, "asked"), ["asked please server true"]);
+    assert_eq!(
+        messages(client(&s, 1), "RPCDropped"),
+        ["RPCDropped No owning connection for actor D. Function ServerOpen will not be processed."]
+    );
+    // Set on the server, OnRep_Open runs there (as Set w/ Notify does) and on
+    // each client when the value arrives.
+    assert_eq!(
+        messages(&s.world, "door open"),
+        ["door open true on NM_DedicatedServer"]
+    );
+    for c in 0..2 {
+        assert_eq!(
+            messages(client(&s, c), "door open"),
+            ["door open true on NM_Client"]
+        );
+        assert_eq!(prop(client(&s, c), "D", "Open"), Some(Value::Bool(true)));
+        // Not replicated.
+        assert_eq!(prop(client(&s, c), "D", "Local"), Some(Value::Int(1)));
+        assert_eq!(
+            messages(client(&s, c), "boom"),
+            ["boom 300.0 by D on NM_Client"]
+        );
+    }
+    // Owner only.
+    assert_eq!(prop(client(&s, 0), "D", "Code"), Some(Value::Int(42)));
+    assert_eq!(prop(client(&s, 1), "D", "Code"), Some(Value::Int(7)));
+    assert_eq!(
+        messages(&s.world, "boom"),
+        ["boom 300.0 by D on NM_DedicatedServer"]
+    );
+}
+
+#[test]
+fn blueprint_rpcs_run_at_once_in_a_standalone_game_and_bad_declarations_fail() {
+    let mut s = session(
+        "class Bell : Actor\n\
+         \x20 var Rung = 0 replicated repnotify=always\n\
+         \x20 event BeginPlay\n\
+         \x20   Ring(3)\n\
+         \x20   PrintString(\"after ring \" + Rung + \" \" + IsStandalone() + \" \" + IsLocallyControlled(self))\n\
+         \x20 end\n\
+         \x20 event Ring(Times) client\n\
+         \x20   Rung = Times\n\
+         \x20 end\n\
+         \x20 event OnRep_Rung\n\
+         \x20   PrintString(\"rung \" + Rung)\n\
+         \x20 end\n\
+         end\n\
+         spawn Bell B\n\
+         run 1",
+    );
+    assert_eq!(messages(&s.world, "rung"), ["rung 3"]);
+    assert_eq!(
+        messages(&s.world, "after ring"),
+        ["after ring 3 true false"]
+    );
+    for bad in [
+        "class X : Actor\n var A = 1 repnotify\nend",
+        "class X : Actor\n var A = 1 replicated=sometimes\nend",
+        "class X : Actor\n function F() server\n end\nend",
+        "class X : Actor\n event E() reliable\n end\nend",
+        "class X : Actor\n event E() sideways\n end\nend",
+    ] {
+        let (_, err) = s.run_script(bad);
+        assert!(err.is_some(), "{bad}");
+    }
+}
+
+#[test]
+fn a_predicting_client_moves_at_once_and_is_corrected_when_it_strays() {
+    let scene = |predict: bool| {
+        format!(
+            "net clients=1 latency=100ms predict={predict}\n\
+             spawn Actor Ground loc=0,0,-50 box=5000,5000,50 collision=block\n\
+             spawn Pawn Hero loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 owner=client1\n\
+             run 30\n\
+             on client1 rpc Hero ServerInput 1,0,0\n\
+             run 2"
+        )
+    };
+    let x = |w: &World| w.location(w.find_actor("Hero").unwrap()).x;
+    // Without prediction the client's character waits for the server's
+    // movement, a round trip; with it, it moves this frame.
+    let s = session(&scene(false));
+    assert_eq!(x(client(&s, 0)), 0.0);
+    let mut s = session(&scene(true));
+    assert!(x(client(&s, 0)) > 0.5, "{}", x(client(&s, 0)));
+    assert_eq!(x(&s.world), 0.0, "the moves are still on their way");
+    // The server moves by the same moves 100 ms later, so with a steady
+    // latency the prediction holds and nothing is corrected.
+    exec(
+        &mut s,
+        "run 60\non client1 rpc Hero ServerInput 0,0,0\nrun 90",
+    );
+    let c = &s.net.as_ref().unwrap().clients[0];
+    assert_eq!(
+        c.corrections,
+        0,
+        "{:?}",
+        messages(client(&s, 0), "NetCorrection")
+    );
+    assert!(x(&s.world) > 300.0);
+    assert!(
+        (x(client(&s, 0)) - x(&s.world)).abs() < 1.0,
+        "{} {}",
+        x(client(&s, 0)),
+        x(&s.world)
+    );
+    // Moved on the server alone, the character strays from the prediction:
+    // the client takes the server's position.
+    exec(&mut s, "move Hero 0,200,0\nrun 30");
+    assert!(s.net.as_ref().unwrap().clients[0].corrections >= 1);
+    assert!(!messages(client(&s, 0), "NetCorrection Hero").is_empty());
+    let y = |w: &World| w.location(w.find_actor("Hero").unwrap()).y;
+    assert!(
+        (y(client(&s, 0)) - 200.0).abs() < 1.0,
+        "{}",
+        y(client(&s, 0))
+    );
+    // Losing packets, the server misses moves (keeping the last input), and
+    // corrections bring the client back to it.
+    let mut s = session(&scene(true).replace("latency=100ms", "latency=100ms loss=0.3 seed=4"));
+    exec(&mut s, "run 60\non client1 rpc Hero ServerInput 0,1,0\nrun 40\non client1 rpc Hero ServerInput 0,0,0\nrun 120");
+    let (c, sv) = (client(&s, 0), &s.world);
+    let gap = (c.location(c.find_actor("Hero").unwrap())
+        - sv.location(sv.find_actor("Hero").unwrap()))
+    .size();
+    assert!(gap < 2.0, "client and server {gap} cm apart");
+    let corrections = s.net.as_ref().unwrap().clients[0].corrections;
+    assert!(
+        corrections <= 3,
+        "{:?}",
+        events(client(&s, 0), "NetCorrection")
+    );
 }
