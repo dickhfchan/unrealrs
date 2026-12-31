@@ -1639,3 +1639,45 @@ fn walking_off_the_high_end_of_a_ramp_rises_with_it_for_a_frame() {
     let after = place(&s, "Hero").0;
     assert!((after.z - 145.6876).abs() < 1e-3, "{after:?}");
 }
+
+#[test]
+fn a_flying_character_accelerates_in_3d_without_gravity_and_brakes() {
+    // fly_basics.ues, UE 5.8.4: 34.133, 68.181 cm/s up from rest, 600 at
+    // the top; coasting from 600, 595.508; with BrakingDecelerationFlying
+    // 2000, 562.257. A flier with no input hovers.
+    let mut s = unrealrs_engine::script::Session::new(World::new);
+    let (_, err) = s.run_script(
+        "spawn Pawn U loc=0,0,300 capsule=34,88 collision=block walk=0,0,1 DefaultLandMovementMode=MOVE_Flying
+spawn Pawn B loc=0,500,300 capsule=34,88 collision=block walk=1,0 DefaultLandMovementMode=MOVE_Flying BrakingDecelerationFlying=2000
+spawn Pawn H loc=0,1000,300 capsule=34,88 collision=block walk=0,0 DefaultLandMovementMode=MOVE_Flying",
+    );
+    assert_eq!(err, None);
+    let speed = |s: &unrealrs_engine::script::Session, name: &str| {
+        let id = s.world.find_actor(name).unwrap();
+        s.world
+            .component::<CharacterMovementComponent>(id)
+            .unwrap()
+            .velocity
+    };
+    s.exec_line("run 1").unwrap();
+    assert!((speed(&s, "U").z - 34.133).abs() < 1e-3);
+    s.exec_line("run 1").unwrap();
+    assert!((speed(&s, "U").z - 68.181).abs() < 1e-3);
+    s.exec_line("run 48").unwrap();
+    assert!((speed(&s, "U").z - 600.0).abs() < 1e-6);
+    s.exec_line("input U walk=0,0").unwrap();
+    s.exec_line("input B walk=0,0").unwrap();
+    s.exec_line("run 1").unwrap();
+    assert!(
+        (speed(&s, "U").z - 595.508).abs() < 1e-3,
+        "{:?}",
+        speed(&s, "U")
+    );
+    assert!(
+        (speed(&s, "B").x - 562.257).abs() < 1e-3,
+        "{:?}",
+        speed(&s, "B")
+    );
+    let h = s.world.location(s.world.find_actor("H").unwrap());
+    assert!((h.z - 300.0).abs() < 1e-9, "{h:?}");
+}

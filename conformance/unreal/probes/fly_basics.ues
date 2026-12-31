@@ -1,0 +1,23 @@
+# Probe: flying characters (DefaultLandMovementMode=MOVE_Flying, so they start
+# flying): acceleration and top speed in 3D, braking by fluid friction and by
+# BrakingDecelerationFlying, no gravity, and what they do at a wall, the
+# ground and a step.
+set kill_z=-10000
+spawn Actor Ground loc=0,0,-50 box=4000,4000,50 collision=block
+spawn Actor Wall loc=400,-1000,300 box=20,300,300 collision=block
+spawn Actor Step loc=300,-1600,20 box=50,200,20 collision=block
+spawn Pawn A loc=-1000,0,300 capsule=34,88 collision=block walk=1,0 DefaultLandMovementMode=MOVE_Flying
+spawn Pawn U loc=-1000,300,300 capsule=34,88 collision=block walk=0,0,1 DefaultLandMovementMode=MOVE_Flying
+spawn Pawn D loc=-1000,600,300 capsule=34,88 collision=block walk=0.6,0,0.8 DefaultLandMovementMode=MOVE_Flying
+spawn Pawn S loc=-1000,900,300 capsule=34,88 collision=block walk=1,0 DefaultLandMovementMode=MOVE_Flying MaxFlySpeed=300
+spawn Pawn B loc=-1000,1200,300 capsule=34,88 collision=block walk=1,0 DefaultLandMovementMode=MOVE_Flying BrakingDecelerationFlying=2000
+spawn Pawn H loc=-1000,1500,300 capsule=34,88 collision=block walk=0,0 DefaultLandMovementMode=MOVE_Flying
+spawn Pawn W loc=0,-1000,300 capsule=34,88 collision=block walk=1,0.3 DefaultLandMovementMode=MOVE_Flying
+spawn Pawn G loc=-1000,-400,200 capsule=34,88 collision=block walk=0,0,-1 DefaultLandMovementMode=MOVE_Flying
+spawn Pawn T loc=-200,-1600,100 capsule=34,88 collision=block walk=1,0,-0.2 DefaultLandMovementMode=MOVE_Flying
+run 50
+input A walk=0,0
+input B walk=0,0
+input U walk=0,0
+input G walk=1,0,-0.3
+run 70

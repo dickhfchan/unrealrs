@@ -514,6 +514,12 @@ behaviour is designed from recordings like these and from public documentation, 
 | `rigid_fric_edge.ues`, `rigid_fric_flat.ues`, `rigid_fric_edge2.ues`, `rigid_fric_mu.ues` | 40 cm boxes thrown down at 300 cm/s onto 100 t slabs falling with them, landing on an edge right below the centre or flat, friction 0.01–1.5, with a small slide or spin added, turned in yaw, on a slab turned with the box, a static slab, the box spawned first, a longer box, a heavier one | in the second pass over a bouncing manifold's points, each point's normal impulse and its friction are worked out from the same velocity and applied together: friction is two 1D constraints along world x and y (on a level contact), each stopping the point's slip along it through the point's effective mass along it, the pair capped together by friction × (the point's push as velocity + its normal impulse so far). A box landing flat leaves drifting −14.46 cm/s and turning (16.65, −13.58, −3.18) deg/s, one on an edge turns 59.34 deg/s from friction 0.7 up and 41.3 yawed 45°, all within 0.01; a box face's corners are the points whichever body is spawned first, the larger face the reference |
 | `rigid_fric_hold.ues` | 40 cm boxes on the floor sliding at 5–20 cm/s on a face (along x, y, both, turned 30°, 200 kg, friction 0.2) or along an edge, and landing on it at 300 cm/s while sliding the same ways, on a face or an edge, or at 100 cm/s with friction 0.2 | the frame a contact starts, where only the position iterations have acted: in each of the 8, every point is pushed out in turn, once; in the last 4, every point's friction in turn then takes back half of its slip since the start of the step, along world x and y through its own effective mass along each, the pair capped by friction × its push. A box sliding across an edge, free to turn, keeps 1/16 of its slip; one along an edge keeps 14% there (the edge's ends, pushed in turn, undo part of the turn friction gives it) and turns; one flat keeps about 5%. Mass does not matter; turned 30° the axes are still world x and y. Every lane's first frame within 0.0013 cm and 0.008° |
 
+### Flying
+
+| probe | what it varies | what UE 5.8.4 does |
+|---|---|---|
+| `fly_basics.ues` | characters started flying (`DefaultLandMovementMode=MOVE_Flying`, which the recorder now sets as an enum by name): along, up and diagonally, with `MaxFlySpeed` 300, coasting and braking (`BrakingDecelerationFlying` 2000), hovering, into a wall at an angle, down onto the ground and then along it, and into a 40 cm step | no gravity; 2048 cm/s² to `MaxFlySpeed` (600) with friction 0.15, half the default volume's fluid friction, as swimming; coasting loses 0.75% a frame, braking adds its deceleration; at a wall it slides along it, on the ground it stays flying and hits it each frame it presses on it, and it does not step up a 40 cm step (it stops at it); its velocity after a blocked move is the move it made |
+
 ### Swimming
 
 The water volume is a `PhysicsVolume` with `bWaterVolume=true`, spawned by the recorder as above
@@ -787,6 +793,7 @@ Stock settings throughout, tolerance 0.01 cm, framework actors ignored for `lob.
 | `probes/rigid_fric_mu.ues` | 0.0001 cm | none |
 | `probes/rigid_fric_hold.ues` | 1.59 cm | 1 (`HD5`, 0.0004 cm); every lane's first frame within 0.0013 cm; after it, `LD5` (landing while sliding diagonally) 1.6 cm, the rest 0.6 cm or less: resting boxes jitter by a few hundredths in Unreal |
 | `probes/events.ues` | 0.0001 cm | none; every event in its frame |
+| `probes/fly_basics.ues` | 0.42 cm | `W` the frame it reaches the wall (0.97 cm short of it, Unreal 0.55), settling to 0.04 cm, as walkers stop at walls (open difference 1); every event in its frame |
 | `probes/swim_basics.ues` | 0.0003 cm | none; every event in its frame |
 | `probes/swim_volumes.ues` | 0.0023 cm | none; every event in its frame |
 | `probes/swim_shore.ues` | 19.3 cm | 153 (`L20up`/`L40up`, rising along a ledge at the surface, open difference 8); every other lane 0.0005 cm or less; every event in its frame |

@@ -512,6 +512,13 @@ bool ASceneRecorder::SetMovementProperty(UCharacterMovementComponent* Movement, 
 		}
 		return false;
 	}
+	// An enum, by its name: DefaultLandMovementMode=MOVE_Flying.
+	if (Property && (Property->IsA<FEnumProperty>() ||
+		(Property->IsA<FByteProperty>() && CastField<FByteProperty>(Property)->Enum)))
+	{
+		return Property->ImportText_Direct(*Value, Property->ContainerPtrToValuePtr<void>(Movement), Movement,
+			PPF_None) != nullptr;
+	}
 	if (!ParseNumber(Value, V))
 	{
 		return false;

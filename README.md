@@ -174,6 +174,10 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   `UnbindEvent`, `UnbindAllEvents`, `CallDispatcher`), interfaces (`implements Interactable`,
   `DoesImplementInterface`, and `Message(actor, "Interact", ...)`, which, like an interface message, does
   nothing when the actor has no such function), and `Cast(actor, "Class")`, which gives the actor or None.
+- flying (`MOVE_Flying`): a character spawned with `DefaultLandMovementMode=MOVE_Flying`, or switched
+  with `SetMovementMode(pawn, "Flying")` (`"Walking"` falls and lands), moves in 3D by its input
+  (`walk=x,y,z`, `input <Pawn> walk=x,y,z`), with `MaxFlySpeed` and `BrakingDecelerationFlying`, no gravity,
+  sliding along what it hits; checked against UE 5.8.4 (`fly_basics.ues`, within 0.42 cm).
 
 ## What exists
 

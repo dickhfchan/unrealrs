@@ -2839,6 +2839,64 @@ pub fn call_builtin(
         }
         // IsInputKeyDown(PlayerController, Key): Key an EKeys name (W, R,
         // SpaceBar, LeftMouseButton, ...).
+        // SetMovementMode(character, "Flying" | "Walking" | "Falling"):
+        // walking, it falls first and lands where there is a floor.
+        "setmovementmode" => {
+            let id = actor(world, 0)?;
+            let mode = arg(&a, 1, name)?.string()?.to_ascii_lowercase();
+            let mode = mode.trim_start_matches("move_").to_string();
+            let mut movement = world
+                .component_mut::<CharacterMovementComponent>(id)
+                .map(std::mem::take)
+                .ok_or_else(|| {
+                    format!(
+                        "SetMovementMode: {} is not a character",
+                        world.actor_name(id)
+                    )
+                })?;
+            let result = match mode.as_str() {
+                "flying" => {
+                    movement.set_flying(id, world, true);
+                    Ok(())
+                }
+                "walking" | "falling" => {
+                    movement.set_flying(id, world, false);
+                    movement.falling = true;
+                    Ok(())
+                }
+                other => Err(format!(
+                    "SetMovementMode: '{other}' is not Flying, Walking or Falling"
+                )),
+            };
+            if let Some(slot) = world.component_mut::<CharacterMovementComponent>(id) {
+                *slot = movement;
+            }
+            result?;
+            BpValue::None
+        }
+        "getmovementmode" => {
+            let id = actor(world, 0)?;
+            let m = world
+                .component::<CharacterMovementComponent>(id)
+                .ok_or_else(|| {
+                    format!(
+                        "GetMovementMode: {} is not a character",
+                        world.actor_name(id)
+                    )
+                })?;
+            BpValue::Str(
+                if m.flying {
+                    "Flying"
+                } else if m.swimming {
+                    "Swimming"
+                } else if m.falling {
+                    "Falling"
+                } else {
+                    "Walking"
+                }
+                .into(),
+            )
+        }
         "enableinput" | "disableinput" => {
             // EnableInput(target, PlayerController) / DisableInput.
             let target = actor(world, 0)?;

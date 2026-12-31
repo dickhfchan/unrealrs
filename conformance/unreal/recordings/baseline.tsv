@@ -44,6 +44,7 @@ probe/floor_band_top	0.2500	0
 probe/floor_band_walk	0.0000	0
 probe/floor_band	0.0000	0
 probe/floor_reach	0.0000	0
+probe/fly_basics	0.4193	0
 probe/framework_auto	0	0
 probe/framework_match	0	0
 probe/gameplay_tags	0	0

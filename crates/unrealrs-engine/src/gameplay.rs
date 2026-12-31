@@ -903,6 +903,16 @@ pub struct CharacterMovementComponent {
     /// Whether its last swimming move slid along something it was blocked by
     /// (see `swim`).
     swim_against_wall: bool,
+    /// Flying (`MOVE_Flying`): it moves in 3D by its input, with no gravity.
+    /// Takes precedence over `swimming` and `falling`.
+    pub flying: bool,
+    /// The mode it starts in (`DefaultLandMovementMode`): `MOVE_Walking`,
+    /// or `MOVE_Flying` to start flying.
+    pub default_land_movement_mode: String,
+    /// The top flying speed, cm/s (`MaxFlySpeed`).
+    pub max_fly_speed: f64,
+    /// cm/s² of braking while flying without input (`BrakingDecelerationFlying`).
+    pub braking_deceleration_flying: f64,
     /// The top swimming speed, cm/s (`MaxSwimSpeed`).
     pub max_swim_speed: f64,
     /// How much of gravity water cancels, fully immersed: 1 floats where it
@@ -1038,6 +1048,10 @@ impl Default for CharacterMovementComponent {
             falling: true,
             swimming: false,
             swim_against_wall: false,
+            flying: false,
+            default_land_movement_mode: "MOVE_Walking".into(),
+            max_fly_speed: 600.0,
+            braking_deceleration_flying: 0.0,
             max_swim_speed: 300.0,
             buoyancy: 1.0,
             braking_deceleration_swimming: 0.0,
@@ -2537,6 +2551,63 @@ impl CharacterMovementComponent {
         world.log(format!("StartSwimming {}", world.actor_name(owner)));
     }
 
+    /// `SetMovementMode(MOVE_Flying)`, or back to falling (`flying` false),
+    /// from which it lands as a falling character does.
+    pub fn set_flying(&mut self, owner: ActorId, world: &mut World, flying: bool) {
+        if self.flying == flying {
+            return;
+        }
+        self.flying = flying;
+        if flying {
+            self.swimming = false;
+            self.falling = false;
+            self.leave_base(owner, world);
+            self.base = None;
+        } else {
+            self.falling = true;
+        }
+    }
+
+    /// One frame of flying: the velocity follows the input in 3D as a
+    /// swimmer's does, with the friction of the volume it is in (half its
+    /// fluid friction), `MaxFlySpeed` and `BrakingDecelerationFlying`, and no
+    /// gravity; blocked, it slides along what it hit and does not step up.
+    /// Its velocity is then the move it made. It stays flying on the ground,
+    /// hitting it each frame it presses on it (UE 5.8.4, `fly_basics.ues`:
+    /// 2048 cm/s² with friction 0.15 to 600 cm/s; `T`, flying into a 40 cm
+    /// step, stops at it).
+    fn fly(&mut self, owner: ActorId, world: &mut World, dt: f64) {
+        let friction = 0.5 * PhysicsVolume::DEFAULT.fluid_friction;
+        let mut input = self.walk_input;
+        if input.size() > 1.0 {
+            input = input / input.size();
+        }
+        let how = Lateral {
+            friction,
+            braking_friction: self.braking_friction(friction),
+            braking: self.braking_deceleration_flying,
+            acceleration: self.max_acceleration,
+        };
+        let velocity = Self::next_velocity(
+            self.velocity,
+            input,
+            self.max_fly_speed,
+            &how,
+            self.braking_sub_step_time,
+            true,
+            dt,
+        );
+        let before = world.location(owner);
+        self.swim_move(owner, world, velocity * dt, false, false);
+        if !world.is_valid(owner) {
+            return;
+        }
+        self.velocity = velocity;
+        if dt > 0.0 {
+            self.velocity = (world.location(owner) - before) / dt;
+        }
+    }
+
     /// A frame of swimming, as UE 5.8.4 does it (`swim_*.ues`), for a
     /// character immersed `d` (`immersion`) in a volume of fluid friction `F`:
     ///
@@ -2629,7 +2700,7 @@ impl CharacterMovementComponent {
         // Swimming up (input up beyond the cut above) and rising, it slides up
         // a wall rather than stepping (see `swim_move`).
         let swimming_up = input.z * self.max_acceleration > Self::SURFACE_ACCELERATION_Z;
-        let (slid, step) = self.swim_move(owner, world, velocity * dt, swimming_up);
+        let (slid, step) = self.swim_move(owner, world, velocity * dt, swimming_up, true);
         self.swim_against_wall = slid;
         if !world.is_valid(owner) {
             return;
@@ -2671,6 +2742,7 @@ impl CharacterMovementComponent {
         world: &mut World,
         delta: Vector,
         swimming_up: bool,
+        can_step: bool,
     ) -> (bool, Option<f64>) {
         let mut remaining = delta;
         let mut slid = false;
@@ -2687,6 +2759,7 @@ impl CharacterMovementComponent {
             }
             let left = remaining * (1.0 - hit.time);
             if attempt == 0
+                && can_step
                 && (hit.walk_normal().z < Self::WALKABLE_FLOOR_Z || world.hit_on_edge(&hit))
                 && !(swimming_up && remaining.z > 0.0)
             {
@@ -2815,12 +2888,13 @@ impl CharacterMovementComponent {
         // Based movement comes first, except on the frame the character jumps
         // off (UE 5.8.4, `moving_base2.ues` `JumpX`: it moves only by the
         // platform's velocity, taken along, that frame).
-        let jumping = self.jump_pressed && !self.falling && !self.swimming;
-        let mut carried = if (!self.falling || !self.started) && !jumping && !self.swimming {
-            self.follow_base(owner, world, dt)
-        } else {
-            (Vector::ZERO, Vector::ZERO)
-        };
+        let jumping = self.jump_pressed && !self.falling && !self.swimming && !self.flying;
+        let mut carried =
+            if (!self.falling || !self.started) && !jumping && !self.swimming && !self.flying {
+                self.follow_base(owner, world, dt)
+            } else {
+                (Vector::ZERO, Vector::ZERO)
+            };
         if let Some(carry) = self.physics_carry.take() {
             if carried == (Vector::ZERO, Vector::ZERO) {
                 carried = carry;
@@ -2828,6 +2902,14 @@ impl CharacterMovementComponent {
         }
         if !self.started {
             self.started = true;
+            // `DefaultLandMovementMode=MOVE_Flying`: it starts flying where it
+            // is (UE 5.8.4, `fly_basics.ues`).
+            if self
+                .default_land_movement_mode
+                .eq_ignore_ascii_case("MOVE_Flying")
+            {
+                self.set_flying(owner, world, true);
+            }
             // A character that starts in water swims from the first frame,
             // even standing on the bottom (UE 5.8.4, `swim_*.ues`).
             if Self::water_at(owner, world).is_some() {
@@ -2849,7 +2931,7 @@ impl CharacterMovementComponent {
         self.update_crouch(owner, world);
         // Jumping takes off from the ground only: a swimmer ignores it (UE
         // 5.8.4, `swim_basics.ues` `Jump`).
-        if self.jump_pressed && !self.falling && !self.swimming {
+        if self.jump_pressed && !self.falling && !self.swimming && !self.flying {
             // Take off with the ground velocity it has, and the base's.
             self.leave_base(owner, world);
             self.velocity.z = self.jump_z_velocity;
@@ -2861,7 +2943,10 @@ impl CharacterMovementComponent {
         if self.orient_rotation_to_movement {
             self.orient_to_movement(owner, world, dt);
         }
-        if self.swimming {
+        if self.flying {
+            self.requested_velocity = None;
+            self.fly(owner, world, dt);
+        } else if self.swimming {
             // Path following asks for walking moves only.
             self.requested_velocity = None;
             self.swim(owner, world, dt);
@@ -2983,7 +3068,7 @@ impl Component for CharacterMovementComponent {
     /// box sliding to a stop it keeps its place on the box every frame,
     /// from the first).
     fn after_physics(&mut self, owner: ActorId, world: &mut World, dt: f64) {
-        if self.falling || self.swimming || !world.is_valid(owner) {
+        if self.falling || self.swimming || self.flying || !world.is_valid(owner) {
             return;
         }
         let simulated = self.base.is_some_and(|(base, _)| {
@@ -3045,6 +3130,10 @@ impl Component for CharacterMovementComponent {
         "StandingDownwardForceScale" => physics.standing_downward_force_scale,
         "Mass" => physics.mass,
         "bSwimming" => swimming,
+        "bFlying" => flying,
+        "DefaultLandMovementMode" => default_land_movement_mode,
+        "MaxFlySpeed" => max_fly_speed,
+        "BrakingDecelerationFlying" => braking_deceleration_flying,
         "MaxSwimSpeed" => max_swim_speed,
         "Buoyancy" => buoyancy,
         "BrakingDecelerationSwimming" => braking_deceleration_swimming,

@@ -71,6 +71,8 @@ One command per line; # starts a comment.
                            TraceStart, TraceEnd; traces ignore self and ignore (an actor or
                            an array); SphereOverlapActors(center, radius[, class[, ignore]])
                            EnableInput(a, pc) DisableInput(a, pc)
+                           SetMovementMode(pawn, \"Flying\" | \"Walking\" | \"Falling\")
+                           GetMovementMode(pawn)
                          wiring: BindEvent(source, \"OnX\", [target,] \"Function\")
                            UnbindEvent(same) UnbindAllEvents(source, \"OnX\")
                            CallDispatcher(\"OnX\", args...) (runs every bound function, in
