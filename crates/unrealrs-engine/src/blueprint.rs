@@ -397,6 +397,12 @@ impl ScriptClass {
                     let (body, next) = parse_block(&lines, at, &["end"])
                         .map_err(|e| format!("class {name}, {word} {routine_name}: {e}"))?;
                     at = next + 1;
+                    // Latent nodes are allowed only in events, and not in a
+                    // loop, which would not wait for them (Unreal's Blueprint
+                    // compiler refuses Delay in a function).
+                    if let Some(why) = misplaced_delay(&body, word == "event", false) {
+                        return Err(format!("class {name}, {word} {routine_name}: {why}"));
+                    }
                     let routine = Routine {
                         name: routine_name,
                         event: word == "event",
@@ -510,7 +516,36 @@ enum Stmt {
     Return(Option<Expr>),
     Break,
     Continue,
+    /// `Delay(seconds)` or, `retrigger`, `RetriggerableDelay(seconds)`: a
+    /// latent node, numbered so a second call while it counts down is known.
+    Delay {
+        node: usize,
+        seconds: Expr,
+        retrigger: bool,
+    },
 }
+
+/// Why a `Delay` in `body` is not allowed, if one is: in a function, or in
+/// a loop.
+fn misplaced_delay(body: &[Stmt], event: bool, in_loop: bool) -> Option<&'static str> {
+    body.iter().find_map(|stmt| match stmt {
+        Stmt::Delay { .. } if !event => Some("Delay is a latent node, allowed only in events"),
+        Stmt::Delay { .. } if in_loop => Some(
+            "Delay inside a loop: a loop does not wait for it (as in Unreal); use a timer, \
+             or a Delay at the end of an event that calls itself",
+        ),
+        Stmt::If(arms, otherwise) => arms
+            .iter()
+            .map(|(_, b)| b)
+            .chain(std::iter::once(otherwise))
+            .find_map(|b| misplaced_delay(b, event, in_loop)),
+        Stmt::While(_, b) | Stmt::For(_, _, b) => misplaced_delay(b, event, true),
+        _ => None,
+    })
+}
+
+/// Numbers each latent node as it is parsed.
+static LATENT_NODES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Statements from `lines[at..]` up to one whose first word is in `until`:
 /// the statements and that line's index.
@@ -646,6 +681,19 @@ fn parse_assign_or_expr(line: &str) -> Result<Stmt, String> {
     }
     let expr = Parser::new(&tokens).all()?;
     match expr {
+        Expr::Call(name, mut args)
+            if name.eq_ignore_ascii_case("delay")
+                || name.eq_ignore_ascii_case("retriggerabledelay") =>
+        {
+            if args.len() != 1 {
+                return Err(format!("{name} takes one argument, the seconds"));
+            }
+            Ok(Stmt::Delay {
+                node: LATENT_NODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                seconds: args.remove(0),
+                retrigger: name.eq_ignore_ascii_case("retriggerabledelay"),
+            })
+        }
         Expr::Call(..) | Expr::Method(..) => Ok(Stmt::Expr(expr)),
         _ => Err("a statement must be a call, an assignment or a keyword".into()),
     }
@@ -1173,6 +1221,28 @@ pub struct ScriptBehavior {
     native: Box<dyn Behavior>,
     /// The last finished AI move a `MoveCompleted` event was raised for.
     move_seen: Option<u64>,
+    /// Events waiting in a `Delay`, in the order they began waiting.
+    latent: Vec<Latent>,
+}
+
+/// An event paused by a `Delay`: where and with which locals it goes on.
+#[derive(Clone, Debug)]
+struct Latent {
+    node: usize,
+    routine: String,
+    /// Seconds left.
+    remaining: f64,
+    scopes: Vec<Vec<(String, BpValue)>>,
+    resume: Resume,
+}
+
+/// Where a paused event goes on: through the `if` arms it was inside
+/// (statement index, arm index; the arm past the last is `else`), then at a
+/// statement index in the innermost block.
+#[derive(Clone, Debug, Default)]
+struct Resume {
+    arms: Vec<(usize, usize)>,
+    at: usize,
 }
 
 impl ScriptBehavior {
@@ -1183,6 +1253,7 @@ impl ScriptBehavior {
             vars,
             native,
             move_seen: None,
+            latent: Vec::new(),
         }
     }
 
@@ -1252,11 +1323,66 @@ impl ScriptBehavior {
             vars: &mut self.vars,
             scopes: vec![scope],
             steps: 0,
+            latent: &mut self.latent,
+            routine: &routine.name,
         };
-        match exec.block(&routine.body)? {
+        let flow = exec.block(&routine.body)?;
+        Self::finish(routine, flow)
+    }
+
+    fn finish(routine: &Routine, flow: Flow) -> Result<BpValue, String> {
+        match flow {
             Flow::Return(v) => Ok(v),
             Flow::Normal => Ok(BpValue::None),
             Flow::Break | Flow::Continue => Err("break or continue outside a loop".into()),
+            Flow::Suspend if !routine.event => Err(format!(
+                "Delay in function {}: latent nodes are only allowed in events",
+                routine.name
+            )),
+            Flow::Suspend => Ok(BpValue::None),
+        }
+    }
+
+    /// Counts down the events waiting in a `Delay` and runs on those whose
+    /// time is up, in the order they began waiting. A `Delay` waits at least
+    /// one frame, as `Delay(0)` does in Unreal.
+    fn tick_latent(&mut self, me: ActorId, world: &mut World, dt: f64) {
+        for l in &mut self.latent {
+            l.remaining -= dt;
+        }
+        let mut due = Vec::new();
+        self.latent.retain(|l| {
+            if l.remaining <= 1e-9 {
+                due.push(l.clone());
+                false
+            } else {
+                true
+            }
+        });
+        let class = self.class.clone();
+        for l in due {
+            if !world.is_valid(me) {
+                return;
+            }
+            let Some(routine) = class.routine(&l.routine) else {
+                continue;
+            };
+            let mut exec = Exec {
+                world,
+                me,
+                class: &class,
+                vars: &mut self.vars,
+                scopes: l.scopes,
+                steps: 0,
+                latent: &mut self.latent,
+                routine: &routine.name,
+            };
+            let result = exec
+                .resume(&routine.body, &l.resume.arms, l.resume.at)
+                .and_then(|flow| Self::finish(routine, flow));
+            if let Err(e) = result {
+                world.log(format!("ScriptError {}.{}: {e}", class.name, routine.name));
+            }
         }
     }
 }
@@ -1266,6 +1392,9 @@ enum Flow {
     Return(BpValue),
     Break,
     Continue,
+    /// A `Delay` paused the event (the last of `Exec::latent`, whose `if`
+    /// arms are filled in as the flow returns through them).
+    Suspend,
 }
 
 struct Exec<'a> {
@@ -1276,9 +1405,16 @@ struct Exec<'a> {
     /// Locals, innermost last.
     scopes: Vec<Vec<(String, BpValue)>>,
     steps: u64,
+    /// The actor's paused events, where a `Delay` adds one.
+    latent: &'a mut Vec<Latent>,
+    /// The routine running.
+    routine: &'a str,
 }
 
 impl Exec<'_> {
+    const LOOP_DELAY: &'static str = "Delay inside a loop: a loop does not wait for it (as in \
+         Unreal); use a timer, or Delay at the end of an event that calls itself";
+
     fn step(&mut self) -> Result<(), String> {
         self.steps += 1;
         if self.steps > STEP_LIMIT {
@@ -1295,7 +1431,59 @@ impl Exec<'_> {
     }
 
     fn statements(&mut self, body: &[Stmt]) -> Result<Flow, String> {
-        for stmt in body {
+        self.statements_from(body, 0)
+    }
+
+    /// Goes on with a paused event: into the `if` arms `arms` names, each
+    /// with its block's locals already in `scopes`, at statement `at` of the
+    /// innermost; then the statements after each `if`, outward. The
+    /// outermost block's own scope is popped at the end, as `block` would.
+    fn resume(
+        &mut self,
+        body: &[Stmt],
+        arms: &[(usize, usize)],
+        at: usize,
+    ) -> Result<Flow, String> {
+        let flow = self.resume_in(body, arms, at);
+        self.scopes.pop();
+        flow
+    }
+
+    fn resume_in(
+        &mut self,
+        body: &[Stmt],
+        arms: &[(usize, usize)],
+        at: usize,
+    ) -> Result<Flow, String> {
+        let Some(&(index, arm)) = arms.first() else {
+            return self.statements_from(body, at);
+        };
+        let Some(Stmt::If(cases, otherwise)) = body.get(index) else {
+            return Err("the script changed while an event waited in a Delay".into());
+        };
+        let inner = cases
+            .get(arm)
+            .map_or(otherwise.as_slice(), |c| c.1.as_slice());
+        let flow = self.resume_in(inner, &arms[1..], at);
+        self.scopes.pop();
+        match flow? {
+            Flow::Normal => self.statements_from(body, index + 1),
+            Flow::Suspend => Ok(self.suspended_in(index, arm)),
+            other => Ok(other),
+        }
+    }
+
+    /// A `Delay` paused the event inside arm `arm` of the `if` at statement
+    /// `index`: the paused event goes back in there.
+    fn suspended_in(&mut self, index: usize, arm: usize) -> Flow {
+        if let Some(l) = self.latent.last_mut() {
+            l.resume.arms.insert(0, (index, arm));
+        }
+        Flow::Suspend
+    }
+
+    fn statements_from(&mut self, body: &[Stmt], start: usize) -> Result<Flow, String> {
+        for (index, stmt) in body.iter().enumerate().skip(start) {
             self.step()?;
             match stmt {
                 Stmt::Let(name, e) => {
@@ -1319,17 +1507,53 @@ impl Exec<'_> {
                     self.eval(e)?;
                 }
                 Stmt::If(arms, otherwise) => {
-                    let mut taken = None;
-                    for (cond, body) in arms {
+                    let mut taken = arms.len();
+                    for (i, (cond, _)) in arms.iter().enumerate() {
                         if self.eval(cond)?.truthy()? {
-                            taken = Some(body);
+                            taken = i;
                             break;
                         }
                     }
-                    let flow = self.block(taken.map_or(otherwise.as_slice(), |b| b.as_slice()))?;
-                    if !matches!(flow, Flow::Normal) {
-                        return Ok(flow);
+                    let body = arms
+                        .get(taken)
+                        .map_or(otherwise.as_slice(), |a| a.1.as_slice());
+                    match self.block(body)? {
+                        Flow::Normal => {}
+                        Flow::Suspend => return Ok(self.suspended_in(index, taken)),
+                        flow => return Ok(flow),
                     }
+                }
+                Stmt::Delay {
+                    node,
+                    seconds,
+                    retrigger,
+                } => {
+                    let seconds = self.eval(seconds)?.number()?;
+                    let waiting = self.latent.iter().position(|l| l.node == *node);
+                    match waiting {
+                        // Delay: called again while it counts down, it is
+                        // ignored, and this run of the event stops there.
+                        Some(_) if !retrigger => return Ok(Flow::Return(BpValue::None)),
+                        // RetriggerableDelay: the count starts again, and the
+                        // event goes on from this run when it ends.
+                        Some(i) => {
+                            self.latent.remove(i);
+                        }
+                        None => {}
+                    }
+                    // The block scopes the event is inside are kept, with
+                    // the locals as they are now; `resume` pops them.
+                    self.latent.push(Latent {
+                        node: *node,
+                        routine: self.routine.to_string(),
+                        remaining: seconds,
+                        scopes: self.scopes.clone(),
+                        resume: Resume {
+                            arms: Vec::new(),
+                            at: index + 1,
+                        },
+                    });
+                    return Ok(Flow::Suspend);
                 }
                 Stmt::While(cond, body) => {
                     while self.eval(cond)?.truthy()? {
@@ -1337,6 +1561,7 @@ impl Exec<'_> {
                         match self.block(body)? {
                             Flow::Break => break,
                             Flow::Return(v) => return Ok(Flow::Return(v)),
+                            Flow::Suspend => return Err(Self::LOOP_DELAY.into()),
                             Flow::Normal | Flow::Continue => {}
                         }
                     }
@@ -1359,6 +1584,7 @@ impl Exec<'_> {
                         match flow? {
                             Flow::Break => break,
                             Flow::Return(v) => return Ok(Flow::Return(v)),
+                            Flow::Suspend => return Err(Self::LOOP_DELAY.into()),
                             Flow::Normal | Flow::Continue => {}
                         }
                     }
@@ -1728,6 +1954,7 @@ impl Behavior for ScriptBehavior {
     }
     fn tick(&mut self, me: ActorId, world: &mut World, dt: f64) {
         self.native.tick(me, world, dt);
+        self.tick_latent(me, world, dt);
         // `MoveCompleted(Result)`: an AI move ended (the AI MoveTo node's
         // OnSuccess / OnFail, `OnMoveCompleted` of its controller).
         if let Some((n, result)) = crate::ai::last_move(world, me) {

@@ -454,3 +454,72 @@ run 1",
     assert!(has("near [Trigger]"), "{log:?}");
     assert!(has("walls [W]"), "{log:?}");
 }
+
+#[test]
+fn delay_pauses_an_event_with_its_locals_and_retriggerable_delay_restarts() {
+    let (s, log) = session_log(
+        "class Door : Actor
+  var Ticks = 0
+  event BeginPlay
+    let who = \"door\"
+    Delay(0.5)
+    PrintString(\"half \" + who)
+    if true
+      let inner = 7
+      Delay(0.25)
+      PrintString(\"inner \" + ToString(inner) + \" \" + who)
+    end
+    PrintString(\"after if\")
+  end
+  event Tick(dt)
+    Delay(0.2)
+    Ticks += 1
+  end
+  event Knock
+    RetriggerableDelay(0.3)
+    PrintString(\"settled\")
+  end
+end
+class Driver : Info
+  var Frame = 0
+  event Tick(dt)
+    Frame += 1
+    if Frame == 3 or Frame == 9 or Frame == 21
+      GetActorOfClass(\"Door\").Knock()
+    end
+  end
+end
+spawn Door D
+spawn Driver Dr
+run 62",
+    );
+    let at = |text: &str| {
+        log.iter()
+            .find(|l| l.ends_with(text))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|f| f.trim_end_matches(']').parse::<u32>().ok())
+            .unwrap_or_else(|| panic!("no '{text}' in {log:?}"))
+    };
+    assert_eq!(at("half door"), 30);
+    assert_eq!(at("inner 7 door"), 45);
+    assert_eq!(at("after if"), 45);
+    // Knocked at 3, 9 and 21: it settles 0.3 s after the last.
+    assert_eq!(at("settled"), 39);
+    assert_eq!(log.iter().filter(|l| l.ends_with("settled")).count(), 1);
+    // A Delay called again while it counts down is ignored: Tick goes on
+    // once every 0.2 s.
+    assert_eq!(var(&s, "D", "Ticks"), BpValue::Int(5));
+}
+
+#[test]
+fn delay_is_refused_in_functions_and_loops() {
+    for body in [
+        "function F()\n    Delay(1)\n  end",
+        "event BeginPlay\n    for i in [1, 2]\n      Delay(1)\n    end\n  end",
+    ] {
+        let mut s = Session::new(World::new);
+        let (_, error) = s.run_script(&format!("class C : Actor\n  {body}\nend"));
+        let error = error.expect("refused");
+        assert!(error.contains("Delay"), "{error}");
+    }
+}

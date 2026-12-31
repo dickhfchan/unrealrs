@@ -38,9 +38,13 @@ One command per line; # starts a comment.
                          ... end (input events reach the player's pawn and controller,
                          and an actor after EnableInput(self, GetPlayerController(0)):
                          InputKey per key Pressed or Released, InputAction per Enhanced
-                         Input event Started, Triggered, Ongoing, Canceled, Completed), function <Name>(<params>) ... end; statements let,
-                         =, +=, if/elif/else/end, while, for x in, return, break,
-                         continue; expressions: numbers (1 int, 1.0 float), \"text\",
+                         Input event Started, Triggered, Ongoing, Canceled, Completed),
+                         function <Name>(<params>) ... end; statements let, =, +=,
+                         if/elif/else/end, while, for x in, return, break, continue,
+                         Delay(seconds) and RetriggerableDelay(seconds) (in events only,
+                         not in loops: the event waits there with its locals; a Delay
+                         called again while it counts down is ignored, a
+                         RetriggerableDelay starts its count again); expressions: numbers (1 int, 1.0 float), \"text\",
                          true, false, None, self, [a, b], + - * / %, == != < <= > >=,
                          and, or, not, v.X / r.Yaw / actor.Var, a[i]; my functions
                          as Name(...), another actor's as actor.Name(...)

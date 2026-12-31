@@ -164,6 +164,12 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   `FHitResult`'s field names (`hit.ImpactPoint`, `hit.HitActor`, `hit.Normal`, ...). Like the nodes'
   default `bIgnoreSelf`, they ignore the calling actor. The queries beneath them are the ones checked
   against UE 5.8.4; the nodes' multi-trace ordering follows Unreal's documentation and is not recorded.
+- latent `Delay(seconds)` and `RetriggerableDelay(seconds)` in events: the event waits there, with its
+  locals, inside `if` arms too, and goes on when the time is up (at least a frame later). As in Unreal, a
+  `Delay` reached again while it counts down is ignored, so `Tick` with a `Delay` runs once per period, and
+  a `RetriggerableDelay` starts its count again. Like Unreal's Blueprint compiler, unrealrs refuses a
+  `Delay` in a function, and also refuses one in a loop, which would not wait for it. Where in the frame
+  a delay ends is not recorded: it ends in the actor's tick, before its `Tick` event.
 
 ## What exists
 
