@@ -333,6 +333,16 @@ struct Timer {
     skip_once: bool,
 }
 
+/// A function bound to a script actor's event dispatcher (`BindEvent`).
+#[derive(Clone, Debug)]
+pub(crate) struct DispatchBinding {
+    pub source: ActorId,
+    /// The dispatcher's name, lower case.
+    pub dispatcher: String,
+    pub target: ActorId,
+    pub function: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct WorldSettings {
     /// cm/s², Unreal's default is -980.
@@ -430,6 +440,8 @@ pub struct World {
     /// Script timers set by function name (`SetTimerByFunctionName`): the
     /// actor, the function (lower case) and the timer.
     pub(crate) named_timers: Vec<(ActorId, String, TimerHandle)>,
+    /// Script event dispatcher bindings (`BindEvent`), in the order bound.
+    pub(crate) dispatch_bindings: Vec<DispatchBinding>,
     /// Replication state: roles, owners and settings (see `crate::net`).
     pub(crate) net: crate::net::WorldNet,
 }
@@ -471,6 +483,7 @@ impl World {
             spawn_count: 0,
             mid_frame_spawns: 0,
             named_timers: Vec::new(),
+            dispatch_bindings: Vec::new(),
             net: crate::net::WorldNet::default(),
         };
         gameplay::register_builtins(&mut world);

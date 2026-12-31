@@ -523,3 +523,90 @@ fn delay_is_refused_in_functions_and_loops() {
         assert!(error.contains("Delay"), "{error}");
     }
 }
+
+#[test]
+fn dispatchers_interfaces_and_cast_wire_actors_together() {
+    let (_, log) = session_log(
+        "class Lever : Actor
+  dispatcher OnPulled(Who)
+  implements Interactable
+  function Interact(By)
+    PrintString(\"lever pulled by \" + ToString(By))
+    CallDispatcher(\"OnPulled\", By)
+  end
+end
+class Door : Actor
+  event BeginPlay
+    BindEvent(GetActorOfClass(\"Lever\"), \"OnPulled\", \"Open\")
+    BindEvent(GetActorOfClass(\"Lever\"), \"OnPulled\", \"Open\")
+  end
+  function Open(Who)
+    PrintString(ToString(self) + \" opens for \" + ToString(Who))
+  end
+end
+class Lamp : Actor
+  event BeginPlay
+    BindEvent(GetActorOfClass(\"Lever\"), \"OnPulled\", self, \"Light\")
+  end
+  function Light(Who)
+    PrintString(\"lamp on\")
+    UnbindEvent(GetActorOfClass(\"Lever\"), \"OnPulled\", \"Light\")
+  end
+end
+class Hero : Actor
+  event BeginPlay
+    for a in [GetActorOfClass(\"Lever\"), GetActorOfClass(\"Door\")]
+      PrintString(ToString(a) + \" interactable \" + ToString(DoesImplementInterface(a, \"Interactable\")) + \" cast \" + ToString(Cast(a, \"Door\")))
+      Message(a, \"Interact\", self)
+    end
+    Delay(0.1)
+    Message(GetActorOfClass(\"Lever\"), \"Interact\", self)
+  end
+end
+spawn Lever L
+spawn Door D1
+spawn Door D2
+spawn Lamp Lp
+spawn Hero H
+run 10",
+    );
+    let lines: Vec<&str> = log
+        .iter()
+        .filter_map(|l| l.split_once("] ").map(|(_, m)| m))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "L interactable true cast None",
+            "lever pulled by H",
+            // Bound twice, D1 and D2 each run once, in the order bound; the
+            // lamp unbinds itself the first time.
+            "D1 opens for H",
+            "D2 opens for H",
+            "lamp on",
+            // A door does not implement Interact: the message does nothing.
+            "D1 interactable false cast D1",
+            "lever pulled by H",
+            "D1 opens for H",
+            "D2 opens for H",
+        ],
+        "{log:?}"
+    );
+}
+
+#[test]
+fn a_dispatcher_must_be_declared() {
+    let (_, log) = session_log(
+        "class A : Actor
+  event BeginPlay
+    CallDispatcher(\"OnMissing\")
+  end
+end
+spawn A A1
+run 1",
+    );
+    assert!(
+        log.iter().any(|l| l.contains("no dispatcher 'OnMissing'")),
+        "{log:?}"
+    );
+}

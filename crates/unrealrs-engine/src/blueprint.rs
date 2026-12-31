@@ -305,6 +305,10 @@ pub struct ScriptClass {
     vars: Vec<(String, BpValue)>,
     /// Events and functions by name; a class's own replace its parent's.
     routines: Vec<Routine>,
+    /// Event dispatchers declared (`dispatcher OnOpened(Who)`), the parent's first.
+    dispatchers: Vec<String>,
+    /// Interfaces it implements (`implements Interactable`), the parent's first.
+    interfaces: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -348,6 +352,8 @@ impl ScriptClass {
                 defaults: Vec::new(),
                 vars: Vec::new(),
                 routines: Vec::new(),
+                dispatchers: Vec::new(),
+                interfaces: Vec::new(),
             },
         };
         let lines: Vec<(usize, String)> = lines
@@ -391,6 +397,24 @@ impl ScriptClass {
                     }
                     at += 1;
                 }
+                "dispatcher" => {
+                    let (dispatcher, _) = parse_signature(rest).map_err(fail)?;
+                    if !class.dispatchers.iter().any(|d| d.eq_ignore_ascii_case(&dispatcher)) {
+                        class.dispatchers.push(dispatcher);
+                    }
+                    at += 1;
+                }
+                "implements" => {
+                    for interface in rest.split([',', ' ']).filter(|w| !w.is_empty()) {
+                        if !is_ident(interface) {
+                            return Err(fail(format!("bad interface name '{interface}'")));
+                        }
+                        if !class.interfaces.iter().any(|i| i.eq_ignore_ascii_case(interface)) {
+                            class.interfaces.push(interface.to_string());
+                        }
+                    }
+                    at += 1;
+                }
                 "event" | "function" => {
                     let (routine_name, params) = parse_signature(rest).map_err(fail)?;
                     at += 1;
@@ -416,7 +440,7 @@ impl ScriptClass {
                 }
                 _ => {
                     return Err(fail(format!(
-                        "expected defaults, var, event or function, got '{word}'"
+                        "expected defaults, var, dispatcher, implements, event or function, got '{word}'"
                     )))
                 }
             }
@@ -1412,6 +1436,178 @@ struct Exec<'a> {
 }
 
 impl Exec<'_> {
+    /// `f` of the script class of `id`: this actor's own, or another's.
+    fn with_class<R>(&self, id: ActorId, f: impl Fn(&ScriptClass) -> R) -> Option<R> {
+        if id == self.me {
+            return Some(f(self.class));
+        }
+        self.world
+            .behavior::<ScriptBehavior>(id)
+            .map(|b| f(b.class()))
+    }
+
+    /// Calls `function` on `id`, this actor or another.
+    fn call_actor(
+        &mut self,
+        id: ActorId,
+        function: &str,
+        args: Vec<BpValue>,
+    ) -> Result<BpValue, String> {
+        if id == self.me {
+            let class = self.class;
+            let routine = class
+                .routine(function)
+                .ok_or_else(|| format!("{} has no function '{function}'", class.name))?;
+            return self.call_own(routine, args);
+        }
+        call_on(self.world, id, function, args)
+    }
+
+    /// The nodes that wire actors together: event dispatchers, interfaces
+    /// and Cast. None if `name` is not one of them.
+    fn wiring(&mut self, name: &str, a: Vec<BpValue>) -> Result<Option<BpValue>, String> {
+        let n = name.to_ascii_lowercase();
+        let actor = |i: usize| actor_arg(self.world, &a, i, name);
+        Ok(Some(match n.as_str() {
+            // BindEvent(source, "OnX", [target,] "Function"): the function
+            // (on this actor, or target) runs when source calls OnX.
+            "bindevent" | "unbindevent" => {
+                let source = actor(0)?;
+                let dispatcher = arg(&a, 1, name)?.string()?.to_string();
+                let (target, function) = match (a.get(2), a.get(3)) {
+                    (Some(BpValue::Actor(t)), Some(f)) => (*t, f.string()?.to_string()),
+                    (Some(f), None) => (self.me, f.string()?.to_string()),
+                    _ => return Err(format!("{name}(source, dispatcher, [target,] function)")),
+                };
+                if let Some(false) = self.with_class(source, |c| {
+                    c.dispatchers
+                        .iter()
+                        .any(|d| d.eq_ignore_ascii_case(&dispatcher))
+                }) {
+                    return Err(format!(
+                        "{}'s class has no dispatcher '{dispatcher}' (declare it with dispatcher {dispatcher}(...))",
+                        self.world.actor_name(source)
+                    ));
+                }
+                let key = dispatcher.to_ascii_lowercase();
+                let same = |b: &crate::world::DispatchBinding| {
+                    b.source == source
+                        && b.dispatcher == key
+                        && b.target == target
+                        && b.function.eq_ignore_ascii_case(&function)
+                };
+                let bindings = &mut self.world.dispatch_bindings;
+                let bound = bindings.iter().any(same);
+                if n == "bindevent" && !bound {
+                    bindings.push(crate::world::DispatchBinding {
+                        source,
+                        dispatcher: key,
+                        target,
+                        function,
+                    });
+                } else if n == "unbindevent" {
+                    bindings.retain(|b| !same(b));
+                }
+                BpValue::None
+            }
+            "unbindallevents" => {
+                let source = actor(0)?;
+                let key = arg(&a, 1, name)?.string()?.to_ascii_lowercase();
+                self.world
+                    .dispatch_bindings
+                    .retain(|b| !(b.source == source && b.dispatcher == key));
+                BpValue::None
+            }
+            // CallDispatcher("OnX", args...) (Blueprint's Call OnX): every
+            // function bound to this actor's OnX, in the order bound.
+            "calldispatcher" | "broadcast" => {
+                let dispatcher = arg(&a, 0, name)?.string()?.to_string();
+                if !self
+                    .class
+                    .dispatchers
+                    .iter()
+                    .any(|d| d.eq_ignore_ascii_case(&dispatcher))
+                {
+                    return Err(format!(
+                        "{} has no dispatcher '{dispatcher}' (declare it with dispatcher {dispatcher}(...))",
+                        self.class.name
+                    ));
+                }
+                let key = dispatcher.to_ascii_lowercase();
+                let me = self.me;
+                // Bindings to destroyed actors go.
+                let world = &mut *self.world;
+                let valid: Vec<bool> = world
+                    .dispatch_bindings
+                    .iter()
+                    .map(|b| world.is_valid(b.source) && world.is_valid(b.target))
+                    .collect();
+                let mut keep = valid.into_iter();
+                world
+                    .dispatch_bindings
+                    .retain(|_| keep.next().unwrap_or(false));
+                let bound: Vec<(ActorId, String)> = self
+                    .world
+                    .dispatch_bindings
+                    .iter()
+                    .filter(|b| b.source == me && b.dispatcher == key)
+                    .map(|b| (b.target, b.function.clone()))
+                    .collect();
+                for (target, function) in bound {
+                    if self.world.is_valid(target) {
+                        self.call_actor(target, &function, a[1..].to_vec())?;
+                    }
+                }
+                BpValue::None
+            }
+            // Cast(actor, "Class"): the actor if it is one, else None.
+            "cast" => match a.first() {
+                Some(BpValue::Actor(id)) if self.world.is_valid(*id) => {
+                    let class = arg(&a, 1, name)?.string()?.to_string();
+                    if self.world.class_of_is_a(*id, &class) {
+                        BpValue::Actor(*id)
+                    } else {
+                        BpValue::None
+                    }
+                }
+                _ => BpValue::None,
+            },
+            "doesimplementinterface" => match a.first() {
+                Some(BpValue::Actor(id)) if self.world.is_valid(*id) => {
+                    let interface = arg(&a, 1, name)?.string()?.to_string();
+                    BpValue::Bool(
+                        self.with_class(*id, |c| {
+                            c.interfaces
+                                .iter()
+                                .any(|i| i.eq_ignore_ascii_case(&interface))
+                        })
+                        .unwrap_or(false),
+                    )
+                }
+                _ => BpValue::Bool(false),
+            },
+            // Message(actor, "Function", args...): an interface message. It
+            // calls the function if the actor's class has it, and otherwise
+            // does nothing and gives None, as Unreal's does.
+            "message" => match a.first() {
+                Some(BpValue::Actor(id)) if self.world.is_valid(*id) => {
+                    let id = *id;
+                    let function = arg(&a, 1, name)?.string()?.to_string();
+                    if self
+                        .with_class(id, |c| c.routine(&function).is_some())
+                        .unwrap_or(false)
+                    {
+                        self.call_actor(id, &function, a[2..].to_vec())?
+                    } else {
+                        BpValue::None
+                    }
+                }
+                _ => BpValue::None,
+            },
+            _ => return Ok(None),
+        }))
+    }
+
     const LOOP_DELAY: &'static str = "Delay inside a loop: a loop does not wait for it (as in \
          Unreal); use a timer, or Delay at the end of an event that calls itself";
 
@@ -1814,6 +2010,9 @@ impl Exec<'_> {
                 let class = self.class;
                 if let Some(routine) = class.routine(name) {
                     return self.call_own(routine, args);
+                }
+                if let Some(v) = self.wiring(name, args.clone())? {
+                    return Ok(v);
                 }
                 call_builtin(self.world, self.me, name, args)?
             }

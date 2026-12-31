@@ -170,6 +170,10 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   a `RetriggerableDelay` starts its count again. Like Unreal's Blueprint compiler, unrealrs refuses a
   `Delay` in a function, and also refuses one in a loop, which would not wait for it. Where in the frame
   a delay ends is not recorded: it ends in the actor's tick, before its `Tick` event.
+- wiring actors together: event dispatchers (`dispatcher OnPulled(Who)` in a class, `BindEvent`,
+  `UnbindEvent`, `UnbindAllEvents`, `CallDispatcher`), interfaces (`implements Interactable`,
+  `DoesImplementInterface`, and `Message(actor, "Interact", ...)`, which, like an interface message, does
+  nothing when the actor has no such function), and `Cast(actor, "Class")`, which gives the actor or None.
 
 ## What exists
 

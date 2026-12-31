@@ -32,6 +32,7 @@ One command per line; # starts a comment.
                              end
                            end
                          lines: defaults <spawn pairs>, var <Name> = <value>,
+                         dispatcher <OnName>(<params>), implements <Interface>[, ...],
                          event <BeginPlay|Tick(dt)|EndPlay(reason)|ActorBeginOverlap(o)|
                          ActorEndOverlap(o)|Hit(o, loc, normal)|AnyDamage(d, by, causer)|
                          InputKey(key, state)|InputAction(action, state, value)>
@@ -70,6 +71,12 @@ One command per line; # starts a comment.
                            TraceStart, TraceEnd; traces ignore self and ignore (an actor or
                            an array); SphereOverlapActors(center, radius[, class[, ignore]])
                            EnableInput(a, pc) DisableInput(a, pc)
+                         wiring: BindEvent(source, \"OnX\", [target,] \"Function\")
+                           UnbindEvent(same) UnbindAllEvents(source, \"OnX\")
+                           CallDispatcher(\"OnX\", args...) (runs every bound function, in
+                           the order bound) Cast(a, \"Class\") (a or None)
+                           DoesImplementInterface(a, \"I\") Message(a, \"Function\", args...)
+                           (an interface message: does nothing if a has no such function)
                            DestroyActor SpawnActor(class, loc[, rot]) SetLifeSpan
                            ActorHasTag AddTag RemoveTag GetObjectName GetClassName
                            IsA(a, class) IsValid ApplyDamage(target, amount[, by, causer])
