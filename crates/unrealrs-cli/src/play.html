@@ -7,6 +7,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #10141a; color: #e6e6e6;
   font: 13px ui-monospace, Menlo, Consolas, monospace; }
 canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+#fx { position: fixed; left: 0; top: 0; pointer-events: none; }
 .panel { background: rgba(8, 10, 14, 0.55); padding: 6px 9px; border-radius: 4px; white-space: pre; }
 /* Nine anchors, each a stack of panels: the HUD, the game's widgets, info, log and help. */
 .stack { position: fixed; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
@@ -37,6 +38,7 @@ canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
 </head>
 <body>
 <canvas id="view"></canvas>
+<canvas id="fx"></canvas>
 <div class="stack" data-a="top-left"><div id="hud" class="panel"></div><div class="w"></div></div>
 <div class="stack" data-a="top"><div class="w"></div></div>
 <div class="stack" data-a="top-right"><div id="info" class="panel">connecting...</div><div class="w"></div></div>
@@ -57,11 +59,14 @@ let g = null, gpu = null, chosen = false;
 const hud = document.getElementById("hud");
 const info = document.getElementById("info");
 const logBox = document.getElementById("log");
+const fxCanvas = document.getElementById("fx"), fxG = fxCanvas.getContext("2d");
 let frame = null, frames = 0, fps = 0, lastFpsTime = performance.now(), dirty = true;
 
 function resize() {
   canvas.width = Math.floor(innerWidth * devicePixelRatio);
   canvas.height = Math.floor(innerHeight * devicePixelRatio);
+  fxCanvas.width = canvas.width;
+  fxCanvas.height = canvas.height;
   dirty = true;
 }
 addEventListener("resize", resize);
@@ -736,6 +741,7 @@ function draw() {
     g.drawImage(buffer, 0, 0, canvas.width, canvas.height);
   }
   const view = frame.view;
+  drawParticles(frame);
   updateWidgets(frame.ui);
   wantsCursor = !!frame.cursor;
   if (wantsCursor && document.pointerLockElement) document.exitPointerLock();
@@ -745,6 +751,38 @@ function draw() {
   info.textContent = `frame ${frame.frame}  t=${frame.time.toFixed(2)} s  ${fps} fps  ${W}x${H} ${gpu ? "webgl" : "software"}\nview ${l}\nrot ${r}  fov ${view.fov}`;
 }
 requestAnimationFrame(draw);
+
+// ---- particles -----------------------------------------------------------
+// Each is a soft round dot, drawn over the world (not hidden behind it),
+// farthest first, with the view's projection.
+function drawParticles(frame) {
+  const W = fxCanvas.width, H = fxCanvas.height;
+  fxG.clearRect(0, 0, W, H);
+  const list = frame.fx || [];
+  if (!list.length) return;
+  const view = frame.view, eye = view.loc;
+  const [fwd, right, up] = axes(view.rot);
+  const t = 1 / Math.tan((Math.min(Math.max(view.fov, 5), 170) * Math.PI) / 360);
+  const dots = [];
+  for (const [x, y, z, size, rgb, alpha] of list) {
+    const d = sub([x, y, z], eye), depth = dot(d, fwd);
+    if (depth < NEAR || alpha <= 0) continue;
+    const sx = (1 + (dot(d, right) * t) / depth) * 0.5 * W;
+    const sy = (1 - (dot(d, up) * t * W) / H / depth) * 0.5 * H;
+    const r = Math.max(0.75, ((size * 0.5 * t) / depth) * 0.5 * W);
+    if (sx < -r || sx > W + r || sy < -r || sy > H + r) continue;
+    dots.push([depth, sx, sy, r, rgb, alpha]);
+  }
+  dots.sort((a, b) => b[0] - a[0]);
+  for (const [, sx, sy, r, rgb, alpha] of dots) {
+    const c = parseInt(rgb, 16), col = `${c >> 16}, ${(c >> 8) & 255}, ${c & 255}`;
+    const grad = fxG.createRadialGradient(sx, sy, 0, sx, sy, r);
+    grad.addColorStop(0, `rgba(${col}, ${alpha})`);
+    grad.addColorStop(1, `rgba(${col}, 0)`);
+    fxG.fillStyle = grad;
+    fxG.fillRect(sx - r, sy - r, 2 * r, 2 * r);
+  }
+}
 </script>
 </body>
 </html>

@@ -825,3 +825,76 @@ fn save_slots_are_written_to_and_read_from_the_save_folder() {
         .contains("On=b:true"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn particle_systems_burst_stream_follow_their_actor_and_fade() {
+    let script = "particles Rain like=Sparks burst=0 rate=100 duration=0.5 spread=0 dir=0,0,-1 speed=100 life=2\n\
+         class Torch : Actor\n\
+         \x20 var Flame = 0\n\
+         \x20 event BeginPlay\n\
+         \x20   SpawnSystemAtLocation(\"Explosion\", MakeVector(0, 0, 500))\n\
+         \x20   Flame = SpawnSystemAttached(\"Fire\", self, MakeVector(0, 0, 50))\n\
+         \x20 end\n\
+         \x20 event Tick(DeltaSeconds)\n\
+         \x20   if GetGameTimeSeconds() < 1.1 or Flame == 0\n\
+         \x20     return\n\
+         \x20   end\n\
+         \x20   PrintString(\"was \" + ToString(DeactivateSystem(Flame)) + \" now \" + ToString(IsSystemActive(Flame)))\n\
+         \x20   Flame = 0\n\
+         \x20 end\n\
+         end\n\
+         spawn Torch T loc=1000,0,0\n\
+         emit Rain at=0,2000,1000\n\
+         run 1\n";
+    let (mut s, _) = session_log(script);
+    let p = &s.world.particles;
+    // The explosion's 60, the fire's first, nothing of the rain yet but its rate.
+    assert!(p.particles.len() >= 60, "{}", p.particles.len());
+    s.exec_line("run 30").unwrap();
+    // Fire rises from the torch, 50 cm up; the rain falls straight down.
+    let fire: Vec<_> = s
+        .world
+        .particles
+        .particles
+        .iter()
+        .filter(|p| p.def.name == "Fire")
+        .collect();
+    assert!(!fire.is_empty());
+    assert!(fire
+        .iter()
+        .all(|p| (p.location.x - 1000.0).abs() < 200.0 && p.location.z > 30.0));
+    let rain: Vec<_> = s
+        .world
+        .particles
+        .particles
+        .iter()
+        .filter(|p| p.def.name == "Rain")
+        .collect();
+    assert!(rain.len() > 30, "{}", rain.len());
+    assert!(rain
+        .iter()
+        .all(|p| p.location.z < 1000.0 && p.velocity.z < 0.0 && p.location.x.abs() < 1e-6));
+    // The explosion's particles are gone within a second; the rain stopped emitting.
+    s.exec_line("run 40").unwrap();
+    let names: Vec<&str> = s
+        .world
+        .particles
+        .particles
+        .iter()
+        .map(|p| p.def.name.as_str())
+        .collect();
+    assert!(!names.contains(&"Explosion"));
+    s.exec_line("run 1").unwrap();
+    let log = s.drain_events();
+    assert!(
+        log.iter().any(|l| l.ends_with("was true now false")),
+        "{log:?}"
+    );
+    assert!(s.world.particles.json().starts_with("[["));
+    // The same scene gives the same particles.
+    let (again, _) = session_log(script);
+    let (first, _) = session_log(script);
+    assert_eq!(again.world.particles.json(), first.world.particles.json());
+    assert!(s.exec_line("emit Nope").is_err());
+    assert!(s.exec_line("particles Bad color=red").is_err());
+}

@@ -428,6 +428,8 @@ pub struct World {
     /// `OpenLevel` was called with this level: the session builds it, once
     /// this frame is done.
     pub open_level_requested: Option<String>,
+    /// Particle effects (see `crate::particles`).
+    pub particles: crate::particles::Particles,
     /// The level the session built this world as (`GetCurrentLevelName`),
     /// if the scene has `level` blocks.
     pub current_level: Option<String>,
@@ -505,6 +507,7 @@ impl World {
             hud: String::new(),
             restart_requested: false,
             open_level_requested: None,
+            particles: crate::particles::Particles::default(),
             current_level: None,
             save_slots: std::collections::BTreeMap::new(),
             save_dir: None,
@@ -2640,6 +2643,21 @@ impl World {
     /// `tick`, with `dispatch` run once the frame has started and before
     /// anything ticks: where a net driver takes in what has arrived
     /// (`UNetDriver::TickDispatch`).
+    fn tick_particles(&mut self, dt: f64) {
+        let attached: Vec<Option<(Vector, Rotator)>> = self
+            .particles
+            .emitters
+            .iter()
+            .map(|e| {
+                let actor = e.attached.filter(|&a| self.is_valid(a))?;
+                let t = self.world_transform(actor);
+                Some((t.translation, t.rotation.rotator()))
+            })
+            .collect();
+        let gravity = self.settings.gravity_z;
+        self.particles.tick(dt, gravity, &attached);
+    }
+
     pub(crate) fn tick_with(&mut self, dt: f64, dispatch: impl FnOnce(&mut World)) {
         if !self.begun {
             self.begin_play();
@@ -2680,6 +2698,7 @@ impl World {
             self.run_spawned_this_frame(group, dt);
         }
         self.tick_timers(dt);
+        self.tick_particles(dt);
         self.ticking = Some(TickGroup::PostUpdateWork);
         self.run_tick_group(&order, &groups, TickGroup::PostUpdateWork, dt);
         self.run_spawned_this_frame(TickGroup::PostUpdateWork, dt);

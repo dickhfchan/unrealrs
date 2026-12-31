@@ -2864,12 +2864,50 @@ pub fn call_builtin(
             world.restart_requested = true;
             BpValue::None
         }
+        // Particle effects (Niagara's SpawnSystemAtLocation and
+        // SpawnSystemAttached; Cascade's SpawnEmitterAtLocation). Each returns
+        // the effect's id, for DeactivateSystem and IsSystemActive.
+        "spawnsystematlocation" | "spawnemitteratlocation" => {
+            let system = arg(&a, 0, name)?.string()?.to_string();
+            let at = arg(&a, 1, name)?.vector()?;
+            let rotation = match a.get(2) {
+                Some(v) => v.rotator()?,
+                None => Rotator::ZERO,
+            };
+            let id = world
+                .particles
+                .spawn(&system, at, rotation, None)
+                .map_err(|e| format!("{name}: {e}"))?;
+            BpValue::Int(i64::from(id))
+        }
+        "spawnsystemattached" | "spawnemitterattached" => {
+            let system = arg(&a, 0, name)?.string()?.to_string();
+            let to = actor(world, 1)?;
+            let offset = match a.get(2) {
+                Some(v) => v.vector()?,
+                None => Vector::ZERO,
+            };
+            let id = world
+                .particles
+                .spawn(&system, offset, Rotator::ZERO, Some(to))
+                .map_err(|e| format!("{name}: {e}"))?;
+            BpValue::Int(i64::from(id))
+        }
+        "deactivatesystem" => {
+            let id = u32::try_from(arg(&a, 0, name)?.int()?).unwrap_or(0);
+            BpValue::Bool(world.particles.deactivate(id))
+        }
+        "issystemactive" => {
+            let id = u32::try_from(arg(&a, 0, name)?.int()?).unwrap_or(0);
+            BpValue::Bool(world.particles.is_active(id))
+        }
         // OpenLevel("Name"): the scene's `level Name` block is built in a new
         // world once this frame is done.
         "openlevel" => {
             world.open_level_requested = Some(arg(&a, 0, name)?.string()?.to_string());
             BpValue::None
         }
+        "getgametimeseconds" | "gettimeseconds" => BpValue::Float(world.time_seconds()),
         "getcurrentlevelname" => BpValue::Str(world.current_level.clone().unwrap_or_default()),
         // Save games: a slot holds values by name and outlives the level.
         "savegametoslot" => {

@@ -32,6 +32,7 @@ pub mod model;
 pub mod nav;
 pub mod nav_areas;
 pub mod net;
+pub mod particles;
 pub mod perception;
 mod physics;
 pub mod presentation;

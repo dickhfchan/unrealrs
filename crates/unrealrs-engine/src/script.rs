@@ -115,8 +115,12 @@ One command per line; # starts a comment.
                            ClearTimerByFunctionName(name)
                            IsInputKeyDown(GetPlayerController(0), \"R\")
                            RestartLevel() builds the level again from the start
+                           GetGameTimeSeconds()
                            OpenLevel(\"Name\") builds a `level` block in a new world;
                            GetCurrentLevelName()
+                           SpawnSystemAtLocation(\"System\", loc[, rot])
+                           SpawnSystemAttached(\"System\", actor[, offset]) return an id
+                           for DeactivateSystem(id) and IsSystemActive(id)
                            SaveGameToSlot(\"Slot\", \"Key\", v, ...) LoadGameFromSlot(\"Slot\",
                            \"Key\"[, default]) DoesSaveGameExist DeleteGameInSlot (slots outlive
                            levels; `unrealrs play` writes them to Saved/SaveGames by the scene)
@@ -380,6 +384,13 @@ One command per line; # starts a comment.
     flushdormancy <Actor>            FlushNetDormancy
     netstat                          roles, remote roles and owners in this world
     save <file> | load <file>        scene JSON; load only before the first run
+    particles <Name> [like=<System>] [burst=n] [rate=n/s] [duration=s] [loop=true]
+          [life=a..b] [speed=a..b] [dir=x,y,z] [spread=deg] [gravity=g] [drag=d]
+          [size=a..b] [color=rrggbb[..rrggbb]] [alpha=a..b] [radius=cm]
+                                 define a particle system (built in: Explosion, Sparks,
+                                 Smoke, Fire, Dust, Pickup); only seen, never collides
+    emit <System> [at=x,y,z] [rot=p,y,r] [attach=<Actor>]   start one (at= is the
+                                 offset when attached)
     level <Name> ... endlevel        a level: its lines are built only when it is opened
                                  (the first level at the start, others by OpenLevel)
     savescene <file.ues>             write the game built so far as a scene script
@@ -798,6 +809,7 @@ impl Session {
             "press",
             "release",
             "click",
+            "emit",
             "impulse",
             "radialimpulse",
             "damage",
@@ -1103,6 +1115,31 @@ impl Session {
                 self.world.destroy(id);
             }
             ("input", [name]) => self.input(name, &args)?,
+            ("particles", [name]) => {
+                let def = crate::particles::parse_system(&self.world.particles, name, &args.pairs)?;
+                self.world.particles.define(def);
+            }
+            ("emit", [system]) => {
+                let mut at = Vector::ZERO;
+                let mut rotation = Rotator::ZERO;
+                let mut attach = None;
+                for &(k, v) in &args.pairs {
+                    match k {
+                        "at" => {
+                            at = Vector::parse(v)
+                                .ok_or_else(|| format!("at: expected x,y,z, got '{v}'"))?
+                        }
+                        "rot" => {
+                            rotation = Rotator::parse(v)
+                                .ok_or_else(|| format!("rot: expected pitch,yaw,roll, got '{v}'"))?
+                        }
+                        "attach" => attach = Some(self.find(v)?),
+                        _ => return Err(format!("unknown emit option '{k}'")),
+                    }
+                }
+                let id = self.world.particles.spawn(system, at, rotation, attach)?;
+                out.push(format!("emitter {id}"));
+            }
             ("click", [widget]) => {
                 args.no_pairs()?;
                 crate::blueprint::click_widget(&mut self.world, widget)?;

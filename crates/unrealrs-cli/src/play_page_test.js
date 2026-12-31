@@ -17,7 +17,7 @@ function element() {
     textContent: "", className: "", style: {}, dataset: {}, children: [], parent: null,
     classList: { add() {}, remove() {}, toggle() {} },
     addEventListener() {}, requestPointerLock() {}, focus() {},
-    getContext: (kind) => (kind === "2d" ? { putImageData() {}, drawImage() {} } : null),
+    getContext: (kind) => (kind === "2d" ? { putImageData() {}, drawImage() {}, clearRect() {}, fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }) } : null),
     width: 800, height: 450,
     appendChild(c) { if (c.parent) c.remove(); c.parent = e; e.children.push(c); return c; },
     remove() { if (e.parent) e.parent.children.splice(e.parent.children.indexOf(e), 1); e.parent = null; },

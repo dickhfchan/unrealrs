@@ -191,6 +191,12 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   `TryActivateAbility[ByTag]`, `ApplyGameplayEffect`, `GetAttribute[Base]`,
   `Add/Remove/HasMatchingGameplayTag` and `SendGameplayEvent`, on the trees, effects and abilities the
   scene defines.
+- particle effects: `SpawnSystemAtLocation("System", loc[, rot])` and `SpawnSystemAttached("System", actor[,
+  offset])` start a system and return its id, for `DeactivateSystem` and `IsSystemActive`. The `emit` command
+  does the same from a scene. Explosion, Sparks, Smoke, Fire, Dust and Pickup are built in, and `particles
+  <Name> ...` defines more (a burst, a rate, a cone, gravity, drag, and size, colour and opacity over life).
+  The particles are only seen: they never collide or change the game, and they draw from their own random
+  stream. The play page draws them as soft dots over the world; they are not hidden behind walls.
 - levels and save games: `level <Name>` ... `endlevel` blocks hold each level's lines, and the lines
   outside them are shared. The first level is built at the start, and `OpenLevel("Name")` builds another
   in a new world. `SaveGameToSlot("Slot", "Key", value, ...)`, `LoadGameFromSlot("Slot", "Key"[, default])`,

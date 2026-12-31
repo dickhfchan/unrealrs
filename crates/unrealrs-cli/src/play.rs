@@ -143,7 +143,7 @@ impl Game {
         let log: Vec<String> = self.log.iter().map(|l| json_str(l)).collect();
         self.frame_json = format!(
             "{{\"frame\":{},\"time\":{},\"view\":{},\"hud\":{},\"shapes\":{},\"log\":[{}],\
-             \"ui\":{},\"cursor\":{},\"sfx\":{},\"sv\":{}}}",
+             \"ui\":{},\"cursor\":{},\"fx\":{},\"sfx\":{},\"sv\":{}}}",
             world.frame(),
             unrealrs_core::num(world.time_seconds()),
             view,
@@ -152,6 +152,7 @@ impl Game {
             log.join(","),
             world.presentation.widgets_json(),
             world.presentation.show_cursor,
+            world.particles.json(),
             // The last second's sounds: a page skipping frames still hears
             // each once, by its "q".
             world
@@ -842,7 +843,7 @@ hud hello
         assert!(game.frame_json.contains("\"k\":\"capsule\""));
         assert!(game
             .frame_json
-            .contains("\"ui\":[],\"cursor\":false,\"sfx\":[],\"sv\":0}"));
+            .contains("\"ui\":[],\"cursor\":false,\"fx\":[],\"sfx\":[],\"sv\":0}"));
         game.input("press W").unwrap();
         for _ in 0..30 {
             game.step(1.0 / 60.0);
