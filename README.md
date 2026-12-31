@@ -208,6 +208,12 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   blends `idle=` toward `walk=` by its speed, with montages on top by their weight (a clip named as the
   montage's sequence). `GetSocketLocation` and `GetSocketRotation` find bones. The view draws the bones in
   place of the actor's collision. There is no skinned mesh; the pose never moves the actor.
+- sound files and music: `sound <Name> file=music.ogg loop=true` defines a sound from a WAV, Ogg or MP3
+  file, which the play page decodes. `SpawnSound2D` and `SpawnSoundAtLocation` start a sound and return an
+  id for `StopSound`, `FadeOutSound` and `IsSoundPlaying`, as an audio component does. A looping sound
+  plays until stopped. A sound that is not looping ends by itself after its tones, or after a WAV file's
+  length; an Ogg or MP3 file's length is not known, so it counts as playing until it is stopped. A page
+  that connects late starts the sounds still playing, such as the music.
 - particle effects: `SpawnSystemAtLocation("System", loc[, rot])` and `SpawnSystemAttached("System", actor[,
   offset])` start a system and return its id, for `DeactivateSystem` and `IsSystemActive`. The `emit` command
   does the same from a scene. Explosion, Sparks, Smoke, Fire, Dust and Pickup are built in, and `particles

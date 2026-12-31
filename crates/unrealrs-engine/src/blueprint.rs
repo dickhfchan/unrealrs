@@ -4115,6 +4115,36 @@ pub fn call_builtin(
                 .map_err(|e| format!("{name}: {e}"))?;
             BpValue::None
         }
+        // Sounds that can be stopped (an audio component): an id for
+        // StopSound, FadeOutSound and IsSoundPlaying.
+        "spawnsound2d" | "spawnsoundatlocation" => {
+            let at = n == "spawnsoundatlocation";
+            let sound = arg(&a, 0, name)?.string()?.to_string();
+            let location = if at {
+                Some(arg(&a, 1, name)?.vector()?)
+            } else {
+                None
+            };
+            let first = usize::from(at) + 1;
+            let volume = a.get(first).map_or(Ok(1.0), BpValue::number)?;
+            let pitch = a.get(first + 1).map_or(Ok(1.0), BpValue::number)?;
+            let id = world
+                .presentation
+                .spawn(&sound, location, volume, pitch)
+                .map_err(|e| format!("{name}: {e}"))?;
+            BpValue::Int(i64::from(id))
+        }
+        "stopsound" | "fadeoutsound" | "issoundplaying" => {
+            let id = u32::try_from(arg(&a, 0, name)?.int()?).unwrap_or(0);
+            BpValue::Bool(match n.as_str() {
+                "stopsound" => world.presentation.stop(id),
+                "fadeoutsound" => {
+                    let seconds = arg(&a, 1, name)?.number()?;
+                    world.presentation.fade_out(id, seconds)
+                }
+                _ => world.presentation.is_playing(id),
+            })
+        }
         // SetWidgetButton(name, text[, anchor]): a button; clicked, this
         // actor's WidgetClicked(Name) runs.
         "setwidgetbutton" => {

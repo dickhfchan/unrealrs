@@ -76,7 +76,7 @@ resize();
 let source = null;
 function connect() {
   source = new EventSource("/stream");
-  source.onmessage = (e) => { frame = JSON.parse(e.data); frames++; dirty = true; playSounds(frame); fetchModels(frame); };
+  source.onmessage = (e) => { frame = JSON.parse(e.data); frames++; dirty = true; playSounds(frame); updateActiveSounds(frame); fetchModels(frame); };
   source.onerror = () => {
     info.textContent = "disconnected; retrying...";
     source.close();
@@ -85,7 +85,7 @@ function connect() {
 }
 if (window.EventSource) connect(); else setInterval(poll, 33);
 async function poll() {
-  try { const r = await fetch("/frame"); frame = await r.json(); frames++; dirty = true; playSounds(frame); fetchModels(frame); } catch (e) {}
+  try { const r = await fetch("/frame"); frame = await r.json(); frames++; dirty = true; playSounds(frame); updateActiveSounds(frame); fetchModels(frame); } catch (e) {}
 }
 // Fetches, once each, the models a frame names that the page has not got.
 const asked = new Set();
@@ -184,10 +184,14 @@ function playSounds(f) {
     if (audio && audio.state === "running") playSound(s, f.view);
   }
 }
-function playSound(s, view) {
+// Plays a sound; returns a handle to stop it with (see stopHandle). A
+// looping sound plays again each time it ends.
+function playSound(s, view, looping) {
   const key = Object.keys(soundDefs).find((k) => k.toLowerCase() === s.s.toLowerCase());
-  if (!key) return;
+  if (!key) return null;
+  const def = soundDefs[key];
   const out = audio.createGain();
+  const handle = { out, src: null, timer: null, stopped: false };
   let gain = s.v;
   if (s.l && view) {
     // At a location: quieter with distance, panned by where it is.
@@ -201,8 +205,65 @@ function playSound(s, view) {
     } else out.connect(audio.destination);
   } else out.connect(audio.destination);
   out.gain.value = gain;
-  let t = audio.currentTime + 0.01;
-  for (const tone of soundDefs[key]) t += playTone(tone, t, out, s.p);
+  if (!Array.isArray(def)) {
+    // An audio file, decoded once.
+    fileBuffer(def.u).then((buffer) => {
+      if (!buffer || handle.stopped) return;
+      const src = audio.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = s.p;
+      src.loop = !!(looping && def.o);
+      src.connect(out);
+      src.start();
+      handle.src = src;
+    });
+    return handle;
+  }
+  const play = () => {
+    let t = audio.currentTime + 0.01;
+    for (const tone of def) t += playTone(tone, t, out, s.p);
+    return t - audio.currentTime;
+  };
+  const length = play();
+  if (looping && def.o) handle.timer = setInterval(play, Math.max(50, length * 1000));
+  return handle;
+}
+function stopHandle(h) {
+  h.stopped = true;
+  if (h.timer) clearInterval(h.timer);
+  if (h.src) try { h.src.stop(); } catch (e) {}
+  try { h.out.disconnect(); } catch (e) {}
+}
+const fileBuffers = new Map();
+function fileBuffer(url) {
+  if (!fileBuffers.has(url)) {
+    fileBuffers.set(url, fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => (b ? audio.decodeAudioData(b) : null)).catch(() => null));
+  }
+  return fileBuffers.get(url);
+}
+// The sounds game code can stop ("snd", by id): started when listed (music
+// too, for a page that connects late), faded and stopped as the game says.
+const activeSounds = new Map();
+function updateActiveSounds(f) {
+  if (!audio || audio.state !== "running") return;
+  const seen = new Set();
+  for (const s of f.snd || []) {
+    seen.add(s.i);
+    let h = activeSounds.get(s.i);
+    if (!h) {
+      h = playSound(s, f.view, s.o);
+      if (!h) continue;
+      activeSounds.set(s.i, h);
+    }
+    if (s.f && !h.fading) {
+      h.fading = true;
+      const t = audio.currentTime;
+      h.out.gain.setValueAtTime(h.out.gain.value, t);
+      h.out.gain.linearRampToValueAtTime(0.0001, t + Math.max(0.01, s.f[1]));
+    }
+  }
+  for (const [id, h] of activeSounds) if (!seen.has(id)) { stopHandle(h); activeSounds.delete(id); }
 }
 // One tone from time t; returns its length in seconds.
 function playTone(tone, t, out, pitch) {

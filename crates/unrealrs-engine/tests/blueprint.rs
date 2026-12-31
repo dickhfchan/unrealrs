@@ -1163,3 +1163,89 @@ fn a_class_declares_its_components_and_its_construction_script_and_begin_play_se
     assert!(s.exec_line("  component X loc=1,2,3").is_ok());
     assert!(s.exec_line("end").is_err());
 }
+
+/// A mono 16-bit WAV file of `seconds` of silence at 8 kHz.
+fn wav(seconds: f64) -> Vec<u8> {
+    let data = (8000.0 * seconds) as u32 * 2;
+    let mut b = Vec::new();
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    b.extend_from_slice(&1u16.to_le_bytes()); // mono
+    b.extend_from_slice(&8000u32.to_le_bytes());
+    b.extend_from_slice(&16000u32.to_le_bytes()); // bytes per second
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    b.resize(b.len() + data as usize, 0);
+    b
+}
+
+#[test]
+fn sound_files_play_loop_fade_and_stop() {
+    let dir = std::env::temp_dir().join(format!("unrealrs-audio-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("music.wav"), wav(2.0)).unwrap();
+    std::fs::write(dir.join("ding.wav"), wav(0.5)).unwrap();
+    let mut s = Session::new(World::new);
+    s.base_dir = Some(dir.clone());
+    let (out, err) = s.run_script(
+        "sound Music file=music.wav loop=true\n\
+         sound Ding file=ding.wav\n\
+         class Jukebox : Actor\n\
+         \x20 var Song = 0\n\
+         \x20 var Bell = 0\n\
+         \x20 event BeginPlay\n\
+         \x20   Song = SpawnSound2D(\"Music\", 0.5)\n\
+         \x20   Bell = SpawnSoundAtLocation(\"Ding\", Vector(100, 0, 0))\n\
+         \x20   SpawnSound2D(\"Coin\")\n\
+         \x20 end\n\
+         end\n\
+         spawn Jukebox J\n\
+         run 1\n",
+    );
+    assert_eq!(err, None, "{out:?}");
+    let p = &s.world.presentation;
+    assert_eq!(p.active.len(), 3);
+    assert!(p
+        .active_json()
+        .contains("\"s\":\"Music\",\"l\":null,\"v\":0.5,\"p\":1,\"o\":true,\"f\":null"));
+    assert!(p
+        .sounds_json()
+        .contains("\"Music\":{\"u\":\"/audio?s=Music\",\"o\":true}"));
+    assert_eq!(p.audio_file("Music").unwrap().1.len(), wav(2.0).len());
+    // The coin (0.27 s) and the ding (0.5 s, from the WAV header) end by
+    // themselves; the music loops.
+    s.exec_line("run 40").unwrap();
+    let names: Vec<&str> = s
+        .world
+        .presentation
+        .active
+        .iter()
+        .map(|a| a.sound.as_str())
+        .collect();
+    assert_eq!(names, ["Music"]);
+    s.exec_line("run 300").unwrap();
+    assert_eq!(
+        s.world.presentation.active.len(),
+        1,
+        "looping music never ends"
+    );
+    // Faded out over a second, then gone.
+    let song = match var(&s, "J", "Song") {
+        BpValue::Int(i) => i,
+        other => panic!("{other:?}"),
+    };
+    assert!(s.world.presentation.fade_out(song as u32, 1.0));
+    s.exec_line("run 30").unwrap();
+    assert!(s.world.presentation.active_json().contains("\"f\":[1,"));
+    s.exec_line("run 31").unwrap();
+    assert!(!s.world.presentation.is_playing(song as u32));
+    assert!(!s.world.presentation.stop(song as u32));
+    assert!(s.exec_line("sound Big file=nope.wav").is_err());
+    assert!(s.exec_line("sound Odd file=ding.wav wave=square").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

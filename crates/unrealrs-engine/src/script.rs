@@ -136,6 +136,9 @@ One command per line; # starts a comment.
                            GetAttachParentActor
                            OpenLevel(\"Name\") builds a `level` block in a new world;
                            GetCurrentLevelName()
+                           SpawnSound2D(sound[, vol, pitch]) SpawnSoundAtLocation(sound,
+                           loc[, vol, pitch]) return an id for StopSound(id),
+                           FadeOutSound(id, seconds) and IsSoundPlaying(id)
                            SpawnSystemAtLocation(\"System\", loc[, rot])
                            SpawnSystemAttached(\"System\", actor[, offset]) return an id
                            for DeactivateSystem(id) and IsSystemActive(id)
@@ -270,6 +273,9 @@ One command per line; # starts a comment.
                          [attack=<s>] [vol=0..1] [then ...]   a synthesised sound; each
                          then starts another tone; built in: Coin, Jump, Shoot, Hit,
                          Explosion, Click, Pickup, PowerUp, Win, Lose
+    sound <Name> file=<file.wav|ogg|mp3> [loop=true]   a sound from an audio file (read
+                         when defined; the play page decodes it); loop=true plays it
+                         again from the start until stopped
     playsound <Sound> [at=x,y,z] [vol=<v>] [pitch=<p>]   PlaySound2D / PlaySoundAtLocation
     damage <Target> <amount> [causer=<Actor>] [instigator=<Pawn>] [<DamageType property>=...]
                          generic damage (ApplyDamage); damage type properties by
@@ -962,7 +968,20 @@ impl Session {
         let world = &mut self.world;
         match command {
             "sound" => {
-                let def = parse_sound(name, &rest)?;
+                let (file, looping, rest) = crate::presentation::sound_options(&rest);
+                let mut def = parse_sound(name, &rest)?;
+                def.looping = looping;
+                if let Some(f) = file {
+                    if !rest.is_empty() {
+                        return Err("sound: a file sound takes only file= and loop=".into());
+                    }
+                    let bytes = read_file(self.allow_fs, self.base_dir.as_deref(), f)?;
+                    if bytes.len() > 32 << 20 {
+                        return Err(format!("sound: '{f}' is over 32 MiB"));
+                    }
+                    def.file = Some((f.to_string(), std::sync::Arc::new(bytes)));
+                }
+                let world = &mut self.world;
                 world.presentation.define_sound(def);
                 Ok(vec![format!("sound {name} defined")])
             }

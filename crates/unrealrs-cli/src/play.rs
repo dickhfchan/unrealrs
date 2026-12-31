@@ -14,6 +14,7 @@
 //!   and `click <Widget>` for a button widget.
 //! - `POST /exec` scene-script commands (no file access), answered with
 //!   their output, as the MCP server's `exec`.
+//! - `GET /audio?s=<Sound>` a file sound's audio bytes.
 //! - `GET /model?f=<file>` a model a frame's shape names by `"m"`, as
 //!   `unrealrs_engine::model::Model::to_json` gives it: frames name models,
 //!   so the page fetches each one once.
@@ -143,7 +144,7 @@ impl Game {
         let log: Vec<String> = self.log.iter().map(|l| json_str(l)).collect();
         self.frame_json = format!(
             "{{\"frame\":{},\"time\":{},\"view\":{},\"hud\":{},\"shapes\":{},\"log\":[{}],\
-             \"ui\":{},\"cursor\":{},\"fx\":{},\"sfx\":{},\"sv\":{}}}",
+             \"ui\":{},\"cursor\":{},\"fx\":{},\"sfx\":{},\"snd\":{},\"sv\":{}}}",
             world.frame(),
             unrealrs_core::num(world.time_seconds()),
             view,
@@ -158,6 +159,7 @@ impl Game {
             world
                 .presentation
                 .played_json(world.frame().saturating_sub(60)),
+            world.presentation.active_json(),
             world.presentation.sounds_version
         );
     }
@@ -256,6 +258,8 @@ enum Command {
     Sounds(Sender<String>),
     /// A model's JSON, if the world has loaded that file.
     Model(String, Sender<Option<String>>),
+    /// A sound's audio file: its name and bytes, if it has one.
+    Audio(String, Sender<Option<(String, std::sync::Arc<Vec<u8>>)>>),
 }
 
 impl Game {
@@ -270,6 +274,9 @@ impl Game {
             }
             Command::Sounds(reply) => {
                 let _ = reply.send(self.session.world.presentation.sounds_json());
+            }
+            Command::Audio(sound, reply) => {
+                let _ = reply.send(self.session.world.presentation.audio_file(&sound));
             }
             Command::Model(file, reply) => {
                 let _ = reply.send(self.session.world.models.get(&file).map(|m| m.to_json()));
@@ -600,6 +607,32 @@ fn handle(
             let json = answer.recv().map_err(|_| gone())?;
             respond(&mut stream, "200 OK", "application/json", json.as_bytes())
         }
+        ("GET", "/audio") => {
+            let query = request.path.split_once('?').map_or("", |(_, q)| q);
+            let sound = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("s="))
+                .map(percent_decode)
+                .unwrap_or_default();
+            let (reply, answer) = mpsc::channel();
+            commands
+                .send(Command::Audio(sound, reply))
+                .map_err(|_| gone())?;
+            match answer.recv().map_err(|_| gone())? {
+                Some((file, bytes)) => {
+                    let lower = file.to_ascii_lowercase();
+                    let kind = if lower.ends_with(".ogg") {
+                        "audio/ogg"
+                    } else if lower.ends_with(".mp3") {
+                        "audio/mpeg"
+                    } else {
+                        "audio/wav"
+                    };
+                    respond(&mut stream, "200 OK", kind, &bytes)
+                }
+                None => respond(&mut stream, "404 Not Found", text, b"no such sound file\n"),
+            }
+        }
         ("GET", "/model") => {
             let query = request.path.split_once('?').map_or("", |(_, q)| q);
             let file = query
@@ -843,7 +876,7 @@ hud hello
         assert!(game.frame_json.contains("\"k\":\"capsule\""));
         assert!(game
             .frame_json
-            .contains("\"ui\":[],\"cursor\":false,\"fx\":[],\"sfx\":[],\"sv\":0}"));
+            .contains("\"ui\":[],\"cursor\":false,\"fx\":[],\"sfx\":[],\"snd\":[],\"sv\":0}"));
         game.input("press W").unwrap();
         for _ in 0..30 {
             game.step(1.0 / 60.0);

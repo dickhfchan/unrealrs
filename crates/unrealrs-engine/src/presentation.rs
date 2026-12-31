@@ -50,11 +50,66 @@ impl Wave {
     }
 }
 
-/// A synthesised sound: one tone, or several played one after another.
+/// A sound: synthesised tones played one after another, or an audio file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SoundDef {
     pub name: String,
     pub notes: Vec<Tone>,
+    /// An audio file (WAV, Ogg or MP3; the viewer decodes it): its name and
+    /// bytes. Its tones are then unused.
+    pub file: Option<(String, std::sync::Arc<Vec<u8>>)>,
+    /// Plays again from the start when it ends (`bLooping`), until stopped.
+    pub looping: bool,
+}
+
+impl SoundDef {
+    /// Seconds it lasts at pitch 1, if known: a file's only if it is WAV.
+    pub fn duration(&self) -> Option<f64> {
+        match &self.file {
+            Some((_, bytes)) => wav_duration(bytes),
+            None => Some(self.notes.iter().map(|t| t.duration).sum()),
+        }
+    }
+}
+
+/// A WAV file's length in seconds, from its `fmt ` and `data` chunks.
+pub fn wav_duration(bytes: &[u8]) -> Option<f64> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let u32_at = |i: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?))
+    };
+    let mut at = 12;
+    let mut byte_rate = None;
+    while at + 8 <= bytes.len() {
+        let id = &bytes[at..at + 4];
+        let size = u32_at(at + 4)? as usize;
+        if id == b"fmt " {
+            byte_rate = u32_at(at + 16);
+        } else if id == b"data" {
+            let rate = f64::from(byte_rate.filter(|&r| r > 0)?);
+            return Some(size as f64 / rate);
+        }
+        at += 8 + size + (size & 1);
+    }
+    None
+}
+
+/// A sound playing that game code can stop (`UAudioComponent`, from
+/// `SpawnSound2D` or `SpawnSoundAtLocation`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveSound {
+    pub id: u32,
+    pub sound: String,
+    pub location: Option<Vector>,
+    pub volume: f64,
+    pub pitch: f64,
+    pub looping: bool,
+    /// Seconds left, if it ends by itself.
+    pub remaining: Option<f64>,
+    /// Fading out (`FadeOut`): the seconds it takes, and seconds left of it.
+    pub fade: Option<(f64, f64)>,
 }
 
 /// One tone of a sound.
@@ -234,6 +289,9 @@ pub struct Presentation {
     pub widgets: Vec<Widget>,
     /// Counts the `sound` definitions made, so a viewer knows to fetch them again.
     pub sounds_version: u64,
+    /// The sounds playing that can be stopped, oldest first.
+    pub active: Vec<ActiveSound>,
+    next_active: u32,
     /// The game wants the mouse cursor shown (`bShowMouseCursor`), as for a
     /// menu: the play page lets go of the mouse so its buttons can be clicked.
     pub show_cursor: bool,
@@ -278,14 +336,7 @@ impl Presentation {
         pitch: f64,
     ) -> Result<u64, String> {
         if !self.knows_sound(sound) {
-            return Err(format!(
-                "unknown sound '{sound}' (define it with the sound command, or use one of {})",
-                BUILTIN_SOUNDS
-                    .iter()
-                    .map(|(n, _)| *n)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            return Err(self.unknown(sound));
         }
         self.next_seq += 1;
         self.played.push(SoundPlay {
@@ -395,8 +446,143 @@ impl Presentation {
         format!("[{}]", items.join(","))
     }
 
+    fn def(&self, name: &str) -> Option<SoundDef> {
+        if let Some(d) = self
+            .sounds
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+        {
+            return Some(d.clone());
+        }
+        BUILTIN_SOUNDS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(n, tones)| SoundDef {
+                name: (*n).to_string(),
+                notes: tones.to_vec(),
+                file: None,
+                looping: false,
+            })
+    }
+
+    /// The bytes of a sound's audio file, for a viewer.
+    pub fn audio_file(&self, name: &str) -> Option<(String, std::sync::Arc<Vec<u8>>)> {
+        self.sounds
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+            .and_then(|s| s.file.clone())
+    }
+
+    /// Starts a sound that can be stopped (`SpawnSound2D`,
+    /// `SpawnSoundAtLocation`). Returns its id.
+    pub fn spawn(
+        &mut self,
+        sound: &str,
+        location: Option<Vector>,
+        volume: f64,
+        pitch: f64,
+    ) -> Result<u32, String> {
+        let def = self.def(sound).ok_or_else(|| self.unknown(sound))?;
+        let pitch = pitch.clamp(0.1, 8.0);
+        self.next_active += 1;
+        let id = self.next_active;
+        self.active.push(ActiveSound {
+            id,
+            sound: def.name.clone(),
+            location,
+            volume: volume.clamp(0.0, 4.0),
+            pitch,
+            looping: def.looping,
+            remaining: if def.looping {
+                None
+            } else {
+                def.duration().map(|d| d / pitch)
+            },
+            fade: None,
+        });
+        Ok(id)
+    }
+
+    /// Stops a spawned sound at once (`Stop`). Returns whether it was playing.
+    pub fn stop(&mut self, id: u32) -> bool {
+        let before = self.active.len();
+        self.active.retain(|s| s.id != id);
+        self.active.len() != before
+    }
+
+    /// Fades a spawned sound out over `seconds` and then stops it (`FadeOut`).
+    pub fn fade_out(&mut self, id: u32, seconds: f64) -> bool {
+        if seconds <= 0.0 {
+            return self.stop(id);
+        }
+        match self.active.iter_mut().find(|s| s.id == id) {
+            Some(s) => {
+                s.fade = Some((seconds, seconds));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn is_playing(&self, id: u32) -> bool {
+        self.active.iter().any(|s| s.id == id)
+    }
+
+    /// Ends the spawned sounds that have run out or faded.
+    pub fn tick_sounds(&mut self, dt: f64) {
+        for s in &mut self.active {
+            if let Some(r) = &mut s.remaining {
+                *r -= dt;
+            }
+            if let Some((_, left)) = &mut s.fade {
+                *left -= dt;
+            }
+        }
+        self.active.retain(|s| {
+            s.remaining.is_none_or(|r| r > 1e-9) && s.fade.is_none_or(|(_, left)| left > 1e-9)
+        });
+    }
+
+    /// The spawned sounds playing: `[{"i":id,"s":sound,"l":[x,y,z]|null,
+    /// "v":volume,"p":pitch,"o":looping,"f":[fade seconds, left]|null},...]`.
+    pub fn active_json(&self) -> String {
+        let items: Vec<String> = self
+            .active
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"i\":{},\"s\":{},\"l\":{},\"v\":{},\"p\":{},\"o\":{},\"f\":{}}}",
+                    s.id,
+                    json_str(&s.sound),
+                    s.location.map_or("null".to_string(), |l| l.to_json()),
+                    num(s.volume),
+                    num(s.pitch),
+                    s.looping,
+                    s.fade.map_or("null".to_string(), |(d, l)| format!(
+                        "[{},{}]",
+                        num(d),
+                        num(l)
+                    ))
+                )
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    }
+
+    fn unknown(&self, sound: &str) -> String {
+        format!(
+            "unknown sound '{sound}' (define it with the sound command, or use one of {})",
+            BUILTIN_SOUNDS
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     /// Every sound a viewer may be asked to play, built-in and defined:
-    /// `{"Name":[{"w":wave,"f":hz,"e":end hz,"d":seconds,"a":attack,"v":volume},...],...}`.
+    /// `{"Name":[{"w":wave,"f":hz,"e":end hz,"d":seconds,"a":attack,"v":volume},...],...}`,
+    /// or for an audio file `{"Name":{"u":"/audio?s=Name","o":looping},...}`.
     pub fn sounds_json(&self) -> String {
         let tone = |t: &Tone| {
             format!(
@@ -418,6 +604,15 @@ impl Presentation {
             })
             .collect();
         for s in &self.sounds {
+            if s.file.is_some() {
+                items.push(format!(
+                    "{}:{{\"u\":{},\"o\":{}}}",
+                    json_str(&s.name),
+                    json_str(&format!("/audio?s={}", s.name)),
+                    s.looping
+                ));
+                continue;
+            }
             let t: Vec<String> = s.notes.iter().map(tone).collect();
             items.push(format!("{}:[{}]", json_str(&s.name), t.join(",")));
         }
@@ -427,7 +622,8 @@ impl Presentation {
 
 /// The `sound <Name> [wave=..] [freq=..] [to=..] [dur=..] [attack=..]
 /// [vol=..] [then ...]` command: each `then` starts the next tone, which
-/// begins as a copy of the one before.
+/// begins as a copy of the one before. `file=` and `loop=` are taken out
+/// before (see `sound_options`).
 pub fn parse_sound(name: &str, words: &[&str]) -> Result<SoundDef, String> {
     let mut notes = Vec::new();
     let mut tone = Tone::new(Wave::Sine, 440.0, 440.0, 0.2, 0.3);
@@ -474,7 +670,24 @@ pub fn parse_sound(name: &str, words: &[&str]) -> Result<SoundDef, String> {
     Ok(SoundDef {
         name: name.to_string(),
         notes,
+        file: None,
+        looping: false,
     })
+}
+
+/// Splits `file=` and `loop=` off a `sound` line's words.
+pub fn sound_options<'a>(words: &[&'a str]) -> (Option<&'a str>, bool, Vec<&'a str>) {
+    let mut file = None;
+    let mut looping = false;
+    let mut rest = Vec::new();
+    for w in words {
+        match w.split_once('=') {
+            Some(("file", f)) => file = Some(f),
+            Some(("loop", v)) => looping = v == "true",
+            _ => rest.push(*w),
+        }
+    }
+    (file, looping, rest)
 }
 
 #[cfg(test)]

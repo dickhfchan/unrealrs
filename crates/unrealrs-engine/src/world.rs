@@ -2756,6 +2756,7 @@ impl World {
         }
         self.tick_timers(dt);
         self.tick_particles(dt);
+        self.presentation.tick_sounds(dt);
         self.ticking = Some(TickGroup::PostUpdateWork);
         self.run_tick_group(&order, &groups, TickGroup::PostUpdateWork, dt);
         self.run_spawned_this_frame(TickGroup::PostUpdateWork, dt);
