@@ -735,3 +735,93 @@ fn blueprint_drives_behaviour_trees_blackboards_abilities_tags_and_perception() 
     }
     assert!(s.world.is_valid(g));
 }
+
+#[test]
+fn levels_open_by_name_and_save_slots_outlive_them() {
+    let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+    let (_, error) = s.run_script(
+        "class Door : Actor\n\
+         \x20 event BeginPlay\n\
+         \x20   PrintString(\"in \" + GetCurrentLevelName())\n\
+         \x20   PrintString(\"best \" + ToString(LoadGameFromSlot(\"Main\", \"Best\", 0)))\n\
+         \x20 end\n\
+         \x20 event Tick(DeltaSeconds)\n\
+         \x20   if GetCurrentLevelName() == \"Menu\"\n\
+         \x20     SaveGameToSlot(\"Main\", \"Best\", 42, \"Spot\", MakeVector(1, 2, 3))\n\
+         \x20     OpenLevel(\"Arena\")\n\
+         \x20   end\n\
+         \x20 end\n\
+         end\n\
+         level Menu\n\
+         spawn Door MenuDoor\n\
+         endlevel\n\
+         level Arena\n\
+         spawn Door ArenaDoor\n\
+         spawn Actor Rock loc=0,0,0\n\
+         endlevel\n",
+    );
+    assert_eq!(error, None);
+    assert!(s.world.find_actor("MenuDoor").is_some());
+    assert!(
+        s.world.find_actor("Rock").is_none(),
+        "only the first level is built"
+    );
+    s.exec_line("run 1").unwrap();
+    // The menu's frame ran, then the arena was built in a new world, whose
+    // log starts afresh.
+    s.exec_line("run 1").unwrap();
+    let log = s.drain_events();
+    assert!(
+        log.iter().any(|l| l.ends_with("OpenLevel Arena")),
+        "{log:?}"
+    );
+    assert!(log.iter().any(|l| l.ends_with("best 42")), "{log:?}");
+    assert_eq!(s.world.current_level.as_deref(), Some("Arena"));
+    assert!(s.world.find_actor("MenuDoor").is_none());
+    assert!(s.world.find_actor("Rock").is_some());
+    // The arena restarts as the arena, and the slot is kept.
+    s.world.restart_requested = true;
+    assert!(s.restart_if_asked());
+    assert_eq!(s.world.current_level.as_deref(), Some("Arena"));
+    assert_eq!(s.world.save_slots["Main"]["Spot"], "v:1,2,3");
+    // An unknown level is refused, and the world stays.
+    s.world.open_level_requested = Some("Nowhere".into());
+    assert!(!s.restart_if_asked());
+    assert!(s.world.find_actor("Rock").is_some());
+    assert!(s.exec_line("level Menu").is_err(), "levels are named once");
+}
+
+#[test]
+fn save_slots_are_written_to_and_read_from_the_save_folder() {
+    let dir = std::env::temp_dir().join(format!("unrealrs-saves-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let script = "class Saver : Actor\n\
+         \x20 event BeginPlay\n\
+         \x20   PrintString(\"had \" + ToString(DoesSaveGameExist(\"Slot1\")) + \" \" + LoadGameFromSlot(\"Slot1\", \"Name\", \"-\"))\n\
+         \x20   SaveGameToSlot(\"Slot1\", \"Name\", \"a=b\\nc\", \"On\", true)\n\
+         \x20 end\n\
+         end\n\
+         spawn Saver S\n\
+         run 1\n";
+    let run = || {
+        let mut s = unrealrs_engine::script::Session::new(unrealrs_engine::World::new);
+        s.world.save_dir = Some(dir.clone());
+        let (out, error) = s.run_script(script);
+        assert_eq!(error, None);
+        out
+    };
+    let first = run();
+    assert!(
+        first.iter().any(|l| l.ends_with("had false -")),
+        "{first:?}"
+    );
+    let second = run();
+    assert!(
+        second.iter().any(|l| l.ends_with("had true a=b\nc")),
+        "{second:?}"
+    );
+    assert!(std::fs::read_to_string(dir.join("Slot1.sav"))
+        .unwrap()
+        .contains("On=b:true"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -191,6 +191,11 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   `TryActivateAbility[ByTag]`, `ApplyGameplayEffect`, `GetAttribute[Base]`,
   `Add/Remove/HasMatchingGameplayTag` and `SendGameplayEvent`, on the trees, effects and abilities the
   scene defines.
+- levels and save games: `level <Name>` ... `endlevel` blocks hold each level's lines, and the lines
+  outside them are shared. The first level is built at the start, and `OpenLevel("Name")` builds another
+  in a new world. `SaveGameToSlot("Slot", "Key", value, ...)`, `LoadGameFromSlot("Slot", "Key"[, default])`,
+  `DoesSaveGameExist` and `DeleteGameInSlot` keep plain values in slots that outlive levels; `unrealrs play`
+  writes them to `Saved/SaveGames/<Slot>.sav` beside the scene.
 - buttons and menus: `SetWidgetButton(name, text[, anchor])` makes a button; clicked, the actor that made it
   gets `WidgetClicked(Name)`. The play page draws it as a button and sends the click; agents and tests
   press one with `click <Widget>`. `SetShowMouseCursor(true)` makes the play page let go of the mouse, as

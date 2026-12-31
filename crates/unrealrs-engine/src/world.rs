@@ -425,6 +425,19 @@ pub struct World {
     /// `RestartLevel` was called: the session builds the level again from the
     /// start (see `Session::restart_if_asked`).
     pub restart_requested: bool,
+    /// `OpenLevel` was called with this level: the session builds it, once
+    /// this frame is done.
+    pub open_level_requested: Option<String>,
+    /// The level the session built this world as (`GetCurrentLevelName`),
+    /// if the scene has `level` blocks.
+    pub current_level: Option<String>,
+    /// Save game slots (`SaveGameToSlot`), each its values by name, written
+    /// as typed text (see `crate::blueprint`). They outlive the world: the
+    /// session carries them into the next level.
+    pub save_slots: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// Where slots are written as `<slot>.sav` files, so they outlive the
+    /// program too; `None` keeps them in memory.
+    pub save_dir: Option<std::path::PathBuf>,
     /// Sounds played and on-screen widgets (see `crate::presentation`).
     pub presentation: crate::presentation::Presentation,
     /// Models read so far, by file name (see `crate::model`).
@@ -491,6 +504,10 @@ impl World {
             input_assets: crate::input::InputAssets::default(),
             hud: String::new(),
             restart_requested: false,
+            open_level_requested: None,
+            current_level: None,
+            save_slots: std::collections::BTreeMap::new(),
+            save_dir: None,
             presentation: crate::presentation::Presentation::default(),
             models: crate::model::ModelCache::new(),
             nav_defs: crate::nav_areas::NavDefinitions::default(),

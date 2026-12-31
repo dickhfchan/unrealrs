@@ -2117,6 +2117,118 @@ pub(crate) fn input_events(
     }
 }
 
+/// A slot's name, checked to be a plain file name.
+fn save_slot_name(slot: &str) -> Result<String, String> {
+    if slot.is_empty()
+        || slot.len() > 64
+        || !slot
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(format!(
+            "bad save slot name '{slot}' (letters, digits, _ and -)"
+        ));
+    }
+    Ok(slot.to_string())
+}
+
+/// A value as a save slot holds it: `b:`, `i:`, `f:`, `s:`, `v:` or `r:`
+/// then the value.
+fn save_text(v: &BpValue) -> Result<String, String> {
+    Ok(match v {
+        BpValue::Bool(b) => format!("b:{b}"),
+        BpValue::Int(i) => format!("i:{i}"),
+        BpValue::Float(f) => format!("f:{f}"),
+        BpValue::Str(s) => format!("s:{s}"),
+        BpValue::Vector(v) => format!("v:{},{},{}", v.x, v.y, v.z),
+        BpValue::Rotator(r) => format!("r:{},{},{}", r.pitch, r.yaw, r.roll),
+        other => return Err(format!("a save game cannot hold a {}", other.type_name())),
+    })
+}
+
+fn parse_save_text(text: &str) -> Result<BpValue, String> {
+    let bad = || format!("bad saved value '{text}'");
+    let (kind, rest) = text.split_once(':').ok_or_else(bad)?;
+    let three = || -> Result<[f64; 3], String> {
+        let n: Vec<f64> = rest
+            .split(',')
+            .map(|s| s.parse::<f64>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| bad())?;
+        <[f64; 3]>::try_from(n).map_err(|_| bad())
+    };
+    Ok(match kind {
+        "b" => BpValue::Bool(rest == "true"),
+        "i" => BpValue::Int(rest.parse().map_err(|_| bad())?),
+        "f" => BpValue::Float(rest.parse().map_err(|_| bad())?),
+        "s" => BpValue::Str(rest.to_string()),
+        "v" => {
+            let [x, y, z] = three()?;
+            BpValue::Vector(Vector::new(x, y, z))
+        }
+        "r" => {
+            let [p, y, r] = three()?;
+            BpValue::Rotator(Rotator::new(p, y, r))
+        }
+        _ => return Err(bad()),
+    })
+}
+
+/// A slot's values, read from its file the first time if the world has a
+/// save folder. `None` if there is no such save.
+fn load_slot(world: &mut World, slot: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    if let Some(values) = world.save_slots.get(slot) {
+        return Some(values.clone());
+    }
+    let text =
+        std::fs::read_to_string(world.save_dir.as_ref()?.join(format!("{slot}.sav"))).ok()?;
+    let values: std::collections::BTreeMap<String, String> = text
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (unescape_save(k), unescape_save(v)))
+        .collect();
+    world.save_slots.insert(slot.to_string(), values.clone());
+    Some(values)
+}
+
+/// Writes a slot to its file, if the world has a save folder.
+fn write_slot(world: &World, slot: &str) -> Result<(), String> {
+    let (Some(dir), Some(values)) = (&world.save_dir, world.save_slots.get(slot)) else {
+        return Ok(());
+    };
+    let text: String = values
+        .iter()
+        .map(|(k, v)| format!("{}={}\n", escape_save(k), escape_save(v)))
+        .collect();
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(dir.join(format!("{slot}.sav")), text))
+        .map_err(|e| format!("SaveGameToSlot: cannot write slot '{slot}': {e}"))
+}
+
+fn escape_save(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('=', "\\e")
+}
+
+fn unescape_save(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('e') => out.push('='),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
 /// Clicks the button widget `name`: `WidgetClicked(Name)` on the actor
 /// that made it. Errors if there is no such visible button.
 pub fn click_widget(world: &mut World, name: &str) -> Result<(), String> {
@@ -2751,6 +2863,50 @@ pub fn call_builtin(
         "restartlevel" => {
             world.restart_requested = true;
             BpValue::None
+        }
+        // OpenLevel("Name"): the scene's `level Name` block is built in a new
+        // world once this frame is done.
+        "openlevel" => {
+            world.open_level_requested = Some(arg(&a, 0, name)?.string()?.to_string());
+            BpValue::None
+        }
+        "getcurrentlevelname" => BpValue::Str(world.current_level.clone().unwrap_or_default()),
+        // Save games: a slot holds values by name and outlives the level.
+        "savegametoslot" => {
+            // SaveGameToSlot("Slot", "Key", value, "Key2", value2, ...)
+            let slot = save_slot_name(arg(&a, 0, name)?.string()?)?;
+            if a.len() % 2 != 1 {
+                return Err(format!("{name}: give the slot, then key, value pairs"));
+            }
+            let mut values = load_slot(world, &slot).unwrap_or_default();
+            for pair in a[1..].chunks(2) {
+                values.insert(pair[0].string()?.to_string(), save_text(&pair[1])?);
+            }
+            world.save_slots.insert(slot.clone(), values);
+            write_slot(world, &slot)?;
+            BpValue::Bool(true)
+        }
+        "loadgamefromslot" => {
+            // LoadGameFromSlot("Slot", "Key"[, default])
+            let slot = save_slot_name(arg(&a, 0, name)?.string()?)?;
+            let key = arg(&a, 1, name)?.string()?.to_string();
+            match load_slot(world, &slot).and_then(|v| v.get(&key).cloned()) {
+                Some(text) => parse_save_text(&text)?,
+                None => a.get(2).cloned().unwrap_or(BpValue::None),
+            }
+        }
+        "doessavegameexist" => {
+            let slot = save_slot_name(arg(&a, 0, name)?.string()?)?;
+            BpValue::Bool(load_slot(world, &slot).is_some())
+        }
+        "deletegameinslot" => {
+            let slot = save_slot_name(arg(&a, 0, name)?.string()?)?;
+            let existed = load_slot(world, &slot).is_some();
+            world.save_slots.remove(&slot);
+            if let Some(dir) = &world.save_dir {
+                let _ = std::fs::remove_file(dir.join(format!("{slot}.sav")));
+            }
+            BpValue::Bool(existed)
         }
         "stopmovement" => {
             crate::ai::stop_movement(world, actor(world, 0)?);

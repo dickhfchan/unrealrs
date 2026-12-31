@@ -83,6 +83,10 @@ impl Game {
         allow_fs: bool,
     ) -> Result<Self, String> {
         let mut session = Session::new(make_world);
+        // Save games go beside the scene, as Unreal's Saved/SaveGames.
+        if allow_fs {
+            session.world.save_dir = base_dir.as_ref().map(|d| d.join("Saved").join("SaveGames"));
+        }
         session.base_dir = base_dir;
         session.allow_fs = allow_fs;
         let (output, error) = session.run_script(source);

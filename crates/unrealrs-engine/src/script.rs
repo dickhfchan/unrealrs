@@ -115,6 +115,11 @@ One command per line; # starts a comment.
                            ClearTimerByFunctionName(name)
                            IsInputKeyDown(GetPlayerController(0), \"R\")
                            RestartLevel() builds the level again from the start
+                           OpenLevel(\"Name\") builds a `level` block in a new world;
+                           GetCurrentLevelName()
+                           SaveGameToSlot(\"Slot\", \"Key\", v, ...) LoadGameFromSlot(\"Slot\",
+                           \"Key\"[, default]) DoesSaveGameExist DeleteGameInSlot (slots outlive
+                           levels; `unrealrs play` writes them to Saved/SaveGames by the scene)
                          AI (an ai=true pawn, a navmesh): AIMoveTo(pawn, loc | actor
                            [, acceptance]) MoveToLocation(pawn, loc[, acceptance])
                            MoveToActor(pawn, actor[, acceptance]) (follows it)
@@ -375,6 +380,8 @@ One command per line; # starts a comment.
     flushdormancy <Actor>            FlushNetDormancy
     netstat                          roles, remote roles and owners in this world
     save <file> | load <file>        scene JSON; load only before the first run
+    level <Name> ... endlevel        a level: its lines are built only when it is opened
+                                 (the first level at the start, others by OpenLevel)
     savescene <file.ues>             write the game built so far as a scene script
                          for `unrealrs play`: every command that ran, but for
                          looking ones (dump, trace, ...), run, and after the first
@@ -411,6 +418,16 @@ pub struct Session {
     pub net: Option<crate::net::NetSession>,
     /// Animation sequences and montages defined so far.
     pub anim: crate::anim::AnimLibrary,
+    /// The scene's levels (`level <Name>` ... `endlevel`), by name, with
+    /// their lines, in the order defined.
+    pub levels: Vec<(String, Vec<String>)>,
+    /// A `level` block being read: its name and lines so far.
+    level_block: Option<(String, Vec<String>)>,
+    /// The level to build when its block is read: `None` builds the first.
+    level_target: Option<String>,
+    /// Above zero while a level's own lines run: they are not kept in the
+    /// transcript, which keeps the level block itself.
+    in_level_body: u32,
     /// A `tree` being read: its name, blackboard and lines so far.
     /// A `class` block being read: its header, its lines and how deep in
     /// nested blocks the next line is.
@@ -598,6 +615,10 @@ impl Session {
             events_reported: 0,
             allow_fs: true,
             base_dir: None,
+            levels: Vec::new(),
+            level_block: None,
+            level_target: None,
+            in_level_body: 0,
             frame_log: None,
             events_logged: 0,
             net: None,
@@ -633,9 +654,24 @@ impl Session {
     /// If a script called `RestartLevel`, builds the level again: a new world,
     /// set up by the commands `scene_script` keeps. Returns whether it did.
     pub fn restart_if_asked(&mut self) -> bool {
-        if !self.world.restart_requested {
+        let open = self.world.open_level_requested.take();
+        if let Some(level) = &open {
+            if !self
+                .levels
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case(level))
+            {
+                self.world.log(format!("OpenLevel: no level '{level}'"));
+                return false;
+            }
+        }
+        if !self.world.restart_requested && open.is_none() {
             return false;
         }
+        // The level to build: the one asked for, or this one again.
+        self.level_target = open.clone().or_else(|| self.world.current_level.clone());
+        let slots = std::mem::take(&mut self.world.save_slots);
+        let save_dir = self.world.save_dir.take();
         let lines = std::mem::take(&mut self.transcript);
         // The models read before are kept: a play server reads no files once
         // its scene is built.
@@ -646,14 +682,91 @@ impl Session {
         self.world.models = models;
         self.events_reported = 0;
         self.gas.clear();
+        self.levels.clear();
         self.has_run = false;
+        self.world.save_slots = slots;
+        self.world.save_dir = save_dir;
         for line in &lines {
             // Each ran once without error; the record is rebuilt as they run.
             let _ = self.exec_line(line);
         }
+        self.level_target = None;
         self.world.presentation.continue_from(&before);
-        self.world.log("RestartLevel".to_string());
+        self.world.log(match &open {
+            Some(level) => format!("OpenLevel {level}"),
+            None => "RestartLevel".to_string(),
+        });
         true
+    }
+
+    /// A line of a `level` block, or the line starting one. Returns `None`
+    /// for a line that is neither.
+    fn level_line(&mut self, line: &str) -> Option<Result<Vec<String>, String>> {
+        let words: Vec<&str> = line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        if let Some((name, body)) = &mut self.level_block {
+            if words.as_slice() != ["endlevel"] {
+                body.push(line.to_string());
+                return Some(Ok(Vec::new()));
+            }
+            let (name, body) = (name.clone(), std::mem::take(body));
+            self.level_block = None;
+            // Kept whole in the transcript: a rebuilt world reads it again.
+            if self.in_level_body == 0 {
+                self.transcript.push(format!("level {name}"));
+                self.transcript.extend(body.iter().cloned());
+                self.transcript.push("endlevel".to_string());
+            }
+            self.levels.push((name.clone(), body.clone()));
+            let build = self.world.current_level.is_none()
+                && self
+                    .level_target
+                    .as_ref()
+                    .is_none_or(|t| t.eq_ignore_ascii_case(&name));
+            if !build {
+                return Some(Ok(Vec::new()));
+            }
+            self.world.current_level = Some(name.clone());
+            self.in_level_body += 1;
+            let mut out = Vec::new();
+            let mut result = Ok(());
+            for (i, l) in body.iter().enumerate() {
+                match self.exec_line(l) {
+                    Ok(lines) => out.extend(lines),
+                    Err(e) => {
+                        result = Err(format!("level {name}, line {}: {e}", i + 1));
+                        break;
+                    }
+                }
+            }
+            self.in_level_body -= 1;
+            return Some(result.map(|()| out));
+        }
+        if self.class_block.is_none() && self.tree_block.is_none() && self.ability_block.is_none() {
+            match words.as_slice() {
+                ["level", name] => {
+                    if self.in_level_body > 0 {
+                        return Some(Err("a level cannot hold another level".into()));
+                    }
+                    if self
+                        .levels
+                        .iter()
+                        .any(|(n, _)| n.eq_ignore_ascii_case(name))
+                    {
+                        return Some(Err(format!("level '{name}' is already defined")));
+                    }
+                    self.level_block = Some((name.to_string(), Vec::new()));
+                    return Some(Ok(Vec::new()));
+                }
+                ["endlevel"] => return Some(Err("endlevel without level".into())),
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Whether a top-level command belongs in `scene_script`.
@@ -880,6 +993,9 @@ impl Session {
 
     /// Runs one command and returns the lines it printed.
     pub fn exec_line(&mut self, line: &str) -> Result<Vec<String>, String> {
+        if let Some(result) = self.level_line(line) {
+            return result;
+        }
         let in_block = |s: &Self| {
             s.class_block.is_some() || s.tree_block.is_some() || s.ability_block.is_some()
         };
@@ -894,11 +1010,11 @@ impl Session {
         } else if was_in_block {
             // The block's last line: keep the whole block if it was defined.
             let block = std::mem::take(&mut self.pending_block);
-            if result.is_ok() {
+            if result.is_ok() && self.in_level_body == 0 {
                 self.transcript.extend(block);
                 self.transcript.push(line.to_string());
             }
-        } else if result.is_ok() && keep && !line.trim().is_empty() {
+        } else if result.is_ok() && keep && !line.trim().is_empty() && self.in_level_body == 0 {
             self.transcript.push(line.to_string());
         }
         let command = line.split_whitespace().next();
