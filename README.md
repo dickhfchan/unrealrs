@@ -186,6 +186,10 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   to its channel: Visibility for Blueprint traces, damage and sight, Camera for the camera arm, and the
   character's own for its floor checks. With no channel responses set, nothing changes (every recorded
   scene is as before). There are no custom channels or profiles.
+- buttons and menus: `SetWidgetButton(name, text[, anchor])` makes a button; clicked, the actor that made it
+  gets `WidgetClicked(Name)`. The play page draws it as a button and sends the click; agents and tests
+  press one with `click <Widget>`. `SetShowMouseCursor(true)` makes the play page let go of the mouse, as
+  a menu needs, and `false` lets a click capture it again.
 
 ## What exists
 

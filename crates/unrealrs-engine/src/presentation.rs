@@ -202,6 +202,9 @@ pub enum WidgetKind {
     Text,
     /// A progress bar, `percent` full.
     Bar,
+    /// A button showing `text`; clicked, it raises `WidgetClicked(Name)` on
+    /// the actor that made it (a UMG button's `OnClicked`).
+    Button,
 }
 
 /// An on-screen widget.
@@ -216,6 +219,8 @@ pub struct Widget {
     /// `rrggbb`, or `None` for the default.
     pub color: Option<String>,
     pub visible: bool,
+    /// For a button, the actor told when it is clicked.
+    pub owner: Option<crate::world::ActorId>,
 }
 
 /// A world's sounds and widgets.
@@ -229,6 +234,9 @@ pub struct Presentation {
     pub widgets: Vec<Widget>,
     /// Counts the `sound` definitions made, so a viewer knows to fetch them again.
     pub sounds_version: u64,
+    /// The game wants the mouse cursor shown (`bShowMouseCursor`), as for a
+    /// menu: the play page lets go of the mouse so its buttons can be clicked.
+    pub show_cursor: bool,
 }
 
 impl Presentation {
@@ -317,6 +325,7 @@ impl Presentation {
                     percent: 0.0,
                     color: None,
                     visible: true,
+                    owner: None,
                 });
                 self.widgets.len() - 1
             }
@@ -347,6 +356,7 @@ impl Presentation {
                     match w.kind {
                         WidgetKind::Text => "text",
                         WidgetKind::Bar => "bar",
+                        WidgetKind::Button => "button",
                     },
                     w.anchor.name(),
                     json_str(&w.text),

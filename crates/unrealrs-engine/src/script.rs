@@ -98,6 +98,10 @@ One command per line; # starts a comment.
                            SetWidgetText(name, text[, anchor]) SetWidgetPercent(name,
                            0..1[, anchor]) SetWidgetColor(name, \"rrggbb\")
                            SetWidgetVisibility(name, bool) RemoveWidget(name)
+                           SetWidgetButton(name, text[, anchor]) (a button: clicked, the
+                           actor that made it gets event WidgetClicked(Name))
+                           SetShowMouseCursor([pc,] bool) (a menu: the play page lets go
+                           of the mouse so its buttons can be clicked)
                            SetTimerByFunctionName(name, seconds, looping)
                            ClearTimerByFunctionName(name)
                            IsInputKeyDown(GetPlayerController(0), \"R\")
@@ -212,6 +216,7 @@ One command per line; # starts a comment.
     press <Pawn|Controller> <Key> [value=x[,y[,z]]]   a key goes down (mouse keys
                                  move for one frame); release <Pawn> <Key>
     actions <Pawn|Controller>    print the input actions' states
+    click <Widget>               click a button widget (its maker gets WidgetClicked)
     camera <Actor> [Name] [loc=] [rot=] [fov=<deg>] [pawncontrol=true]
           [arm=<cm>] [socket=x,y,z] [target=x,y,z] [probe=<cm>] [collision=false]
           [lag=<speed>] [inherit=pyr]   a camera, on a spring arm if any arm
@@ -670,6 +675,7 @@ impl Session {
             "input",
             "press",
             "release",
+            "click",
             "impulse",
             "radialimpulse",
             "damage",
@@ -972,6 +978,10 @@ impl Session {
                 self.world.destroy(id);
             }
             ("input", [name]) => self.input(name, &args)?,
+            ("click", [widget]) => {
+                args.no_pairs()?;
+                crate::blueprint::click_widget(&mut self.world, widget)?;
+            }
             (
                 "inputaction" | "inputmap" | "inputcontext" | "inputbind" | "inputdefaults"
                 | "press" | "release" | "actions",

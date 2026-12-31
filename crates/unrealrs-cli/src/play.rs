@@ -10,7 +10,8 @@
 //!   sound definitions).
 //! - `GET /frame` the latest frame's JSON, for polling.
 //! - `POST /input` lines of `press <Key> [x [y [z]]]`, `release <Key>`,
-//!   `releaseall` and `mouse <dx> <dy>` for the first player controller.
+//!   `releaseall` and `mouse <dx> <dy>` for the first player controller,
+//!   and `click <Widget>` for a button widget.
 //! - `POST /exec` scene-script commands (no file access), answered with
 //!   their output, as the MCP server's `exec`.
 //! - `GET /model?f=<file>` a model a frame's shape names by `"m"`, as
@@ -138,7 +139,7 @@ impl Game {
         let log: Vec<String> = self.log.iter().map(|l| json_str(l)).collect();
         self.frame_json = format!(
             "{{\"frame\":{},\"time\":{},\"view\":{},\"hud\":{},\"shapes\":{},\"log\":[{}],\
-             \"ui\":{},\"sfx\":{},\"sv\":{}}}",
+             \"ui\":{},\"cursor\":{},\"sfx\":{},\"sv\":{}}}",
             world.frame(),
             unrealrs_core::num(world.time_seconds()),
             view,
@@ -146,6 +147,7 @@ impl Game {
             draw_list_json(world),
             log.join(","),
             world.presentation.widgets_json(),
+            world.presentation.show_cursor,
             // The last second's sounds: a page skipping frames still hears
             // each once, by its "q".
             world
@@ -158,6 +160,17 @@ impl Game {
     /// Applies one line of page input to the first player controller.
     pub fn input(&mut self, line: &str) -> Result<(), String> {
         let world = &mut self.session.world;
+        // `click <Widget>`: a button on the page was clicked.
+        if let ["click", widget] = line.split_whitespace().collect::<Vec<_>>().as_slice() {
+            if widget.len() > 64
+                || !widget
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Err(format!("bad widget name '{widget}'"));
+            }
+            return unrealrs_engine::blueprint::click_widget(world, widget);
+        }
         let pc = *world
             .player_controllers()
             .first()
@@ -823,7 +836,9 @@ hud hello
         let mut game = Game::new(SCENE, World::new, None).unwrap();
         assert!(game.frame_json.contains("\"hud\":\"hello\""));
         assert!(game.frame_json.contains("\"k\":\"capsule\""));
-        assert!(game.frame_json.contains("\"ui\":[],\"sfx\":[],\"sv\":0}"));
+        assert!(game
+            .frame_json
+            .contains("\"ui\":[],\"cursor\":false,\"sfx\":[],\"sv\":0}"));
         game.input("press W").unwrap();
         for _ in 0..30 {
             game.step(1.0 / 60.0);

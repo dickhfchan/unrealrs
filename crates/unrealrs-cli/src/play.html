@@ -29,6 +29,10 @@ canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
 #log { max-width: 70vw; overflow: hidden; }
 #help { white-space: normal; max-width: calc(100vw - 48px); }
 #hud:empty, #log:empty { display: none; }
+.wbtn { pointer-events: auto; cursor: pointer; font: inherit; font-size: 17px; color: #e6e6e6;
+  border: 1px solid rgba(230, 230, 230, 0.35); padding: 8px 16px; }
+.wbtn:hover { background: rgba(60, 70, 90, 0.8); }
+[data-a="center"] .wbtn { font-size: 22px; padding: 10px 22px; }
 </style>
 </head>
 <body>
@@ -120,7 +124,12 @@ addEventListener("keyup", (e) => {
   queue.push("release " + k);
 });
 addEventListener("blur", () => { held.clear(); queue.push("releaseall"); });
-canvas.addEventListener("click", () => canvas.requestPointerLock && canvas.requestPointerLock());
+// The game may ask for the cursor (a menu): then the mouse is let go and the
+// canvas does not capture it.
+let wantsCursor = false;
+canvas.addEventListener("click", () => {
+  if (!wantsCursor && canvas.requestPointerLock) canvas.requestPointerLock();
+});
 const buttons = ["LeftMouseButton", "MiddleMouseButton", "RightMouseButton"];
 canvas.addEventListener("mousedown", (e) => { if (buttons[e.button]) queue.push("press " + buttons[e.button]); });
 canvas.addEventListener("mouseup", (e) => { if (buttons[e.button]) queue.push("release " + buttons[e.button]); });
@@ -249,6 +258,12 @@ function updateWidgets(list) {
         el.className = "panel wb";
         el.appendChild(document.createElement("div")).className = "fill";
         el.appendChild(document.createElement("span"));
+      } else if (w.k === "button") {
+        el = document.createElement("button");
+        el.dataset.k = w.k;
+        el.className = "panel wbtn";
+        const name = w.n;
+        el.addEventListener("click", (e) => { e.stopPropagation(); queue.push("click " + name); });
       } else el.className = "panel wt";
       widgetEls.set(w.n, el);
     }
@@ -722,6 +737,8 @@ function draw() {
   }
   const view = frame.view;
   updateWidgets(frame.ui);
+  wantsCursor = !!frame.cursor;
+  if (wantsCursor && document.pointerLockElement) document.exitPointerLock();
   hud.textContent = frame.hud || "";
   logBox.textContent = (frame.log || []).join("\n");
   const l = view.loc.map((v) => v.toFixed(0)).join(", "), r = view.rot.map((v) => v.toFixed(1)).join(", ");

@@ -2117,6 +2117,31 @@ pub(crate) fn input_events(
     }
 }
 
+/// Clicks the button widget `name`: `WidgetClicked(Name)` on the actor
+/// that made it. Errors if there is no such visible button.
+pub fn click_widget(world: &mut World, name: &str) -> Result<(), String> {
+    use crate::presentation::WidgetKind;
+    let widget = world
+        .presentation
+        .widget(name)
+        .ok_or_else(|| format!("no widget '{name}'"))?;
+    if widget.kind != WidgetKind::Button {
+        return Err(format!("widget '{name}' is not a button"));
+    }
+    if !widget.visible {
+        return Err(format!("button '{name}' is hidden"));
+    }
+    let owner = widget.owner.filter(|&o| world.is_valid(o));
+    world.log(format!("Clicked {name}"));
+    if let Some(id) = owner {
+        let args = vec![BpValue::Str(name.to_string())];
+        world.with_behavior_as::<ScriptBehavior, _>(id, |b, w| {
+            b.event(id, w, "WidgetClicked", args)
+        });
+    }
+    Ok(())
+}
+
 /// Calls a script function on another actor.
 fn call_on(
     world: &mut World,
@@ -3125,6 +3150,39 @@ pub fn call_builtin(
                 .presentation
                 .play(frame, &sound, location, volume, pitch)
                 .map_err(|e| format!("{name}: {e}"))?;
+            BpValue::None
+        }
+        // SetWidgetButton(name, text[, anchor]): a button; clicked, this
+        // actor's WidgetClicked(Name) runs.
+        "setwidgetbutton" => {
+            use crate::presentation::{Anchor, WidgetKind};
+            let widget = arg(&a, 0, name)?.string()?.to_string();
+            let text = arg(&a, 1, name)?.to_text(Some(world));
+            let anchor = match a.get(2) {
+                Some(v) => Some(Anchor::parse(v.string()?).map_err(|e| format!("{name}: {e}"))?),
+                None => None,
+            };
+            let w = world
+                .presentation
+                .widget_mut(&widget, WidgetKind::Button, anchor);
+            if w.kind != WidgetKind::Button {
+                return Err(format!("{name}: widget '{widget}' is not a button"));
+            }
+            w.text = text;
+            w.owner = Some(me);
+            BpValue::None
+        }
+        // SetShowMouseCursor([pc,] show): a menu wants the cursor.
+        "setshowmousecursor" => {
+            let show = a
+                .iter()
+                .rev()
+                .find_map(|v| match v {
+                    BpValue::Bool(b) => Some(*b),
+                    _ => None,
+                })
+                .ok_or_else(|| format!("{name}: expected true or false"))?;
+            world.presentation.show_cursor = show;
             BpValue::None
         }
         "setwidgettext" | "setwidgetpercent" => {

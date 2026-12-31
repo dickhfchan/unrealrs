@@ -610,3 +610,56 @@ run 1",
         "{log:?}"
     );
 }
+
+#[test]
+fn a_button_widget_tells_the_actor_that_made_it_when_clicked() {
+    let (mut s, _) = session_log(
+        "class Menu : Info
+  var Plays = 0
+  event BeginPlay
+    SetWidgetText(\"Title\", \"Crate toss\", \"center\")
+    SetWidgetButton(\"Start\", \"Start\", \"center\")
+    SetWidgetButton(\"Quit\", \"Quit\", \"center\")
+    SetShowMouseCursor(true)
+  end
+  event WidgetClicked(Name)
+    if Name == \"Start\"
+      Plays += 1
+      RemoveWidget(\"Title\")
+      SetWidgetVisibility(\"Start\", false)
+      SetShowMouseCursor(false)
+      PrintString(\"started \" + ToString(Plays))
+    else
+      PrintString(\"quit\")
+    end
+  end
+end
+spawn Menu M
+run 1",
+    );
+    let start = s.world.presentation.widget("Start").unwrap();
+    assert_eq!(
+        start.kind,
+        unrealrs_engine::presentation::WidgetKind::Button
+    );
+    assert!(s.world.presentation.show_cursor);
+    assert!(s
+        .world
+        .presentation
+        .widgets_json()
+        .contains("\"n\":\"Start\",\"k\":\"button\""));
+    s.exec_line("click Start").unwrap();
+    s.exec_line("run 1").unwrap();
+    let log = s.drain_events();
+    assert!(log.iter().any(|l| l.ends_with("started 1")), "{log:?}");
+    assert!(!s.world.presentation.show_cursor);
+    assert!(s.world.presentation.widget("Title").is_none());
+    // Hidden now: clicking it is refused, and nothing runs.
+    assert!(s.exec_line("click Start").unwrap_err().contains("hidden"));
+    assert!(s
+        .exec_line("click Title")
+        .unwrap_err()
+        .contains("no widget"));
+    s.exec_line("click Quit").unwrap();
+    assert!(s.drain_events().iter().any(|l| l.ends_with("quit")));
+}
