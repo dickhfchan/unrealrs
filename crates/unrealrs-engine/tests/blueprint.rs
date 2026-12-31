@@ -1099,3 +1099,67 @@ fn actors_can_be_scaled_hidden_attached_and_have_collision_turned_off() {
         .collect();
     assert!(!drawn.contains(&"Wall".to_string()) && drawn.contains(&"Lamp".to_string()));
 }
+
+#[test]
+fn a_class_declares_its_components_and_its_construction_script_and_begin_play_see_them() {
+    let (mut s, out) = session_log(
+        "skeleton Stick root:-:0,0,0 tip:root:0,0,50\n\
+         spawn Actor Ground loc=0,0,-50 box=2000,2000,50 collision=block\n\
+         class Torch : Actor\n\
+         \x20 defaults box=10,10,40 collision=block\n\
+         \x20 component Trigger radius=120 collision=overlap\n\
+         \x20 component Flame particles=Fire loc=0,0,45\n\
+         \x20 component Pose skeleton=Stick\n\
+         \x20 var Tip = MakeVector(0, 0, 0)\n\
+         \x20 event ConstructionScript\n\
+         \x20   Tip = GetSocketLocation(self, \"tip\")\n\
+         \x20 end\n\
+         end\n\
+         class Ball : Actor\n\
+         \x20 defaults radius=20 physics=true mass=10 collision=block\n\
+         \x20 event BeginPlay\n\
+         \x20   AddImpulse(self, Vector(0, 0, 3000), true)\n\
+         \x20   PrintString(\"ball up \" + ToString(GetVelocity(self).Z))\n\
+         \x20 end\n\
+         end\n\
+         class Thrower : Actor\n\
+         \x20 event BeginPlay\n\
+         \x20   SpawnActor(\"Ball\", Vector(500, 0, 100))\n\
+         \x20 end\n\
+         end\n\
+         spawn Torch T loc=0,0,40\n\
+         spawn Thrower Th\n\
+         spawn Pawn Walker loc=300,0,90.15 capsule=34,88 collision=block walk=-1,0\n\
+         run 30\n",
+    );
+    assert!(!out.iter().any(|l| l.contains("ScriptError")), "{out:?}");
+    let t = s.world.find_actor("T").unwrap();
+    // Its own box first (the root), then the trigger sphere.
+    let root = s
+        .world
+        .component::<unrealrs_engine::ShapeComponent>(t)
+        .unwrap();
+    assert!(root.name.is_empty() && root.response == unrealrs_engine::CollisionResponse::Block);
+    assert_eq!(s.world.shape_names(t), ["Trigger"]);
+    // The flame follows it, and the construction script saw the skeleton.
+    assert_eq!(s.world.particles.emitters[0].attached, Some(t));
+    match var(&s, "T", "Tip") {
+        BpValue::Vector(v) => assert!((v.z - 90.0).abs() < 1e-6, "{v:?}"),
+        other => panic!("{other:?}"),
+    }
+    // The walker reaches the trigger and overlaps it.
+    s.exec_line("run 60").unwrap();
+    let log = s.drain_events();
+    let overlap = |l: &String| {
+        l.contains("BeginOverlap") && l.contains(" T ")
+            || l.ends_with("BeginOverlap T Walker")
+            || l.ends_with("BeginOverlap Walker T")
+    };
+    assert!(out.iter().chain(&log).any(overlap), "{out:?}");
+    // A ball spawned at run time has its body in its BeginPlay: the impulse lifts it.
+    assert!(out.iter().any(|l| l.ends_with("ball up 3000.0")), "{out:?}");
+    // A bad component fails the class.
+    assert!(s.exec_line("class Bad : Actor").is_ok());
+    assert!(s.exec_line("  component X loc=1,2,3").is_ok());
+    assert!(s.exec_line("end").is_err());
+}

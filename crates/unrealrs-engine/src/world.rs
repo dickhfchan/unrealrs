@@ -430,6 +430,9 @@ pub struct World {
     /// `OpenLevel` was called with this level: the session builds it, once
     /// this frame is done.
     pub open_level_requested: Option<String>,
+    /// While above zero, a spawn does not begin play: its spawner adds its
+    /// components and calls `finish_spawning`.
+    pub(crate) defer_begin_play: u32,
     /// The step of the frame being ticked, or the last one (`GetWorldDeltaSeconds`).
     pub delta_seconds: f64,
     /// Blueprint structs, enums and data tables (see `crate::bp_types`).
@@ -518,6 +521,7 @@ impl World {
             particles: crate::particles::Particles::default(),
             skeletal: crate::skeleton::SkeletalLibrary::default(),
             delta_seconds: 0.0,
+            defer_begin_play: 0,
             bp_types: crate::bp_types::BpTypes::default(),
             current_level: None,
             save_slots: std::collections::BTreeMap::new(),
@@ -897,10 +901,19 @@ impl World {
         // An actor a client spawns for a replicated one takes its role and
         // initial state before BeginPlay.
         crate::net::on_spawned(self, id);
-        if self.begun {
+        if self.begun && self.defer_begin_play == 0 {
             self.begin_play_actor(id);
         }
         Ok(id)
+    }
+
+    /// Begins play for an actor spawned while BeginPlay was held back
+    /// (`defer_begin_play`), once its components are in place
+    /// (`FinishSpawning`).
+    pub(crate) fn finish_spawning(&mut self, id: ActorId) {
+        if self.begun {
+            self.begin_play_actor(id);
+        }
     }
 
     /// `AActor::Destroy`: EndPlay runs now; the slot is reclaimed at end of frame.

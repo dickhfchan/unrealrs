@@ -32,6 +32,11 @@ One command per line; # starts a comment.
                              end
                            end
                          lines: defaults <spawn pairs>, var <Name> = <value>,
+                         component <Name> radius=|box=|capsule=|convex=|tris= [loc=] [rot=]
+                         [scale=] [collision=] [parent=] | particles=<System> [loc=] |
+                         skeleton=<Skeleton> [skelmesh options] (added at every spawn,
+                         after the spawn line's own; then event ConstructionScript runs,
+                         then BeginPlay),
                          dispatcher <OnName>(<params>), implements <Interface>[, ...],
                          event <BeginPlay|Tick(dt)|EndPlay(reason)|ActorBeginOverlap(o)|
                          ActorEndOverlap(o)|Hit(o, loc, normal)|AnyDamage(d, by, causer)|
@@ -2608,7 +2613,12 @@ pub(crate) fn spawn_actor(
     let mass = shape
         .as_ref()
         .map_or(1.0, |s| RigidBodyComponent::mass_of(&s.shape));
-    let id = world.spawn(class, transform, name)?;
+    // Play begins once its components, its class's and its construction
+    // script are in place (as `SpawnActorDeferred` and `FinishSpawning`).
+    world.defer_begin_play += 1;
+    let spawned = world.spawn(class, transform, name);
+    world.defer_begin_play -= 1;
+    let id = spawned?;
     // The shape goes first so a movement component finds it when it ticks.
     if let Some(shape) = shape {
         let mut shape = shape.with_response(response.unwrap_or(CollisionResponse::Overlap));
@@ -2695,7 +2705,90 @@ pub(crate) fn spawn_actor(
             ));
         }
     }
+    if let Err(e) = add_class_components(world, id, class) {
+        world.destroy(id);
+        return Err(e);
+    }
+    // The construction script, with every component in place.
+    world.with_behavior_as::<crate::blueprint::ScriptBehavior, _>(id, |b, w| {
+        b.event(id, w, "ConstructionScript", Vec::new())
+    });
+    world.finish_spawning(id);
     Ok(id)
+}
+
+/// Adds the components a script class declares (`component <Name> ...`).
+fn add_class_components(world: &mut World, id: crate::ActorId, class: &str) -> Result<(), String> {
+    let Some(def) = world.script_class(class) else {
+        return Ok(());
+    };
+    for (name, pairs) in &def.components {
+        let fail = |e: String| format!("{class} component {name}: {e}");
+        let get = |key: &str| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str())
+        };
+        if let Some(system) = get("particles") {
+            let mut at = Vector::ZERO;
+            for (k, v) in pairs {
+                match k.as_str() {
+                    "particles" => {}
+                    "loc" => at = vec3(k, v).map_err(fail)?,
+                    _ => return Err(fail(format!("unknown particles option '{k}'"))),
+                }
+            }
+            world
+                .particles
+                .spawn(system, at, Rotator::ZERO, Some(id))
+                .map_err(fail)?;
+            continue;
+        }
+        if let Some(skeleton) = get("skeleton") {
+            let actor = world.actor_name(id);
+            let rest: Vec<(&str, &str)> = pairs
+                .iter()
+                .filter(|(k, _)| k != "skeleton")
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            crate::skeleton::command(world, "skelmesh", &[actor.as_str(), skeleton], &rest)
+                .map_err(fail)?;
+            continue;
+        }
+        let mut relative = Transform::IDENTITY;
+        let mut shape = None;
+        let mut response = CollisionResponse::Overlap;
+        let mut parent = String::new();
+        for (k, v) in pairs {
+            if transform_arg(&mut relative, k, v).map_err(fail)? {
+                continue;
+            }
+            if let Some(s) = shape_arg(k, v).map_err(fail)? {
+                shape = Some(s);
+                continue;
+            }
+            match k.as_str() {
+                "collision" => response = collision_arg(v).map_err(fail)?,
+                "parent" => parent = v.clone(),
+                _ => return Err(fail(format!("unknown component option '{k}'"))),
+            }
+        }
+        let shape = shape.ok_or_else(|| fail("needs radius, box or capsule".into()))?;
+        if !parent.is_empty()
+            && !world
+                .shape_names(id)
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&parent))
+        {
+            return Err(fail(format!("no component '{parent}' to attach to")));
+        }
+        let mut shape = shape.with_response(response).with_relative(relative);
+        shape.name = name.clone();
+        shape.attach_parent = parent;
+        world.add_component(id, shape);
+    }
+    Ok(())
 }
 
 /// A file's bytes, relative to `base_dir`, where file access is allowed.

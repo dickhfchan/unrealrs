@@ -191,6 +191,11 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   `TryActivateAbility[ByTag]`, `ApplyGameplayEffect`, `GetAttribute[Base]`,
   `Add/Remove/HasMatchingGameplayTag` and `SendGameplayEvent`, on the trees, effects and abilities the
   scene defines.
+- components declared by a class: `component <Name> box=...|radius=...|capsule=...|particles=<System>|
+  skeleton=<Skeleton> ...` lines in a class add shapes, attached effects and skeletal meshes to every actor
+  of it, after the spawn line's own shape (the root). Then `event ConstructionScript` runs, and then
+  BeginPlay, as with Unreal's deferred spawning. A run-time `SpawnActor` gets all its components before
+  its BeginPlay too.
 - Blueprint data: `struct`, `enum`, `datatable` and `row` define structs, enums and data tables (rows
   inline or from a CSV file, as Unreal imports one). Scripts make a struct by calling it, read and set
   its fields, use maps (`m[k]`, `Map_*`) and enum values (`EKind.Melee`), and read rows with
@@ -791,7 +796,7 @@ not "a drop-in replacement for Unreal".
   the earliest the frame after it is sent. The game mode's single local player is not tied to a
   connection.
 - Blueprint script: `Delay` and `RetriggerableDelay` are the only latent nodes (no latent `MoveTo`),
-  there are no sets or components declared by a class, and scene `row` values cannot hold spaces
+  there are no sets, and scene `row` values cannot hold spaces
   (a data table's CSV file can); a class is
   defined for the session's world (a `reset` drops it, and `save` does not write it). The maths,
   comparison and text functions and operators are recorded against UE 5.8.4

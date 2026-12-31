@@ -352,6 +352,10 @@ pub struct ScriptClass {
     pub parent: String,
     /// `defaults` pairs, the parent's first.
     pub defaults: Vec<(String, String)>,
+    /// Components it declares (`component <Name> key=value ...`), each its
+    /// name and pairs, the parent's first: added at spawn, after the spawn
+    /// line's own, before its `ConstructionScript` and BeginPlay.
+    pub components: Vec<(String, Vec<(String, String)>)>,
     /// Variables and their defaults, the parent's first.
     vars: Vec<(String, BpValue)>,
     /// Events and functions by name; a class's own replace its parent's.
@@ -417,6 +421,7 @@ impl ScriptClass {
                 name: name.to_string(),
                 parent: parent.to_string(),
                 defaults: Vec::new(),
+                components: Vec::new(),
                 vars: Vec::new(),
                 routines: Vec::new(),
                 dispatchers: Vec::new(),
@@ -442,6 +447,39 @@ impl ScriptClass {
                             .ok_or_else(|| fail(format!("'{pair}' is not key=value")))?;
                         class.defaults.push((k.to_string(), v.to_string()));
                     }
+                    at += 1;
+                }
+                "component" => {
+                    let (component, pairs) = split_word(rest);
+                    if !is_ident(component) {
+                        return Err(fail(format!("bad component name '{component}'")));
+                    }
+                    let mut list = Vec::new();
+                    for pair in pairs.split_whitespace() {
+                        let (k, v) = pair
+                            .split_once('=')
+                            .ok_or_else(|| fail(format!("'{pair}' is not key=value")))?;
+                        list.push((k.to_string(), v.to_string()));
+                    }
+                    let kinds = list
+                        .iter()
+                        .filter(|(k, _)| {
+                            matches!(
+                                k.as_str(),
+                                "radius" | "box" | "capsule" | "convex" | "tris" | "particles" | "skeleton"
+                            )
+                        })
+                        .count();
+                    if kinds != 1 {
+                        return Err(fail(format!(
+                            "component {component}: give one of radius=, box=, capsule=, convex=, \
+                             tris=, particles= or skeleton="
+                        )));
+                    }
+                    if class.components.iter().any(|(c, _)| c.eq_ignore_ascii_case(component)) {
+                        return Err(fail(format!("component '{component}' is declared twice")));
+                    }
+                    class.components.push((component.to_string(), list));
                     at += 1;
                 }
                 "var" => {
@@ -507,7 +545,7 @@ impl ScriptClass {
                 }
                 _ => {
                     return Err(fail(format!(
-                        "expected defaults, var, dispatcher, implements, event or function, got '{word}'"
+                        "expected defaults, component, var, dispatcher, implements, event or function, got '{word}'"
                     )))
                 }
             }
@@ -1399,7 +1437,7 @@ impl ScriptBehavior {
     }
 
     /// Runs an event, if the class has it; errors are logged.
-    fn event(&mut self, me: ActorId, world: &mut World, name: &str, args: Vec<BpValue>) {
+    pub(crate) fn event(&mut self, me: ActorId, world: &mut World, name: &str, args: Vec<BpValue>) {
         let class = self.class.clone();
         let Some(routine) = class.routine(name).filter(|r| r.event) else {
             return;
