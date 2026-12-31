@@ -663,3 +663,75 @@ run 1",
     s.exec_line("click Quit").unwrap();
     assert!(s.drain_events().iter().any(|l| l.ends_with("quit")));
 }
+
+#[test]
+fn blueprint_drives_behaviour_trees_blackboards_abilities_tags_and_perception() {
+    let (s, log) = session_log(
+        "tags register Ability.Fire State.Angry Event.Poke\n\
+         blackboard BB Alert:bool Goal:vector Target:object Count:int Note:string\n\
+         tree T blackboard=BB\n\
+         sequence\n\
+         \x20 log name=Tick\n\
+         \x20 wait 10\n\
+         end\n\
+         attributeset Vital Health=100 Mana=50\n\
+         effect Hurt mod=Health:add:-30\n\
+         ability Fire tags=Ability.Fire\n\
+         \x20 wait 0.2\n\
+         end\n\
+         class Guard : Pawn\n\
+         \x20 var Seen = 0\n\
+         \x20 event BeginPlay\n\
+         \x20   RunBehaviorTree(self, \"T\")\n\
+         \x20   SetBlackboardValue(self, \"Count\", 3)\n\
+         \x20   SetBlackboardValue(self, \"Note\", \"hi\")\n\
+         \x20   SetBlackboardValue(self, \"Goal\", MakeVector(1, 2, 3))\n\
+         \x20   PrintString(\"count \" + ToString(GetBlackboardValue(self, \"Count\")))\n\
+         \x20   PrintString(\"note \" + GetBlackboardValue(self, \"Note\"))\n\
+         \x20 end\n\
+         \x20 event Tick(DeltaSeconds)\n\
+         \x20   if Seen > 0\n\
+         \x20     return\n\
+         \x20   end\n\
+         \x20   Seen = 1\n\
+         \x20   GrantAbility(self, \"Fire\")\n\
+         \x20   PrintString(\"fire \" + ToString(TryActivateAbility(self, \"Fire\")))\n\
+         \x20   ApplyGameplayEffect(self, \"Hurt\")\n\
+         \x20   PrintString(\"health \" + ToString(GetAttribute(self, \"Health\")))\n\
+         \x20   AddGameplayTag(self, \"State.Angry\")\n\
+         \x20   PrintString(\"angry \" + ToString(HasMatchingGameplayTag(self, \"State.Angry\")))\n\
+         \x20   RemoveGameplayTag(self, \"State.Angry\")\n\
+         \x20   PrintString(\"calm \" + ToString(HasMatchingGameplayTag(self, \"State.Angry\")))\n\
+         \x20 end\n\
+         \x20 event TargetPerceptionUpdated(Who, Sensed, Sense)\n\
+         \x20   if Sensed\n\
+         \x20     SetBlackboardValue(self, \"Target\", Who)\n\
+         \x20     SetBlackboardValue(self, \"Alert\", true)\n\
+         \x20     PrintString(Sense + \" saw \" + GetDisplayName(GetBlackboardValue(self, \"Target\")))\n\
+         \x20   end\n\
+         \x20 end\n\
+         end\n\
+         spawn Guard G loc=0,0,90 capsule=34,88 collision=block walk=0,0 ai=true\n\
+         gas init G sets=Vital\n\
+         perception G sight SightRadius=1000\n\
+         spawn Pawn Thief loc=500,0,90 capsule=34,88 collision=block walk=0,0\n\
+         run 2\n",
+    );
+    let has = |log: &[String], text: &str| log.iter().any(|l| l.ends_with(text));
+    assert!(has(&log, "count 3"), "{log:?}");
+    assert!(has(&log, "note hi"), "{log:?}");
+    assert!(has(&log, "Sight saw Thief"), "{log:?}");
+    let g = s.world.find_actor("G").unwrap();
+    let bb = s
+        .world
+        .component::<unrealrs_engine::blackboard::BlackboardComponent>(g)
+        .unwrap();
+    assert_eq!(
+        bb.value("Alert"),
+        Some(&unrealrs_engine::blackboard::BlackboardValue::Bool(true))
+    );
+    for text in ["fire true", "health 70.0", "angry true", "calm false"] {
+        assert!(has(&log, text), "{text}: {log:?}");
+    }
+    assert!(s.world.is_valid(g));
+}

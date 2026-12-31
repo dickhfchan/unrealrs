@@ -2223,6 +2223,25 @@ impl Behavior for ScriptBehavior {
             ],
         );
     }
+    fn target_perception_updated(
+        &mut self,
+        me: ActorId,
+        stimulus: &crate::perception::Stimulus,
+        world: &mut World,
+    ) {
+        self.native.target_perception_updated(me, stimulus, world);
+        // TargetPerceptionUpdated(Actor, Sensed, Sense) (OnTargetPerceptionUpdated).
+        self.event(
+            me,
+            world,
+            "TargetPerceptionUpdated",
+            vec![
+                BpValue::Actor(stimulus.target),
+                BpValue::Bool(stimulus.sensed),
+                BpValue::Str(stimulus.sense.name().into()),
+            ],
+        );
+    }
     fn take_damage(
         &mut self,
         me: ActorId,
@@ -2241,14 +2260,6 @@ impl Behavior for ScriptBehavior {
             "AnyDamage",
             vec![BpValue::Float(damage), actor(instigator), actor(causer)],
         );
-    }
-    fn target_perception_updated(
-        &mut self,
-        me: ActorId,
-        stimulus: &crate::perception::Stimulus,
-        world: &mut World,
-    ) {
-        self.native.target_perception_updated(me, stimulus, world);
     }
     fn properties(&self) -> Vec<(&'static str, Value)> {
         // Property names are static: the class's names live as long as it,
@@ -2958,6 +2969,225 @@ pub fn call_builtin(
                     )
                 })?;
             BpValue::Bool(pc.input.is_down(key))
+        }
+        // Behaviour trees and blackboards (AIController's RunBehaviorTree,
+        // the blackboard's SetValueAs* and GetValueAs*).
+        "runbehaviortree" => {
+            let id = actor(world, 0)?;
+            let tree_name = arg(&a, 1, name)?.string()?.to_string();
+            let tree = world
+                .ai
+                .tree(&tree_name)
+                .ok_or_else(|| format!("{name}: no tree '{tree_name}'"))?;
+            crate::bt::run_behavior_tree(world, id, tree, 1)?;
+            BpValue::Bool(true)
+        }
+        "stopbehaviortree" => {
+            let id = actor(world, 0)?;
+            crate::bt::stop_behavior_tree(world, id);
+            BpValue::None
+        }
+        "setblackboardvalue" | "getblackboardvalue" | "clearblackboardvalue" => {
+            use crate::blackboard::{BlackboardComponent, BlackboardKeyType, BlackboardValue};
+            let id = actor(world, 0)?;
+            let key = arg(&a, 1, name)?.string()?.to_string();
+            let bb = world.component::<BlackboardComponent>(id).ok_or_else(|| {
+                format!(
+                    "{name}: {} has no blackboard (RunBehaviorTree gives one)",
+                    world.actor_name(id)
+                )
+            })?;
+            let kind = bb
+                .key_type(&key)
+                .cloned()
+                .ok_or_else(|| format!("{name}: the blackboard has no key '{key}'"))?;
+            match n.as_str() {
+                "getblackboardvalue" => match bb.value(&key) {
+                    Some(BlackboardValue::Bool(b)) => BpValue::Bool(*b),
+                    Some(BlackboardValue::Int(i)) => BpValue::Int(i64::from(*i)),
+                    Some(BlackboardValue::Float(f)) => BpValue::Float(*f),
+                    Some(BlackboardValue::Vector(v)) => v.map_or(BpValue::None, BpValue::Vector),
+                    Some(BlackboardValue::Rotator(r)) => r.map_or(BpValue::None, BpValue::Rotator),
+                    Some(BlackboardValue::Object(o)) => actor_value(*o),
+                    Some(BlackboardValue::Name(s) | BlackboardValue::String(s)) => {
+                        BpValue::Str(s.clone())
+                    }
+                    Some(BlackboardValue::Enum(e)) => match &kind {
+                        BlackboardKeyType::Enum(names) => names
+                            .get(usize::from(*e))
+                            .map_or(BpValue::Int(i64::from(*e)), |n| BpValue::Str(n.clone())),
+                        _ => BpValue::Int(i64::from(*e)),
+                    },
+                    None => BpValue::None,
+                },
+                "clearblackboardvalue" => {
+                    if let Some(bb) = world.component_mut::<BlackboardComponent>(id) {
+                        bb.clear_value(&key)?;
+                    }
+                    BpValue::None
+                }
+                _ => {
+                    let v = arg(&a, 2, name)?;
+                    let value = match (&kind, &v) {
+                        (BlackboardKeyType::Bool, BpValue::Bool(b)) => BlackboardValue::Bool(*b),
+                        (BlackboardKeyType::Int, _) => BlackboardValue::Int(
+                            i32::try_from(v.int()?).map_err(|_| format!("{name}: too large"))?,
+                        ),
+                        (BlackboardKeyType::Float, _) => BlackboardValue::Float(v.number()?),
+                        (BlackboardKeyType::Vector, BpValue::None) => BlackboardValue::Vector(None),
+                        (BlackboardKeyType::Vector, _) => {
+                            BlackboardValue::Vector(Some(v.vector()?))
+                        }
+                        (BlackboardKeyType::Rotator, BpValue::None) => {
+                            BlackboardValue::Rotator(None)
+                        }
+                        (BlackboardKeyType::Rotator, _) => {
+                            BlackboardValue::Rotator(Some(v.rotator()?))
+                        }
+                        (BlackboardKeyType::Object, BpValue::Actor(o)) => {
+                            BlackboardValue::Object(Some(*o))
+                        }
+                        (BlackboardKeyType::Object, BpValue::None) => BlackboardValue::Object(None),
+                        (BlackboardKeyType::Name, _) => BlackboardValue::Name(v.string()?.into()),
+                        (BlackboardKeyType::String, _) => {
+                            BlackboardValue::String(v.string()?.into())
+                        }
+                        (BlackboardKeyType::Enum(names), BpValue::Str(s)) => BlackboardValue::Enum(
+                            names
+                                .iter()
+                                .position(|n| n.eq_ignore_ascii_case(s))
+                                .and_then(|i| u8::try_from(i).ok())
+                                .ok_or_else(|| {
+                                    format!("{name}: '{s}' is not a value of '{key}'")
+                                })?,
+                        ),
+                        (BlackboardKeyType::Enum(_), _) => BlackboardValue::Enum(
+                            u8::try_from(v.int()?)
+                                .map_err(|_| format!("{name}: bad enum value"))?,
+                        ),
+                        (k, v) => {
+                            return Err(format!(
+                                "{name}: key '{key}' is {k:?}, not {}",
+                                v.type_name()
+                            ))
+                        }
+                    };
+                    if let Some(bb) = world.component_mut::<BlackboardComponent>(id) {
+                        bb.set_value(&key, value)?;
+                    }
+                    BpValue::None
+                }
+            }
+        }
+        // The gameplay ability system and gameplay tags.
+        "applygameplayeffect" => {
+            let target = actor(world, 0)?;
+            let effect = arg(&a, 1, name)?.string()?.to_string();
+            let def = world
+                .gas_effects
+                .get(&effect.to_ascii_lowercase())
+                .cloned()
+                .ok_or_else(|| format!("{name}: no effect '{effect}'"))?;
+            let source = match a.get(2) {
+                Some(BpValue::Actor(s)) => Some(*s),
+                _ => Some(me),
+            };
+            let result = crate::gas::apply_effect(world, target, &def, source);
+            BpValue::Bool(!matches!(
+                result,
+                crate::gas::ApplyResult::NoAbilitySystem
+                    | crate::gas::ApplyResult::RequirementsNotMet
+                    | crate::gas::ApplyResult::Immune
+            ))
+        }
+        "grantability" => {
+            let id = actor(world, 0)?;
+            let ability = arg(&a, 1, name)?.string()?.to_string();
+            let def = world
+                .gas_abilities
+                .get(&ability.to_ascii_lowercase())
+                .cloned()
+                .ok_or_else(|| format!("{name}: no ability '{ability}'"))?;
+            if crate::gas::ability_system(world, id).is_none() {
+                return Err(format!(
+                    "{name}: {} has no ability system (gas init)",
+                    world.actor_name(id)
+                ));
+            }
+            crate::abilities::give_ability(world, id, def);
+            BpValue::None
+        }
+        "tryactivateability" => {
+            let id = actor(world, 0)?;
+            let ability = arg(&a, 1, name)?.string()?.to_string();
+            match crate::abilities::find_ability(world, id, &ability) {
+                Some(handle) => {
+                    BpValue::Bool(crate::abilities::try_activate(world, id, handle).is_ok())
+                }
+                None => BpValue::Bool(false),
+            }
+        }
+        "tryactivateabilitybytag" => {
+            let id = actor(world, 0)?;
+            let tags = crate::tags::parse_tag_list(
+                arg(&a, 1, name)?.string()?,
+                &world.gameplay_tag_registry,
+            )?;
+            BpValue::Bool(crate::abilities::try_activate_by_tag(world, id, &tags) > 0)
+        }
+        "getattribute" | "getattributebase" => {
+            let id = actor(world, 0)?;
+            let attribute = arg(&a, 1, name)?.string()?.to_string();
+            let value = crate::gas::ability_system(world, id)
+                .and_then(|asc| asc.attribute(&attribute))
+                .ok_or_else(|| {
+                    format!(
+                        "{name}: {} has no attribute '{attribute}'",
+                        world.actor_name(id)
+                    )
+                })?;
+            BpValue::Float(if n == "getattribute" {
+                value.current
+            } else {
+                value.base
+            })
+        }
+        "addgameplaytag" | "removegameplaytag" => {
+            let id = actor(world, 0)?;
+            let tag =
+                crate::tags::request(arg(&a, 1, name)?.string()?, &world.gameplay_tag_registry)?;
+            if crate::gas::ability_system(world, id).is_none() {
+                return Err(format!(
+                    "{name}: {} has no ability system (gas init)",
+                    world.actor_name(id)
+                ));
+            }
+            crate::gas::add_loose_tag(world, id, tag, n == "addgameplaytag");
+            BpValue::None
+        }
+        "hasmatchinggameplaytag" => {
+            let id = actor(world, 0)?;
+            let tag =
+                crate::tags::request(arg(&a, 1, name)?.string()?, &world.gameplay_tag_registry)?;
+            BpValue::Bool(
+                crate::gas::ability_system(world, id).is_some_and(|asc| asc.has_matching_tag(&tag)),
+            )
+        }
+        "sendgameplayevent" => {
+            let target = actor(world, 0)?;
+            let tag =
+                crate::tags::request(arg(&a, 1, name)?.string()?, &world.gameplay_tag_registry)?;
+            let magnitude = match a.get(2) {
+                Some(v) => v.number()?,
+                None => 0.0,
+            };
+            let event = crate::abilities::GameplayEventData {
+                tag,
+                instigator: Some(me),
+                target: Some(target),
+                magnitude,
+            };
+            BpValue::Int(crate::abilities::send_gameplay_event(world, target, event) as i64)
         }
         // Collision channels, on every shape of the actor.
         "setcollisionresponsetochannel"

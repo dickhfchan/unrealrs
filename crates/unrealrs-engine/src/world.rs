@@ -439,6 +439,11 @@ pub struct World {
     /// pawns it spawns and a world factory can register Rust tasks for every
     /// way a scene is run (`run`, `mcp`, `play`).
     pub ai: crate::bt::AILibrary,
+    /// The gameplay effects and abilities the script session has defined,
+    /// by lower-case name, for Blueprint (`ApplyGameplayEffect`,
+    /// `GrantAbility`).
+    pub gas_effects: HashMap<String, std::rc::Rc<crate::gas::GameplayEffectDef>>,
+    pub gas_abilities: HashMap<String, std::rc::Rc<crate::abilities::AbilityDef>>,
     /// The world's random numbers, for what Unreal leaves to chance (such as
     /// which player start `ChoosePlayerStart` picks): a deterministic stream
     /// seeded with `settings.seed`, so runs repeat. Reseed with [`World::set_seed`].
@@ -491,6 +496,8 @@ impl World {
             nav_defs: crate::nav_areas::NavDefinitions::default(),
             gameplay_tag_registry: GameplayTagRegistry::default(),
             ai: crate::bt::AILibrary::default(),
+            gas_effects: HashMap::new(),
+            gas_abilities: HashMap::new(),
             random: crate::random::RandomStream::default(),
             ticking: None,
             running_timers: false,

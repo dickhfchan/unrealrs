@@ -98,6 +98,15 @@ One command per line; # starts a comment.
                            SetWidgetText(name, text[, anchor]) SetWidgetPercent(name,
                            0..1[, anchor]) SetWidgetColor(name, \"rrggbb\")
                            SetWidgetVisibility(name, bool) RemoveWidget(name)
+                           RunBehaviorTree(pawn, \"Tree\") StopBehaviorTree(pawn)
+                           SetBlackboardValue(pawn, \"Key\", v) GetBlackboardValue(pawn,
+                           \"Key\") ClearBlackboardValue(pawn, \"Key\")
+                           event TargetPerceptionUpdated(Actor, Sensed, Sense) (perception)
+                           GrantAbility(a, \"Ability\") TryActivateAbility(a, \"Ability\")
+                           TryActivateAbilityByTag(a, \"Tags\") ApplyGameplayEffect(target,
+                           \"Effect\"[, source]) GetAttribute(a, \"Attr\") GetAttributeBase
+                           AddGameplayTag/RemoveGameplayTag/HasMatchingGameplayTag(a, \"Tag\")
+                           SendGameplayEvent(target, \"Tag\"[, magnitude])
                            SetWidgetButton(name, text[, anchor]) (a button: clicked, the
                            actor that made it gets event WidgetClicked(Name))
                            SetShowMouseCursor([pc,] bool) (a menu: the play page lets go
@@ -1166,7 +1175,8 @@ impl Session {
                 crate::gas_script::define_attribute_set(&mut self.gas, name, &args.pairs)?
             }
             ("effect", [name]) => {
-                crate::gas_script::define_effect(&self.world, &mut self.gas, name, &args.pairs)?
+                crate::gas_script::define_effect(&self.world, &mut self.gas, name, &args.pairs)?;
+                self.world.gas_effects = self.gas.effects.clone();
             }
             ("ability", [name]) => {
                 let pairs = args
@@ -1907,6 +1917,7 @@ impl Session {
             return Ok(Vec::new());
         };
         crate::gas_script::define_ability(&self.world, &mut self.gas, &name, &pairs, &lines)?;
+        self.world.gas_abilities = self.gas.abilities.clone();
         Ok(Vec::new())
     }
 

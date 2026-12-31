@@ -48,7 +48,7 @@ pub enum Sense {
 }
 
 impl Sense {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Sense::Sight => "Sight",
             Sense::Hearing => "Hearing",

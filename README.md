@@ -186,6 +186,11 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   to its channel: Visibility for Blueprint traces, damage and sight, Camera for the camera arm, and the
   character's own for its floor checks. With no channel responses set, nothing changes (every recorded
   scene is as before). There are no custom channels or profiles.
+- AI and abilities from Blueprint: `RunBehaviorTree`, `StopBehaviorTree`, `Set/Get/ClearBlackboardValue`
+  (typed by the key), `event TargetPerceptionUpdated(Actor, Sensed, Sense)`, `GrantAbility`,
+  `TryActivateAbility[ByTag]`, `ApplyGameplayEffect`, `GetAttribute[Base]`,
+  `Add/Remove/HasMatchingGameplayTag` and `SendGameplayEvent`, on the trees, effects and abilities the
+  scene defines.
 - buttons and menus: `SetWidgetButton(name, text[, anchor])` makes a button; clicked, the actor that made it
   gets `WidgetClicked(Name)`. The play page draws it as a button and sends the click; agents and tests
   press one with `click <Widget>`. `SetShowMouseCursor(true)` makes the play page let go of the mouse, as
