@@ -191,6 +191,12 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   `TryActivateAbility[ByTag]`, `ApplyGameplayEffect`, `GetAttribute[Base]`,
   `Add/Remove/HasMatchingGameplayTag` and `SendGameplayEvent`, on the trees, effects and abilities the
   scene defines.
+- skeletal animation: `skeleton <Name> <Bone>:<Parent>:x,y,z ...` defines a bone tree, and `boneanim` with
+  `bonekey` define clips of bone rotations and offsets, which are slerped between keys. `skelmesh <Actor>
+  <Skeleton>` gives an actor a skeletal mesh that plays one clip (`anim=`, or Blueprint `PlayAnimation`) or
+  blends `idle=` toward `walk=` by its speed, with montages on top by their weight (a clip named as the
+  montage's sequence). `GetSocketLocation` and `GetSocketRotation` find bones. The view draws the bones in
+  place of the actor's collision. There is no skinned mesh; the pose never moves the actor.
 - particle effects: `SpawnSystemAtLocation("System", loc[, rot])` and `SpawnSystemAttached("System", actor[,
   offset])` start a system and return its id, for `DeactivateSystem` and `IsSystemActive`. The `emit` command
   does the same from a scene. Explosion, Sparks, Smoke, Fire, Dust and Pickup are built in, and `particles

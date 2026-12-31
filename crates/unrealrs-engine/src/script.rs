@@ -121,6 +121,8 @@ One command per line; # starts a comment.
                            SpawnSystemAtLocation(\"System\", loc[, rot])
                            SpawnSystemAttached(\"System\", actor[, offset]) return an id
                            for DeactivateSystem(id) and IsSystemActive(id)
+                           PlayAnimation(actor, \"Clip\") GetSocketLocation(actor, \"Bone\")
+                           GetSocketRotation(actor, \"Bone\")
                            SaveGameToSlot(\"Slot\", \"Key\", v, ...) LoadGameFromSlot(\"Slot\",
                            \"Key\"[, default]) DoesSaveGameExist DeleteGameInSlot (slots outlive
                            levels; `unrealrs play` writes them to Saved/SaveGames by the scene)
@@ -391,6 +393,16 @@ One command per line; # starts a comment.
                                  Smoke, Fire, Dust, Pickup); only seen, never collides
     emit <System> [at=x,y,z] [rot=p,y,r] [attach=<Actor>]   start one (at= is the
                                  offset when attached)
+    skeleton <Name> <Bone>:<Parent|->:x,y,z ... [width=cm]   a bone tree; each bone
+                                 placed from its parent (the first is the root)
+    boneanim <Clip> length=<s> [loop=true]   a bone clip (named as a montage's
+                                 sequence, it poses the bones while the montage plays)
+    bonekey <Clip> <Bone> <time> [rot=p,y,r] [loc=x,y,z]   a key: the bone's local
+                                 rotation and offset; keys are slerped
+    skelmesh <Actor> <Skeleton> [offset=x,y,z] [anim=<Clip>] [idle=<Clip> walk=<Clip>
+          [walkspeed=300]]       a skeletal mesh: plays anim=, or blends idle to walk by
+                                 speed, with montages on top; drawn bone by bone in place
+                                 of the actor's collision
     level <Name> ... endlevel        a level: its lines are built only when it is opened
                                  (the first level at the start, others by OpenLevel)
     savescene <file.ues>             write the game built so far as a scene script
@@ -1115,6 +1127,9 @@ impl Session {
                 self.world.destroy(id);
             }
             ("input", [name]) => self.input(name, &args)?,
+            ("skeleton" | "boneanim" | "bonekey" | "skelmesh", positional) => out.extend(
+                crate::skeleton::command(&mut self.world, command, positional, &args.pairs)?,
+            ),
             ("particles", [name]) => {
                 let def = crate::particles::parse_system(&self.world.particles, name, &args.pairs)?;
                 self.world.particles.define(def);

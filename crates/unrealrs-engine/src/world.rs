@@ -428,6 +428,8 @@ pub struct World {
     /// `OpenLevel` was called with this level: the session builds it, once
     /// this frame is done.
     pub open_level_requested: Option<String>,
+    /// Skeletons and bone clips (see `crate::skeleton`).
+    pub skeletal: crate::skeleton::SkeletalLibrary,
     /// Particle effects (see `crate::particles`).
     pub particles: crate::particles::Particles,
     /// The level the session built this world as (`GetCurrentLevelName`),
@@ -508,6 +510,7 @@ impl World {
             restart_requested: false,
             open_level_requested: None,
             particles: crate::particles::Particles::default(),
+            skeletal: crate::skeleton::SkeletalLibrary::default(),
             current_level: None,
             save_slots: std::collections::BTreeMap::new(),
             save_dir: None,
@@ -2703,6 +2706,7 @@ impl World {
         self.run_tick_group(&order, &groups, TickGroup::PostUpdateWork, dt);
         self.run_spawned_this_frame(TickGroup::PostUpdateWork, dt);
         self.ticking = None;
+        crate::skeleton::tick(self, dt);
         for id in self.actor_ids() {
             if let Some(actor) = self.raw_mut(id) {
                 actor.spawned_during = None;

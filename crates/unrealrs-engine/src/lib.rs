@@ -40,6 +40,7 @@ pub mod random;
 pub mod realtime;
 pub mod render;
 pub mod script;
+pub mod skeleton;
 pub mod tags;
 mod trimesh;
 mod world;

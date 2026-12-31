@@ -84,6 +84,21 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
             .component::<crate::model::ModelComponent>(id)
             .filter(|c| c.model.is_some());
         let mut model_overlaps = false;
+        // A skeletal mesh shows its bones, not its collision.
+        if let Some(mesh) = world.component::<crate::skeleton::SkeletalMeshComponent>(id) {
+            for (centre, rotation, half_extent) in crate::skeleton::bone_boxes(mesh) {
+                items.push(DrawShape {
+                    actor: actor.name.clone(),
+                    geometry: DrawGeometry::Box { half_extent },
+                    centre,
+                    rotation,
+                    scale: Vector::ONE,
+                    kind: kind.clone(),
+                    overlap: false,
+                });
+            }
+            continue;
+        }
         for (shape, t) in world.shapes(id) {
             let Some(t) = t else { continue };
             if let Some(c) = model {

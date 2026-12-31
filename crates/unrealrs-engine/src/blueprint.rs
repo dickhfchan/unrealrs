@@ -2864,6 +2864,33 @@ pub fn call_builtin(
             world.restart_requested = true;
             BpValue::None
         }
+        // Skeletal meshes: PlayAnimation, and bones as sockets.
+        "playanimation" => {
+            let id = actor(world, 0)?;
+            let clip = arg(&a, 1, name)?.string()?.to_string();
+            if world.skeletal.clip(&clip).is_none() {
+                return Err(format!("{name}: no bone clip '{clip}'"));
+            }
+            world
+                .component_mut::<crate::skeleton::SkeletalMeshComponent>(id)
+                .ok_or_else(|| format!("{name}: the actor has no skeletal mesh"))?
+                .play(&clip);
+            BpValue::None
+        }
+        "getsocketlocation" | "getsocketrotation" | "getbonelocation" => {
+            let id = actor(world, 0)?;
+            let bone = arg(&a, 1, name)?.string()?.to_string();
+            let t = world
+                .component::<crate::skeleton::SkeletalMeshComponent>(id)
+                .ok_or_else(|| format!("{name}: the actor has no skeletal mesh"))?
+                .bone_transform(&bone)
+                .ok_or_else(|| format!("{name}: no bone '{bone}'"))?;
+            if n == "getsocketrotation" {
+                BpValue::Rotator(t.rotation.rotator())
+            } else {
+                BpValue::Vector(t.translation)
+            }
+        }
         // Particle effects (Niagara's SpawnSystemAtLocation and
         // SpawnSystemAttached; Cascade's SpawnEmitterAtLocation). Each returns
         // the effect's id, for DeactivateSystem and IsSystemActive.

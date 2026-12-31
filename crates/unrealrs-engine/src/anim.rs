@@ -2,8 +2,8 @@
 //! are timed data (a length, a root bone track and notifies), montages play
 //! them in sections on a character's anim instance (`AnimInstanceComponent`)
 //! and report their events, and root motion (from montages, and root motion
-//! sources) drives `CharacterMovementComponent`. There is no skeleton, pose
-//! or skinning.
+//! sources) drives `CharacterMovementComponent`. Bones and their pose are in
+//! `crate::skeleton`; there is no skinning.
 //!
 //! Clean-room: from Unreal's public documentation (Animation Montage,
 //! Montage sections, Animation Notifies, Root Motion, the
@@ -467,6 +467,22 @@ impl Component for AnimInstanceComponent {
 }
 
 impl AnimInstanceComponent {
+    /// The montages now showing: each one's sequence name, position in
+    /// seconds and blend weight, oldest first (for a skeleton's pose).
+    pub fn montage_poses(&self) -> Vec<(String, f64, f64)> {
+        self.montages
+            .iter()
+            .filter(|m| m.blend.weight > 0.0)
+            .map(|m| {
+                (
+                    m.montage.sequence.name.clone(),
+                    f64::from(m.position),
+                    f64::from(m.blend.weight),
+                )
+            })
+            .collect()
+    }
+
     /// The montage most recently played that has not ended, its position
     /// and weight.
     pub fn current(&self) -> Option<(&str, f64, f64)> {

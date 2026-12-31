@@ -898,3 +898,96 @@ fn particle_systems_burst_stream_follow_their_actor_and_fade() {
     assert!(s.exec_line("emit Nope").is_err());
     assert!(s.exec_line("particles Bad color=red").is_err());
 }
+
+#[test]
+fn a_skeletal_mesh_plays_clips_blends_by_speed_takes_montages_and_shows_its_bones() {
+    use unrealrs_engine::skeleton::SkeletalMeshComponent;
+    let mut s = Session::new(World::new);
+    let (out, err) = s.run_script(
+        "skeleton Biped pelvis:-:0,0,90 spine:pelvis:0,0,40 head:spine:0,0,25 thigh:pelvis:0,-10,0 calf:thigh:0,0,-45 foot:calf:0,0,-45\n\
+         boneanim Stand length=1 loop=true\n\
+         bonekey Stand spine 0 rot=0,0,0\n\
+         boneanim Walk length=1 loop=true\n\
+         bonekey Walk thigh 0 rot=30,0,0\n\
+         bonekey Walk thigh 0.5 rot=-30,0,0\n\
+         boneanim Wave length=1\n\
+         bonekey Wave spine 0 rot=0,0,40\n\
+         animseq Wave length=1\n\
+         montage WaveM Wave blendin=0 blendout=0\n\
+         spawn Actor Ground loc=0,0,-50 box=5000,5000,50 collision=block\n\
+         spawn Pawn Hero loc=0,0,90.15 capsule=34,88 collision=block walk=0,0\n\
+         skelmesh Hero Biped offset=0,0,-90 idle=Stand walk=Walk walkspeed=300\n\
+         class Probe : Actor\n\
+         \x20 event Tick(DeltaSeconds)\n\
+         \x20   Where = GetSocketLocation(GetActorOfClass(\"Pawn\"), \"head\")\n\
+         \x20 end\n\
+         \x20 var Where = MakeVector(0, 0, 0)\n\
+         end\n\
+         spawn Probe P\n\
+         run 1\n",
+    );
+    assert_eq!(err, None, "{out:?}");
+    let hero = s.world.find_actor("Hero").unwrap();
+    fn mesh_of(s: &Session, hero: unrealrs_engine::ActorId) -> &SkeletalMeshComponent {
+        s.world.component::<SkeletalMeshComponent>(hero).unwrap()
+    }
+    // The reference pose: the head over the pelvis, 65 cm up from it.
+    let head = mesh_of(&s, hero)
+        .bone_transform("head")
+        .unwrap()
+        .translation;
+    assert!((head.z - (0.15 + 90.0 + 65.0)).abs() < 0.2, "{head:?}");
+    let foot = mesh_of(&s, hero)
+        .bone_transform("foot")
+        .unwrap()
+        .translation;
+    assert!(
+        (foot.x).abs() < 1e-6 && (foot.z - 0.15).abs() < 0.2,
+        "{foot:?}"
+    );
+    // At rest the walk does not show: the leg hangs straight.
+    s.exec_line("run 20").unwrap();
+    assert!(
+        mesh_of(&s, hero)
+            .bone_transform("foot")
+            .unwrap()
+            .translation
+            .x
+            .abs()
+            < 1e-6
+    );
+    // Moving at full walking speed swings the leg.
+    let mut swing = 0.0f64;
+    for _ in 0..40 {
+        let id = hero;
+        let at = s.world.location(id);
+        s.world
+            .set_location(id, at + unrealrs_core::Vector::new(5.0, 0.0, 0.0));
+        s.exec_line("run 1").unwrap();
+        let m = mesh_of(&s, hero);
+        let foot = m.bone_transform("foot").unwrap().translation - s.world.location(id);
+        swing = swing.max(foot.x.abs());
+    }
+    assert!(swing > 30.0, "the leg swings: {swing}");
+    // A montage poses the spine on top, by its weight.
+    s.exec_line("playmontage Hero WaveM").unwrap();
+    s.exec_line("run 5").unwrap();
+    let spine = mesh_of(&s, hero)
+        .bone_transform("spine")
+        .unwrap()
+        .rotation
+        .rotator();
+    assert!((spine.roll - 40.0).abs() < 0.5, "{spine:?}");
+    // Blueprint finds the bones; the view draws them in place of the capsule.
+    match var(&s, "P", "Where") {
+        BpValue::Vector(v) => assert!(v.z > 100.0, "{v:?}"),
+        other => panic!("{other:?}"),
+    }
+    let boxes = unrealrs_engine::render::draw_list(&s.world)
+        .into_iter()
+        .filter(|d| d.actor == "Hero")
+        .count();
+    assert_eq!(boxes, 5 + 2, "five bones from parents and two ends");
+    assert!(s.exec_line("skeleton Bad a:-:0,0,0 b:-:0,0,1").is_err());
+    assert!(s.exec_line("bonekey Walk thigh 2 rot=0,0,0").is_err());
+}
