@@ -62,6 +62,9 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
         let Some(actor) = world.actor(id) else {
             continue;
         };
+        if actor.hidden {
+            continue;
+        }
         let kind = if let Some(tag) = actor.tags.iter().find_map(|t| t.strip_prefix("color:")) {
             format!("#{tag}")
         } else if world.player_controller_of(id).is_some() {
@@ -110,7 +113,9 @@ pub fn draw_list(world: &World) -> Vec<DrawShape> {
                 }
                 continue;
             }
-            if shape.response == CollisionResponse::Ignore {
+            // Shapes that ignore everything are not drawn, unless only
+            // their actor's collision is off.
+            if shape.response == CollisionResponse::Ignore && shape.collision_off.is_none() {
                 continue;
             }
             let geometry = match &shape.shape {

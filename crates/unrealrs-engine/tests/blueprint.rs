@@ -991,3 +991,111 @@ fn a_skeletal_mesh_plays_clips_blends_by_speed_takes_montages_and_shows_its_bone
     assert!(s.exec_line("skeleton Bad a:-:0,0,0 b:-:0,0,1").is_err());
     assert!(s.exec_line("bonekey Walk thigh 2 rot=0,0,0").is_err());
 }
+
+#[test]
+fn structs_maps_enums_and_data_tables_hold_a_games_data() {
+    let dir = std::env::temp_dir().join(format!("unrealrs-dt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("weapons.csv"),
+        "---,Name,Damage,Kind\nSword,\"Iron sword\",12,Melee\nBow,\"Long bow, yew\",8.5,Ranged\n",
+    )
+    .unwrap();
+    let mut s = Session::new(World::new);
+    s.base_dir = Some(dir.clone());
+    let (out, err) = s.run_script(
+        "enum EKind Melee Ranged Magic\n\
+         struct Weapon Name:string Damage:float Kind:EKind Damage=1\n\
+         struct Slot Item:Weapon Count:int Count=1\n\
+         datatable Weapons Weapon file=weapons.csv\n\
+         row Weapons Staff Name=Staff Damage=5 Kind=Magic\n\
+         class Bag : Actor\n\
+         \x20 var Stock = MakeMap()\n\
+         \x20 var Mode = EKind.Melee\n\
+         \x20 event BeginPlay\n\
+         \x20   let w = GetDataTableRow(\"Weapons\", \"Bow\")\n\
+         \x20   PrintString(w.Name + \" \" + ToString(w.Damage) + \" \" + ToString(w.Kind))\n\
+         \x20   let slot = Slot(w, 3)\n\
+         \x20   slot.Count = slot.Count + 1\n\
+         \x20   slot.Item.Damage = 9\n\
+         \x20   PrintString(\"slot \" + ToString(slot.Count) + \" \" + ToString(slot.Item.Damage))\n\
+         \x20   Stock[\"arrows\"] = 20\n\
+         \x20   Stock = Map_Add(Stock, \"potions\", 2)\n\
+         \x20   Stock[\"arrows\"] = Stock[\"arrows\"] - 5\n\
+         \x20   PrintString(\"stock \" + ToString(Stock) + \" \" + ToString(Map_Contains(Stock, \"gold\")))\n\
+         \x20   for name in GetDataTableRowNames(\"Weapons\")\n\
+         \x20     let row = GetDataTableRow(\"Weapons\", name)\n\
+         \x20     if row.Kind == EKind.Magic\n\
+         \x20       Mode = row.Kind\n\
+         \x20     end\n\
+         \x20   end\n\
+         \x20   PrintString(\"mode \" + ToString(Mode) + \" \" + ToString(EnumToInt(Mode)) + \" of \" + ToString(Length(GetEnumValues(\"EKind\"))))\n\
+         \x20   PrintString(\"made \" + ToString(MakeWeapon(\"Club\")))\n\
+         \x20   PrintString(\"smooth \" + ToString(FInterpTo(0, 10, 0.1, 5)) + \" \" + ToString(FInterpConstantTo(0, 10, 0.1, 5)))\n\
+         \x20   let list = AddUnique(AddUnique([1, 2], 2), 3)\n\
+         \x20   PrintString(\"list \" + ToString(list) + \" \" + ToString(Find(list, 3)) + \" \" + ToString(RemoveIndex(list, 0)))\n\
+         \x20 end\n\
+         end\n\
+         spawn Bag B\n\
+         run 1\n",
+    );
+    assert_eq!(err, None, "{out:?}");
+    let has = |t: &str| out.iter().any(|l| l.ends_with(t));
+    for text in [
+        "Long bow, yew 8.5 Ranged",
+        "slot 4 9.0",
+        "stock {arrows: 15, potions: 2} false",
+        "mode Magic 2 of 3",
+        "made (Name=\"Club\",Damage=1.0,Kind=Melee)",
+        "smooth 5.0 0.5",
+        "list [1, 2, 3] 2 [2, 3]",
+    ] {
+        assert!(has(text), "{text}: {out:?}");
+    }
+    // Types are checked: a field holds its own type.
+    assert!(s.exec_line("struct Bad Count:quaternion").is_err());
+    assert!(s.exec_line("row Weapons Axe Damage=lots").is_err());
+    assert!(s.exec_line("enum EKind A B").is_err(), "named once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn actors_can_be_scaled_hidden_attached_and_have_collision_turned_off() {
+    let (s, out) = session_log(
+        "spawn Actor Wall loc=200,0,50 box=20,200,50 collision=block\n\
+         spawn Actor Lamp loc=0,0,300 box=5,5,5 collision=block\n\
+         class Rig : Actor\n\
+         \x20 event BeginPlay\n\
+         \x20   let wall = GetActorOfClass(\"Actor\")\n\
+         \x20   SetActorScale3D(self, Vector(2, 2, 2))\n\
+         \x20   PrintString(\"scale \" + ToString(GetActorScale3D(self)))\n\
+         \x20   SetActorEnableCollision(wall, false)\n\
+         \x20   let hit = LineTraceByChannel(Vector(0, 0, 50), Vector(400, 0, 50))\n\
+         \x20   PrintString(\"through \" + ToString(hit) + \" \" + ToString(GetActorEnableCollision(wall)))\n\
+         \x20   SetActorEnableCollision(wall, true)\n\
+         \x20   let again = LineTraceByChannel(Vector(0, 0, 50), Vector(400, 0, 50))\n\
+         \x20   PrintString(\"blocked \" + ToString(again.bBlockingHit))\n\
+         \x20   SetActorHiddenInGame(wall, true)\n\
+         \x20   AttachActorToActor(self, wall)\n\
+         \x20   PrintString(\"parent \" + GetDisplayName(GetAttachParentActor(self)) + \" \" + ToString(IsHidden(wall)))\n\
+         \x20 end\n\
+         end\n\
+         spawn Rig R\n\
+         run 1\n",
+    );
+    let has = |t: &str| out.iter().any(|l| l.ends_with(t));
+    for text in [
+        "scale X=2.000 Y=2.000 Z=2.000",
+        "through None false",
+        "blocked true",
+        "parent Wall true",
+    ] {
+        assert!(has(text), "{text}: {out:?}");
+    }
+    // A hidden actor is not drawn; the lamp still is.
+    let drawn: Vec<String> = unrealrs_engine::render::draw_list(&s.world)
+        .into_iter()
+        .map(|d| d.actor)
+        .collect();
+    assert!(!drawn.contains(&"Wall".to_string()) && drawn.contains(&"Lamp".to_string()));
+}

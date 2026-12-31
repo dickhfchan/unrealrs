@@ -78,6 +78,28 @@ pub enum BpValue {
     Array(Vec<BpValue>),
     /// A trace's `FHitResult`; read with its field names (`Hit.ImpactPoint`).
     Hit(Box<BpHit>),
+    /// A user-defined struct (`crate::bp_types`); read and set by field.
+    Struct(Box<BpStruct>),
+    /// A map (`TMap`): keys and values in the order added, keys unique.
+    Map(Vec<(BpValue, BpValue)>),
+    /// A user-defined enum's value: its enum's name and the value's.
+    Enum(Box<(String, String)>),
+}
+
+/// A struct value: its struct's name, and each field's name and value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BpStruct {
+    pub name: String,
+    pub fields: Vec<(String, BpValue)>,
+}
+
+impl BpStruct {
+    pub fn field(&self, name: &str) -> Option<&BpValue> {
+        self.fields
+            .iter()
+            .find(|(f, _)| f.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v)
+    }
 }
 
 /// `FHitResult`, as a trace node returns it.
@@ -140,8 +162,11 @@ impl BpHit {
 }
 
 impl BpValue {
-    fn type_name(&self) -> &'static str {
+    pub(crate) fn type_name(&self) -> &'static str {
         match self {
+            BpValue::Struct(_) => "struct",
+            BpValue::Map(_) => "map",
+            BpValue::Enum(_) => "enum",
             BpValue::None => "None",
             BpValue::Bool(_) => "bool",
             BpValue::Int(_) => "int",
@@ -223,6 +248,27 @@ impl BpValue {
                 world.map_or_else(|| "actor".into(), |w| w.actor_name(h.actor)),
                 BpValue::Vector(h.impact_point).to_text(world)
             ),
+            // As a struct's export text: (Name="Sword",Count=2).
+            BpValue::Struct(s) => format!(
+                "({})",
+                s.fields
+                    .iter()
+                    .map(|(f, v)| match v {
+                        BpValue::Str(t) => format!("{f}=\"{t}\""),
+                        v => format!("{f}={}", v.to_text(world)),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            BpValue::Map(items) => format!(
+                "{{{}}}",
+                items
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k.to_text(world), v.to_text(world)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            BpValue::Enum(e) => e.1.clone(),
         }
     }
 
@@ -236,7 +282,12 @@ impl BpValue {
             BpValue::Vector(v) => Value::Vector(*v),
             BpValue::Rotator(r) => Value::Vector(Vector::new(r.pitch, r.yaw, r.roll)),
             BpValue::Actor(_) => Value::Str(self.to_text(world)),
-            BpValue::None | BpValue::Array(_) | BpValue::Hit(_) => return None,
+            BpValue::Enum(e) => Value::Str(e.1.clone()),
+            BpValue::None
+            | BpValue::Array(_)
+            | BpValue::Hit(_)
+            | BpValue::Struct(_)
+            | BpValue::Map(_) => return None,
         })
     }
 
@@ -328,6 +379,22 @@ impl ScriptClass {
         lines: &[String],
         parent_script: impl Fn(&str) -> Option<Arc<ScriptClass>>,
     ) -> Result<ScriptClass, String> {
+        Self::parse_with_types(
+            header,
+            lines,
+            parent_script,
+            &crate::bp_types::BpTypes::default(),
+        )
+    }
+
+    /// [`ScriptClass::parse`], with the structs and enums variables' defaults
+    /// may name.
+    pub fn parse_with_types(
+        header: &str,
+        lines: &[String],
+        parent_script: impl Fn(&str) -> Option<Arc<ScriptClass>>,
+        types: &crate::bp_types::BpTypes,
+    ) -> Result<ScriptClass, String> {
         let rest = header
             .trim()
             .strip_prefix("class")
@@ -386,7 +453,7 @@ impl ScriptClass {
                         return Err(fail(format!("bad variable name '{var}'")));
                     }
                     let expr = parse_expr(expr).map_err(fail)?;
-                    let value = eval_const(&expr).map_err(fail)?;
+                    let value = eval_const(&expr, types).map_err(fail)?;
                     match class
                         .vars
                         .iter_mut()
@@ -1098,17 +1165,42 @@ impl<'a> Parser<'a> {
 
 /// A variable's default: an expression of literals and the pure functions
 /// (`Vector`, `Rotator`, arithmetic), worked out when the class is defined.
-fn eval_const(expr: &Expr) -> Result<BpValue, String> {
+fn eval_const(expr: &Expr, types: &crate::bp_types::BpTypes) -> Result<BpValue, String> {
+    let eval = |e: &Expr| eval_const(e, types);
     match expr {
         Expr::Lit(v) => Ok(v.clone()),
         Expr::Array(items) => Ok(BpValue::Array(
-            items.iter().map(eval_const).collect::<Result<_, _>>()?,
+            items.iter().map(eval).collect::<Result<_, _>>()?,
         )),
-        Expr::Neg(e) => negate(eval_const(e)?),
-        Expr::Not(e) => Ok(BpValue::Bool(!eval_const(e)?.truthy()?)),
-        Expr::Bin(op, a, b) => binary(*op, eval_const(a)?, eval_const(b)?, None),
+        Expr::Neg(e) => negate(eval(e)?),
+        Expr::Not(e) => Ok(BpValue::Bool(!eval(e)?.truthy()?)),
+        Expr::Bin(op, a, b) => binary(*op, eval(a)?, eval(b)?, None),
+        // `EKind.Melee`.
+        Expr::Field(base, value) => match base.as_ref() {
+            Expr::Name(e) if types.enum_def(e).is_some() => {
+                let def = types.enum_def(e).expect("checked");
+                let i = def
+                    .index(value)
+                    .ok_or_else(|| format!("{} has no value '{value}'", def.name))?;
+                Ok(types.enum_value(e, i).unwrap_or(BpValue::None))
+            }
+            _ => Err("a variable's default must be a constant".into()),
+        },
         Expr::Call(name, args) => {
-            let args: Vec<BpValue> = args.iter().map(eval_const).collect::<Result<_, _>>()?;
+            let args: Vec<BpValue> = args.iter().map(eval).collect::<Result<_, _>>()?;
+            let n = name.to_ascii_lowercase();
+            if n == "makemap" || n == "map" {
+                return Ok(BpValue::Map(Vec::new()));
+            }
+            if types.struct_def(name).is_some() {
+                return types.make(name, args);
+            }
+            if let Some(s) = n
+                .strip_prefix("make")
+                .filter(|s| types.struct_def(s).is_some())
+            {
+                return types.make(s, args);
+            }
             pure_builtin(name, &args)?
                 .ok_or_else(|| format!("{name}: not allowed in a variable's default"))
         }
@@ -1212,6 +1304,18 @@ fn binary(op: BinOp, a: BpValue, b: BpValue, world: Option<&World>) -> Result<Bp
         }
         _ => return Err(mismatch(&a, &b)),
     })
+}
+
+/// Whether a value can key a map: bools, ints, strings, enums and actors.
+fn map_key_ok(key: &BpValue) -> Result<(), String> {
+    match key {
+        BpValue::Bool(_)
+        | BpValue::Int(_)
+        | BpValue::Str(_)
+        | BpValue::Enum(_)
+        | BpValue::Actor(_) => Ok(()),
+        other => Err(format!("a map cannot be keyed by {}", other.type_name())),
+    }
 }
 
 fn equal(a: &BpValue, b: &BpValue) -> bool {
@@ -1832,6 +1936,20 @@ impl Exec<'_> {
                 let holder = self.eval(base)?;
                 match holder {
                     BpValue::Actor(id) => self.set_actor_var(id, field, v),
+                    BpValue::Struct(mut s) => {
+                        let v = self.world.bp_types.check_field(&s.name, field, v)?;
+                        match s
+                            .fields
+                            .iter_mut()
+                            .find(|(f, _)| f.eq_ignore_ascii_case(field))
+                        {
+                            Some(slot) => slot.1 = v,
+                            None => {
+                                return Err(format!("struct {} has no field '{field}'", s.name))
+                            }
+                        }
+                        self.assign(base, BpValue::Struct(s))
+                    }
                     BpValue::Vector(mut vec) => {
                         let n = v.number()?;
                         match field.to_ascii_lowercase().as_str() {
@@ -1858,6 +1976,15 @@ impl Exec<'_> {
             Expr::Index(base, index) => {
                 let mut array = match self.eval(base)? {
                     BpValue::Array(items) => items,
+                    BpValue::Map(mut items) => {
+                        let key = self.eval(index)?;
+                        map_key_ok(&key)?;
+                        match items.iter_mut().find(|(k, _)| equal(k, &key)) {
+                            Some(slot) => slot.1 = v,
+                            None => items.push((key, v)),
+                        }
+                        return self.assign(base, BpValue::Map(items));
+                    }
                     other => return Err(format!("cannot index {}", other.type_name())),
                 };
                 let i = self.eval(index)?.int()?;
@@ -1959,6 +2086,22 @@ impl Exec<'_> {
                     .collect::<Result<_, _>>()?,
             ),
             Expr::Field(base, field) => {
+                // `EState.Walking`: an enum's value, where no variable has the name.
+                if let Expr::Name(n) = base.as_ref() {
+                    if self.local(n).is_none() && self.own_var(n).is_none() {
+                        if let Some(def) = self.world.bp_types.enum_def(n) {
+                            let i = def
+                                .index(field)
+                                .ok_or_else(|| format!("{} has no value '{field}'", def.name))?;
+                            let name = def.name.clone();
+                            return Ok(self
+                                .world
+                                .bp_types
+                                .enum_value(&name, i)
+                                .unwrap_or(BpValue::None));
+                        }
+                    }
+                }
                 let v = self.eval(base)?;
                 let f = field.to_ascii_lowercase();
                 match (&v, f.as_str()) {
@@ -1972,11 +2115,25 @@ impl Exec<'_> {
                     (BpValue::Hit(h), f) => h
                         .field(f)
                         .ok_or_else(|| format!("a hit result has no field '{field}'"))?,
+                    (BpValue::Struct(s), _) => s
+                        .field(field)
+                        .cloned()
+                        .ok_or_else(|| format!("struct {} has no field '{field}'", s.name))?,
                     _ => return Err(format!("{} has no field '{field}'", v.type_name())),
                 }
             }
             Expr::Index(base, index) => {
                 let array = self.eval(base)?;
+                if let BpValue::Map(items) = &array {
+                    let key = self.eval(index)?;
+                    return items
+                        .iter()
+                        .find(|(k, _)| equal(k, &key))
+                        .map(|(_, v)| v.clone())
+                        .ok_or_else(|| {
+                            format!("the map has no key {}", key.to_text(Some(self.world)))
+                        });
+                }
                 let i = self.eval(index)?.int()?;
                 match array {
                     BpValue::Array(items) => {
@@ -2704,6 +2861,294 @@ fn actor_value(id: Option<ActorId>) -> BpValue {
 /// `RemoveWidget(widget)` (see `crate::presentation`),
 /// `SetTimerByFunctionName(name, time, looping)` (on this actor),
 /// `ClearTimerByFunctionName(name)`.
+/// The nodes for maps, enums, data tables, more of arrays, interpolation,
+/// and actors' scale, visibility, collision and attachment.
+fn data_builtin(world: &mut World, name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
+    let n = name.to_ascii_lowercase();
+    let map = |i: usize| -> Result<Vec<(BpValue, BpValue)>, String> {
+        match arg(a, i, name)? {
+            BpValue::Map(items) => Ok(items.clone()),
+            other => Err(format!("{name}: expected a map, got {}", other.type_name())),
+        }
+    };
+    let array = |i: usize| -> Result<Vec<BpValue>, String> {
+        match arg(a, i, name)? {
+            BpValue::Array(items) => Ok(items.clone()),
+            other => Err(format!(
+                "{name}: expected an array, got {}",
+                other.type_name()
+            )),
+        }
+    };
+    let f = |i: usize| -> Result<f64, String> { arg(a, i, name)?.number() };
+    let actor = |world: &World, i: usize| actor_arg(world, a, i, name);
+    let out = match n.as_str() {
+        // Maps.
+        "makemap" | "map" => BpValue::Map(Vec::new()),
+        "map_add" => {
+            let mut items = map(0)?;
+            let key = arg(a, 1, name)?.clone();
+            map_key_ok(&key)?;
+            let value = arg(a, 2, name)?.clone();
+            match items.iter_mut().find(|(k, _)| equal(k, &key)) {
+                Some(slot) => slot.1 = value,
+                None => items.push((key, value)),
+            }
+            BpValue::Map(items)
+        }
+        "map_remove" => {
+            let mut items = map(0)?;
+            let key = &arg(a, 1, name)?;
+            items.retain(|(k, _)| !equal(k, key));
+            BpValue::Map(items)
+        }
+        "map_find" => {
+            let key = &arg(a, 1, name)?;
+            map(0)?
+                .into_iter()
+                .find(|(k, _)| equal(k, key))
+                .map(|(_, v)| v)
+                .unwrap_or_else(|| a.get(2).cloned().unwrap_or(BpValue::None))
+        }
+        "map_contains" => {
+            let key = &arg(a, 1, name)?;
+            BpValue::Bool(map(0)?.iter().any(|(k, _)| equal(k, key)))
+        }
+        "map_keys" => BpValue::Array(map(0)?.into_iter().map(|(k, _)| k).collect()),
+        "map_values" => BpValue::Array(map(0)?.into_iter().map(|(_, v)| v).collect()),
+        "map_length" => BpValue::Int(map(0)?.len() as i64),
+        "map_clear" => BpValue::Map(Vec::new()),
+        "length" if matches!(a.first(), Some(BpValue::Map(_))) => {
+            BpValue::Int(map(0)?.len() as i64)
+        }
+        // Enums: by index, and every value of one in order.
+        "enumtoint" | "getenumindex" => match arg(a, 0, name)? {
+            BpValue::Enum(e) => {
+                let def = world
+                    .bp_types
+                    .enum_def(&e.0)
+                    .ok_or_else(|| format!("{name}: no enum '{}'", e.0))?;
+                BpValue::Int(def.index(&e.1).unwrap_or(0) as i64)
+            }
+            other => {
+                return Err(format!(
+                    "{name}: expected an enum, got {}",
+                    other.type_name()
+                ))
+            }
+        },
+        "inttoenum" | "getenumvalues" => {
+            let enum_name = arg(a, 0, name)?.string()?.to_string();
+            let count = world
+                .bp_types
+                .enum_def(&enum_name)
+                .ok_or_else(|| format!("{name}: no enum '{enum_name}'"))?
+                .values
+                .len();
+            if n == "getenumvalues" {
+                BpValue::Array(
+                    (0..count)
+                        .filter_map(|i| world.bp_types.enum_value(&enum_name, i))
+                        .collect(),
+                )
+            } else {
+                let i = arg(a, 1, name)?.int()?;
+                usize::try_from(i)
+                    .ok()
+                    .and_then(|i| world.bp_types.enum_value(&enum_name, i))
+                    .ok_or_else(|| format!("{name}: {enum_name} has no value {i}"))?
+            }
+        }
+        // Data tables.
+        "getdatatablerow" | "doesdatatablerowexist" | "getdatatablerownames" => {
+            let table = arg(a, 0, name)?.string()?.to_string();
+            let t = world
+                .bp_types
+                .table(&table)
+                .ok_or_else(|| format!("{name}: no data table '{table}'"))?;
+            match n.as_str() {
+                "getdatatablerownames" => BpValue::Array(
+                    t.rows
+                        .iter()
+                        .map(|(r, _)| BpValue::Str(r.clone()))
+                        .collect(),
+                ),
+                _ => {
+                    let row = arg(a, 1, name)?.string()?.to_string();
+                    let row = row.as_str();
+                    let found = t.rows.iter().find(|(r, _)| r.eq_ignore_ascii_case(row));
+                    if n == "doesdatatablerowexist" {
+                        BpValue::Bool(found.is_some())
+                    } else {
+                        found.map_or(BpValue::None, |(_, v)| v.clone())
+                    }
+                }
+            }
+        }
+        // More of arrays.
+        "addunique" => {
+            let mut items = array(0)?;
+            let item = &arg(a, 1, name)?;
+            if !items.iter().any(|x| equal(x, item)) {
+                items.push(item.clone());
+            }
+            BpValue::Array(items)
+        }
+        "find" => {
+            let item = &arg(a, 1, name)?;
+            BpValue::Int(
+                array(0)?
+                    .iter()
+                    .position(|x| equal(x, item))
+                    .map_or(-1, |i| i as i64),
+            )
+        }
+        "remove" | "removeitem" => {
+            let item = &arg(a, 1, name)?;
+            let mut items = array(0)?;
+            items.retain(|x| !equal(x, item));
+            BpValue::Array(items)
+        }
+        "removeindex" | "insert" => {
+            let mut items = array(0)?;
+            let len = items.len();
+            let at = if n == "insert" { 2 } else { 1 };
+            let i = usize::try_from(arg(a, at, name)?.int()?)
+                .ok()
+                .filter(|&i| if n == "insert" { i <= len } else { i < len })
+                .ok_or_else(|| format!("{name}: index out of range (length {len})"))?;
+            if n == "insert" {
+                items.insert(i, arg(a, 1, name)?.clone());
+            } else {
+                items.remove(i);
+            }
+            BpValue::Array(items)
+        }
+        "clear" => BpValue::Array(Vec::new()),
+        "isempty" => BpValue::Bool(match arg(a, 0, name)? {
+            BpValue::Array(items) => items.is_empty(),
+            BpValue::Map(items) => items.is_empty(),
+            BpValue::Str(s) => s.is_empty(),
+            other => {
+                return Err(format!(
+                    "{name}: expected an array, got {}",
+                    other.type_name()
+                ))
+            }
+        }),
+        "lastindex" => BpValue::Int(array(0)?.len() as i64 - 1),
+        // Interpolation, as the Kismet maths library documents it: InterpTo
+        // moves a fraction `delta * speed` of the way (all of it with no
+        // speed), InterpConstantTo at most `speed * delta`.
+        "finterpto" => {
+            let (cur, target, dt, speed) = (f(0)?, f(1)?, f(2)?, f(3)?);
+            let dist = target - cur;
+            BpValue::Float(if speed <= 0.0 || dist * dist < 1e-8 {
+                target
+            } else {
+                cur + dist * (dt * speed).clamp(0.0, 1.0)
+            })
+        }
+        "finterpconstantto" => {
+            let (cur, target, dt, speed) = (f(0)?, f(1)?, f(2)?, f(3)?);
+            let dist = target - cur;
+            BpValue::Float(if dist * dist < 1e-8 {
+                target
+            } else {
+                let step = speed * dt;
+                cur + dist.clamp(-step, step)
+            })
+        }
+        "vinterpto" | "vinterpconstantto" => {
+            let (cur, target) = (arg(a, 0, name)?.vector()?, arg(a, 1, name)?.vector()?);
+            let (dt, speed) = (f(2)?, f(3)?);
+            let dist = target - cur;
+            BpValue::Vector(if n == "vinterpto" {
+                if speed <= 0.0 || dist.size_squared() < 1e-8 {
+                    target
+                } else {
+                    cur + dist * (dt * speed).clamp(0.0, 1.0)
+                }
+            } else {
+                let size = dist.size();
+                let step = speed * dt;
+                if size <= step {
+                    target
+                } else if step > 0.0 {
+                    cur + dist * (step / size)
+                } else {
+                    cur
+                }
+            })
+        }
+        "rinterpto" => {
+            let (cur, target) = (arg(a, 0, name)?.rotator()?, arg(a, 1, name)?.rotator()?);
+            let (dt, speed) = (f(2)?, f(3)?);
+            let d = Rotator::new(
+                Rotator::normalize_axis(target.pitch - cur.pitch),
+                Rotator::normalize_axis(target.yaw - cur.yaw),
+                Rotator::normalize_axis(target.roll - cur.roll),
+            );
+            let tiny = d.pitch.abs() < 1e-4 && d.yaw.abs() < 1e-4 && d.roll.abs() < 1e-4;
+            BpValue::Rotator(if speed <= 0.0 || tiny {
+                target
+            } else {
+                let k = (dt * speed).clamp(0.0, 1.0);
+                Rotator::new(
+                    cur.pitch + d.pitch * k,
+                    cur.yaw + d.yaw * k,
+                    cur.roll + d.roll * k,
+                )
+            })
+        }
+        "getworlddeltaseconds" => BpValue::Float(world.delta_seconds),
+        // Actors: scale, visibility, collision and attachment.
+        "setactorscale3d" => {
+            let id = actor(world, 0)?;
+            let scale = arg(a, 1, name)?.vector()?;
+            if let Some(actor) = world.actor_mut(id) {
+                actor.relative.scale = scale;
+            }
+            BpValue::None
+        }
+        "getactorscale3d" => BpValue::Vector(world.world_transform(actor(world, 0)?).scale),
+        "setactorhiddeningame" => {
+            let id = actor(world, 0)?;
+            let hidden = arg(a, 1, name)?.truthy()?;
+            if let Some(actor) = world.actor_mut(id) {
+                actor.hidden = hidden;
+            }
+            BpValue::None
+        }
+        "ishidden" => BpValue::Bool(world.actor(actor(world, 0)?).is_some_and(|x| x.hidden)),
+        "setactorenablecollision" => {
+            let id = actor(world, 0)?;
+            let enable = arg(a, 1, name)?.truthy()?;
+            world.set_collision_enabled(id, enable);
+            BpValue::None
+        }
+        "getactorenablecollision" => BpValue::Bool(world.collision_enabled(actor(world, 0)?)),
+        "attachactortoactor" | "attachtoactor" => {
+            let (child, parent) = (actor(world, 0)?, actor(world, 1)?);
+            BpValue::Bool(world.attach(child, parent))
+        }
+        "detachfromactor" => {
+            world.detach(actor(world, 0)?);
+            BpValue::None
+        }
+        "getattachparentactor" => {
+            let id = actor(world, 0)?;
+            world
+                .actor(id)
+                .and_then(|x| x.parent)
+                .filter(|&p| world.is_valid(p))
+                .map_or(BpValue::None, BpValue::Actor)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(out))
+}
+
 pub fn call_builtin(
     world: &mut World,
     me: ActorId,
@@ -2714,6 +3159,18 @@ pub fn call_builtin(
     // ToString names an actor (and a hit's actor) where the world is known.
     if n == "tostring" {
         return Ok(BpValue::Str(arg(&a, 0, name)?.to_text(Some(world))));
+    }
+    // A struct's name makes one (`Make<Struct>`), its values in field order.
+    if world.bp_types.struct_def(name).is_some() {
+        return world.bp_types.make(name, a);
+    }
+    if let Some(n) = n.strip_prefix("make") {
+        if world.bp_types.struct_def(n).is_some() {
+            return world.bp_types.make(n, a);
+        }
+    }
+    if let Some(v) = data_builtin(world, name, &a)? {
+        return Ok(v);
     }
     if let Some(v) = pure_builtin(name, &a)? {
         return Ok(v);
@@ -3931,7 +4388,8 @@ mod tests {
 
     #[test]
     fn expressions_follow_blueprint_types() {
-        let e = |s: &str| eval_const(&parse_expr(s).unwrap()).unwrap();
+        let types = crate::bp_types::BpTypes::default();
+        let e = |s: &str| eval_const(&parse_expr(s).unwrap(), &types).unwrap();
         assert_eq!(e("7 / 2"), BpValue::Int(3));
         assert_eq!(e("7.0 / 2"), BpValue::Float(3.5));
         assert_eq!(e("1 + 2 * 3 - 4"), BpValue::Int(3));

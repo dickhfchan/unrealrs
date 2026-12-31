@@ -192,6 +192,12 @@ pub struct ShapeComponent {
     /// Its responses to particular channels, where they differ from
     /// `response` (`SetCollisionResponseToChannel`, `respond=pawn:ignore`).
     pub channel_responses: Vec<(crate::collision::Channel, CollisionResponse)>,
+    /// With its actor's collision turned off (`SetActorEnableCollision`), the
+    /// responses it had, to give back; it ignores everything meanwhile.
+    pub(crate) collision_off: Option<(
+        CollisionResponse,
+        Vec<(crate::collision::Channel, CollisionResponse)>,
+    )>,
 }
 
 /// A shape's collision object type (`ECollisionChannel` as an object type).
@@ -234,6 +240,7 @@ impl ShapeComponent {
             attach_parent: String::new(),
             object_type: None,
             channel_responses: Vec::new(),
+            collision_off: None,
         }
     }
     pub fn sphere(radius: f64) -> Self {

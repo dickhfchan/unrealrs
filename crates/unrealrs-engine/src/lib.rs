@@ -16,6 +16,7 @@ pub mod ai;
 pub mod anim;
 pub mod blackboard;
 pub mod blueprint;
+pub mod bp_types;
 pub mod bt;
 pub mod camera;
 mod collision;

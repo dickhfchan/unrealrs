@@ -275,6 +275,8 @@ pub struct Actor {
     pub(crate) default_object: Channel,
     /// Whether damage reaches it (`bCanBeDamaged`; see `crate::damage`).
     pub can_be_damaged: bool,
+    /// Not drawn (`SetActorHiddenInGame`); it still collides and ticks.
+    pub hidden: bool,
     /// Its gameplay tags (what `IGameplayTagAssetInterface::GetOwnedGameplayTags`
     /// returns); unlike `tags`, only registered tags (see `crate::tags`).
     pub gameplay_tags: GameplayTagContainer,
@@ -428,6 +430,10 @@ pub struct World {
     /// `OpenLevel` was called with this level: the session builds it, once
     /// this frame is done.
     pub open_level_requested: Option<String>,
+    /// The step of the frame being ticked, or the last one (`GetWorldDeltaSeconds`).
+    pub delta_seconds: f64,
+    /// Blueprint structs, enums and data tables (see `crate::bp_types`).
+    pub bp_types: crate::bp_types::BpTypes,
     /// Skeletons and bone clips (see `crate::skeleton`).
     pub skeletal: crate::skeleton::SkeletalLibrary,
     /// Particle effects (see `crate::particles`).
@@ -511,6 +517,8 @@ impl World {
             open_level_requested: None,
             particles: crate::particles::Particles::default(),
             skeletal: crate::skeleton::SkeletalLibrary::default(),
+            delta_seconds: 0.0,
+            bp_types: crate::bp_types::BpTypes::default(),
             current_level: None,
             save_slots: std::collections::BTreeMap::new(),
             save_dir: None,
@@ -853,6 +861,7 @@ impl World {
             transient: false,
             default_object: Channel::WorldStatic,
             can_be_damaged: true,
+            hidden: false,
             gameplay_tags: GameplayTagContainer::new(),
             tick_prerequisites: Vec::new(),
             spawned_during: self.ticking.map(|g| (g, None)),
@@ -1275,6 +1284,31 @@ impl World {
             }
         }
         count
+    }
+
+    /// Turns all the actor's collision off or back on
+    /// (`SetActorEnableCollision`): off, its shapes ignore everything; on,
+    /// they respond as before.
+    pub fn set_collision_enabled(&mut self, id: ActorId, enable: bool) {
+        self.for_each_shape_mut(id, |s| {
+            if enable {
+                if let Some((response, channels)) = s.collision_off.take() {
+                    s.response = response;
+                    s.channel_responses = channels;
+                }
+            } else if s.collision_off.is_none() {
+                s.collision_off = Some((s.response, std::mem::take(&mut s.channel_responses)));
+                s.response = CollisionResponse::Ignore;
+            }
+        });
+    }
+
+    /// Whether the actor's collision is on (`GetActorEnableCollision`).
+    pub fn collision_enabled(&self, id: ActorId) -> bool {
+        !self
+            .shapes(id)
+            .iter()
+            .any(|(s, _)| s.collision_off.is_some())
     }
 
     // ---- collision queries ---------------------------------------------
@@ -2672,6 +2706,7 @@ impl World {
             self.begin_play();
         }
         self.frame += 1;
+        self.delta_seconds = dt;
         self.time += dt;
         let ids = self.actor_ids();
         for &id in &ids {

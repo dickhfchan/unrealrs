@@ -191,6 +191,12 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   `TryActivateAbility[ByTag]`, `ApplyGameplayEffect`, `GetAttribute[Base]`,
   `Add/Remove/HasMatchingGameplayTag` and `SendGameplayEvent`, on the trees, effects and abilities the
   scene defines.
+- Blueprint data: `struct`, `enum`, `datatable` and `row` define structs, enums and data tables (rows
+  inline or from a CSV file, as Unreal imports one). Scripts make a struct by calling it, read and set
+  its fields, use maps (`m[k]`, `Map_*`) and enum values (`EKind.Melee`), and read rows with
+  `GetDataTableRow`. Also the `AddUnique`/`Find`/`Remove`/`RemoveIndex`/`Insert` array nodes, the
+  `FInterpTo` family, `GetWorldDeltaSeconds`, and actor scale, hiding, collision on and off, and
+  attaching.
 - skeletal animation: `skeleton <Name> <Bone>:<Parent>:x,y,z ...` defines a bone tree, and `boneanim` with
   `bonekey` define clips of bone rotations and offsets, which are slerped between keys. `skelmesh <Actor>
   <Skeleton>` gives an actor a skeletal mesh that plays one clip (`anim=`, or Blueprint `PlayAnimation`) or
@@ -785,7 +791,8 @@ not "a drop-in replacement for Unreal".
   the earliest the frame after it is sent. The game mode's single local player is not tied to a
   connection.
 - Blueprint script: `Delay` and `RetriggerableDelay` are the only latent nodes (no latent `MoveTo`),
-  and there are no structs, maps, enums or components declared by a class; a class is
+  there are no sets or components declared by a class, and scene `row` values cannot hold spaces
+  (a data table's CSV file can); a class is
   defined for the session's world (a `reset` drops it, and `save` does not write it). The maths,
   comparison and text functions and operators are recorded against UE 5.8.4
   (`probes/bp_library.ues`: 32-bit wrapping integers, division by zero giving 0, `Round`'s halves,

@@ -115,7 +115,20 @@ One command per line; # starts a comment.
                            ClearTimerByFunctionName(name)
                            IsInputKeyDown(GetPlayerController(0), \"R\")
                            RestartLevel() builds the level again from the start
-                           GetGameTimeSeconds()
+                           GetGameTimeSeconds() GetWorldDeltaSeconds()
+                           Structs: s.Field, s.Field = v. Maps: MakeMap() m[k] m[k] = v
+                           Map_Add Map_Remove Map_Find(m, k[, default]) Map_Contains
+                           Map_Keys Map_Values Map_Length. Enums: EnumToInt(e)
+                           IntToEnum(\"E\", i) GetEnumValues(\"E\"). Data tables:
+                           GetDataTableRow(\"T\", \"Row\") DoesDataTableRowExist
+                           GetDataTableRowNames(\"T\"). Arrays: AddUnique Find Remove
+                           RemoveIndex Insert(a, item, i) Clear IsEmpty LastIndex
+                           FInterpTo FInterpConstantTo VInterpTo VInterpConstantTo
+                           RInterpTo(current, target, dt, speed)
+                           SetActorScale3D GetActorScale3D SetActorHiddenInGame IsHidden
+                           SetActorEnableCollision GetActorEnableCollision
+                           AttachActorToActor(child, parent) DetachFromActor
+                           GetAttachParentActor
                            OpenLevel(\"Name\") builds a `level` block in a new world;
                            GetCurrentLevelName()
                            SpawnSystemAtLocation(\"System\", loc[, rot])
@@ -386,6 +399,15 @@ One command per line; # starts a comment.
     flushdormancy <Actor>            FlushNetDormancy
     netstat                          roles, remote roles and owners in this world
     save <file> | load <file>        scene JSON; load only before the first run
+    struct <Name> <Field>:<type> ... [<Field>=<default> ...]   a Blueprint struct; types
+                                 bool int float string vector rotator actor array map,
+                                 or a struct or enum defined before. Make one with
+                                 <Name>(values in field order) or Make<Name>(...)
+    enum <Name> <Value> ...      a Blueprint enum; its values are <Name>.<Value>
+    datatable <Table> <Struct> [file=rows.csv]   a data table of the struct's rows (a
+                                 CSV's header names the row column first, then fields)
+    row <Table> <Row> [<Field>=<value> ...]   a row (values without spaces; use a CSV
+                                 file for text with spaces)
     particles <Name> [like=<System>] [burst=n] [rate=n/s] [duration=s] [loop=true]
           [life=a..b] [speed=a..b] [dir=x,y,z] [spread=deg] [gravity=g] [drag=d]
           [size=a..b] [color=rrggbb[..rrggbb]] [alpha=a..b] [radius=cm]
@@ -1130,6 +1152,19 @@ impl Session {
             ("skeleton" | "boneanim" | "bonekey" | "skelmesh", positional) => out.extend(
                 crate::skeleton::command(&mut self.world, command, positional, &args.pairs)?,
             ),
+            ("struct" | "enum" | "datatable" | "row", positional) => {
+                let read = |f: &str| {
+                    let bytes = read_file(self.allow_fs, self.base_dir.as_deref(), f)?;
+                    String::from_utf8(bytes).map_err(|_| format!("'{f}' is not UTF-8 text"))
+                };
+                crate::bp_types::command(
+                    &mut self.world.bp_types,
+                    command,
+                    positional,
+                    &args.pairs,
+                    &read,
+                )?
+            }
             ("particles", [name]) => {
                 let def = crate::particles::parse_system(&self.world.particles, name, &args.pairs)?;
                 self.world.particles.define(def);
@@ -2060,9 +2095,12 @@ impl Session {
             return Ok(Vec::new());
         };
         let world = &self.world;
-        let class = crate::blueprint::ScriptClass::parse(&header, &lines, |parent| {
-            world.script_class(parent)
-        })?;
+        let class = crate::blueprint::ScriptClass::parse_with_types(
+            &header,
+            &lines,
+            |parent| world.script_class(parent),
+            &world.bp_types,
+        )?;
         let name = class.name.clone();
         // Its models are read now, so SpawnActor (which reads no files) finds them.
         let read = |file: &str| read_file(self.allow_fs, self.base_dir.as_deref(), file);
