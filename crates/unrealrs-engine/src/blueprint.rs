@@ -76,6 +76,67 @@ pub enum BpValue {
     Rotator(Rotator),
     Actor(ActorId),
     Array(Vec<BpValue>),
+    /// A trace's `FHitResult`; read with its field names (`Hit.ImpactPoint`).
+    Hit(Box<BpHit>),
+}
+
+/// `FHitResult`, as a trace node returns it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BpHit {
+    /// `bBlockingHit`: false for a touch in a multi trace.
+    pub blocking: bool,
+    pub start_penetrating: bool,
+    pub time: f64,
+    pub distance: f64,
+    /// Where the trace point or the swept sphere's centre was.
+    pub location: Vector,
+    /// Where the shapes touched.
+    pub impact_point: Vector,
+    pub normal: Vector,
+    /// The surface's own normal: a mesh triangle's face normal.
+    pub impact_normal: Vector,
+    pub trace_start: Vector,
+    pub trace_end: Vector,
+    pub actor: ActorId,
+    /// `FaceIndex`: the mesh triangle hit, or -1.
+    pub face_index: i64,
+}
+
+impl BpHit {
+    fn new(hit: &Hit, blocking: bool, start: Vector, end: Vector, radius: f64) -> Self {
+        Self {
+            blocking,
+            start_penetrating: hit.start_penetrating,
+            time: hit.time,
+            distance: hit.distance,
+            location: hit.location,
+            impact_point: hit.location - hit.normal * radius,
+            normal: hit.normal,
+            impact_normal: hit.face.map_or(hit.normal, |f| f.normal),
+            trace_start: start,
+            trace_end: end,
+            actor: hit.actor,
+            face_index: hit.face.map_or(-1, |f| f.index as i64),
+        }
+    }
+
+    fn field(&self, field: &str) -> Option<BpValue> {
+        Some(match field {
+            "bblockinghit" | "blockinghit" => BpValue::Bool(self.blocking),
+            "bstartpenetrating" | "startpenetrating" => BpValue::Bool(self.start_penetrating),
+            "time" => BpValue::Float(self.time),
+            "distance" => BpValue::Float(self.distance),
+            "location" => BpValue::Vector(self.location),
+            "impactpoint" => BpValue::Vector(self.impact_point),
+            "normal" => BpValue::Vector(self.normal),
+            "impactnormal" => BpValue::Vector(self.impact_normal),
+            "tracestart" => BpValue::Vector(self.trace_start),
+            "traceend" => BpValue::Vector(self.trace_end),
+            "hitactor" | "actor" => BpValue::Actor(self.actor),
+            "faceindex" => BpValue::Int(self.face_index),
+            _ => return None,
+        })
+    }
 }
 
 impl BpValue {
@@ -90,6 +151,7 @@ impl BpValue {
             BpValue::Rotator(_) => "rotator",
             BpValue::Actor(_) => "actor",
             BpValue::Array(_) => "array",
+            BpValue::Hit(_) => "hit result",
         }
     }
 
@@ -156,6 +218,11 @@ impl BpValue {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            BpValue::Hit(h) => format!(
+                "Hit {} at {}",
+                world.map_or_else(|| "actor".into(), |w| w.actor_name(h.actor)),
+                BpValue::Vector(h.impact_point).to_text(world)
+            ),
         }
     }
 
@@ -169,7 +236,7 @@ impl BpValue {
             BpValue::Vector(v) => Value::Vector(*v),
             BpValue::Rotator(r) => Value::Vector(Vector::new(r.pitch, r.yaw, r.roll)),
             BpValue::Actor(_) => Value::Str(self.to_text(world)),
-            BpValue::None | BpValue::Array(_) => return None,
+            BpValue::None | BpValue::Array(_) | BpValue::Hit(_) => return None,
         })
     }
 
@@ -1480,6 +1547,9 @@ impl Exec<'_> {
                     (BpValue::Rotator(r), "yaw") => BpValue::Float(r.yaw),
                     (BpValue::Rotator(r), "roll") => BpValue::Float(r.roll),
                     (BpValue::Actor(id), _) => self.get_actor_var(*id, field)?,
+                    (BpValue::Hit(h), f) => h
+                        .field(f)
+                        .ok_or_else(|| format!("a hit result has no field '{field}'"))?,
                     _ => return Err(format!("{} has no field '{field}'", v.type_name())),
                 }
             }
@@ -1993,6 +2063,22 @@ fn actor_arg(world: &World, args: &[BpValue], i: usize, fname: &str) -> Result<A
     }
 }
 
+/// The actors a trace's `ActorsToIgnore` names: one actor, an array of
+/// them, or none.
+fn ignored_actors(value: Option<&BpValue>) -> Vec<ActorId> {
+    match value {
+        Some(BpValue::Actor(id)) => vec![*id],
+        Some(BpValue::Array(items)) => items
+            .iter()
+            .filter_map(|v| match v {
+                BpValue::Actor(id) => Some(*id),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn actor_value(id: Option<ActorId>) -> BpValue {
     id.map_or(BpValue::None, BpValue::Actor)
 }
@@ -2033,10 +2119,14 @@ pub fn call_builtin(
     name: &str,
     a: Vec<BpValue>,
 ) -> Result<BpValue, String> {
+    let n = name.to_ascii_lowercase();
+    // ToString names an actor (and a hit's actor) where the world is known.
+    if n == "tostring" {
+        return Ok(BpValue::Str(arg(&a, 0, name)?.to_text(Some(world))));
+    }
     if let Some(v) = pure_builtin(name, &a)? {
         return Ok(v);
     }
-    let n = name.to_ascii_lowercase();
     let actor = |world: &World, i: usize| actor_arg(world, &a, i, name);
     Ok(match n.as_str() {
         "isvalid" => {
@@ -2359,6 +2449,60 @@ pub fn call_builtin(
                     )
                 })?;
             BpValue::Bool(pc.input.is_down(key))
+        }
+        // Traces and overlaps (UKismetSystemLibrary): they ignore the
+        // calling actor, as the nodes' bIgnoreSelf does by default, and any
+        // actor or array of actors given last.
+        "linetracebychannel"
+        | "spheretracebychannel"
+        | "multilinetracebychannel"
+        | "multispheretracebychannel" => {
+            let sphere = n.contains("sphere");
+            let start = arg(&a, 0, name)?.vector()?;
+            let end = arg(&a, 1, name)?.vector()?;
+            let radius = if sphere {
+                arg(&a, 2, name)?.number()?
+            } else {
+                0.0
+            };
+            let mut ignore = ignored_actors(a.get(if sphere { 3 } else { 2 }));
+            ignore.push(me);
+            if n.starts_with("multi") {
+                BpValue::Array(
+                    world
+                        .sweep_sphere_multi(start, end, radius, &ignore)
+                        .iter()
+                        .map(|(hit, blocking)| {
+                            BpValue::Hit(Box::new(BpHit::new(hit, *blocking, start, end, radius)))
+                        })
+                        .collect(),
+                )
+            } else {
+                world
+                    .sweep_sphere(start, end, radius, &ignore)
+                    .map_or(BpValue::None, |hit| {
+                        BpValue::Hit(Box::new(BpHit::new(&hit, true, start, end, radius)))
+                    })
+            }
+        }
+        "sphereoverlapactors" => {
+            let center = arg(&a, 0, name)?.vector()?;
+            let radius = arg(&a, 1, name)?.number()?;
+            let class = match a.get(2) {
+                Some(BpValue::Str(c)) if !c.is_empty() => Some(c.clone()),
+                _ => None,
+            };
+            let mut ignore = ignored_actors(a.get(3));
+            ignore.push(me);
+            let of_class = class.map(|c| world.actors_of_class(&c));
+            BpValue::Array(
+                world
+                    .sphere_overlap_actors(center, radius, &ignore)
+                    .into_iter()
+                    .filter(|id| of_class.as_ref().is_none_or(|ids| ids.contains(id)))
+                    .map(BpValue::Actor)
+                    .collect(),
+            )
         }
         "getactorofclass" => {
             let class = arg(&a, 0, name)?;

@@ -1281,6 +1281,79 @@ impl World {
         self.cast(&mover, start, end - start, ignore, false)
     }
 
+    /// `SweepMulti` with a sphere (a line with `radius` 0): every shape that
+    /// overlaps traces touches before the first blocking one, nearest first,
+    /// then that blocking one (Unreal's multi traces report touches up to the
+    /// first block and none past it). A touch's `Hit` is not a block.
+    pub fn sweep_sphere_multi(
+        &self,
+        start: Vector,
+        end: Vector,
+        radius: f64,
+        ignore: &[ActorId],
+    ) -> Vec<(Hit, bool)> {
+        let block = self.sweep_sphere(start, end, radius, ignore);
+        let limit = block.as_ref().map_or(1.0, |b| b.time);
+        let mover = Solid::Round {
+            a: start,
+            b: start,
+            radius,
+        };
+        let delta = end - start;
+        let mut touches: Vec<Hit> = Vec::new();
+        for id in self.actor_ids() {
+            if ignore.contains(&id) || block.as_ref().is_some_and(|b| b.actor == id) {
+                continue;
+            }
+            let nearest = self
+                .solids(id)
+                .into_iter()
+                .filter(|(_, response)| *response == CollisionResponse::Overlap)
+                .filter_map(|(solid, _)| solid.sweep(&mover, delta))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((time, normal)) = nearest.filter(|(time, _)| *time <= limit) {
+                touches.push(Hit {
+                    actor: id,
+                    time,
+                    impact_time: time,
+                    location: start + delta * time,
+                    normal,
+                    distance: delta.size() * time,
+                    start_penetrating: time == 0.0,
+                    face: None,
+                });
+            }
+        }
+        touches.sort_by(|a, b| a.time.total_cmp(&b.time));
+        let mut hits: Vec<(Hit, bool)> = touches.into_iter().map(|h| (h, false)).collect();
+        hits.extend(block.map(|b| (b, true)));
+        hits
+    }
+
+    /// `SphereOverlapActors`: the actors with a shape that blocks or overlaps
+    /// and touches a sphere of `radius` at `center`, in spawn order.
+    pub fn sphere_overlap_actors(
+        &self,
+        center: Vector,
+        radius: f64,
+        ignore: &[ActorId],
+    ) -> Vec<ActorId> {
+        let sphere = Solid::Round {
+            a: center,
+            b: center,
+            radius,
+        };
+        self.actor_ids()
+            .into_iter()
+            .filter(|id| !ignore.contains(id))
+            .filter(|&id| {
+                self.solids(id).iter().any(|(solid, response)| {
+                    *response != CollisionResponse::Ignore && solid.overlaps(&sphere)
+                })
+            })
+            .collect()
+    }
+
     /// `SweepSingle` with any shape: the first blocking shape that `shape`,
     /// placed at `start`, touches while it slides (without rotating) to `end`.
     pub fn sweep_shape(

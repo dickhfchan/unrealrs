@@ -414,3 +414,43 @@ fn arithmetic_and_text_follow_unreal_at_their_edges() {
         )
     );
 }
+
+#[test]
+fn traces_and_overlaps_from_blueprint() {
+    let (_, log) = session_log(
+        "class Eye : Actor
+  event BeginPlay
+    let at = GetActorLocation(self)
+    let ahead = at + Vector(1000, 0, 0)
+    let hit = LineTraceByChannel(at, ahead)
+    PrintString(\"line \" + ToString(hit.HitActor) + \" \" + ToString(hit.Distance) + \" \" + ToString(hit.bBlockingHit))
+    let ball = SphereTraceByChannel(at, ahead, 20)
+    PrintString(\"sphere \" + ToString(ball.Location.X) + \" \" + ToString(ball.ImpactPoint.X))
+    for h in MultiLineTraceByChannel(at, ahead)
+      PrintString(\"multi \" + ToString(h.HitActor) + \" \" + ToString(h.bBlockingHit))
+    end
+    PrintString(\"past \" + ToString(LineTraceByChannel(at, ahead, GetActorOfClass(\"Wall\")).HitActor))
+    PrintString(\"miss \" + ToString(LineTraceByChannel(at, at + Vector(0, 0, 1000)) == None))
+    PrintString(\"near \" + ToString(SphereOverlapActors(at, 450)))
+    PrintString(\"walls \" + ToString(SphereOverlapActors(at, 1000, \"Wall\")))
+  end
+end
+class Wall : Actor
+end
+spawn Actor Trigger loc=300,0,100 box=10,100,100 collision=overlap
+spawn Wall W loc=500,0,100 box=10,100,100 collision=block
+spawn Actor Behind loc=800,0,100 box=10,100,100 collision=block
+spawn Eye E loc=0,0,100 radius=10 collision=block
+run 1",
+    );
+    let has = |text: &str| log.iter().any(|l| l.ends_with(text));
+    // The trace starts inside the eye's own sphere, which it ignores.
+    assert!(has("line W 490.0 true"), "{log:?}");
+    assert!(has("sphere 470.0 490.0"), "{log:?}");
+    assert!(has("multi Trigger false") && has("multi W true"), "{log:?}");
+    assert!(!log.iter().any(|l| l.contains("multi Behind")), "{log:?}");
+    assert!(has("past Behind"), "{log:?}");
+    assert!(has("miss true"));
+    assert!(has("near [Trigger]"), "{log:?}");
+    assert!(has("walls [W]"), "{log:?}");
+}

@@ -56,6 +56,15 @@ One command per line; # starts a comment.
                            AddImpulse(a, v, velchange) (a character or simulated body)
                            LaunchCharacter(a, v, xy, z) GetControlRotation(pawn | pc)
                            GetBaseAimRotation(pawn) (where the player aims)
+                           LineTraceByChannel(start, end[, ignore]) and
+                           SphereTraceByChannel(start, end, radius[, ignore]): the first
+                           blocking hit or None; MultiLineTraceByChannel and
+                           MultiSphereTraceByChannel: an array of hits, the touches of
+                           overlap shapes before the first block, then the block; a hit's
+                           fields are bBlockingHit, HitActor, Location, ImpactPoint, Normal,
+                           ImpactNormal, Distance, Time, bStartPenetrating, FaceIndex,
+                           TraceStart, TraceEnd; traces ignore self and ignore (an actor or
+                           an array); SphereOverlapActors(center, radius[, class[, ignore]])
                            EnableInput(a, pc) DisableInput(a, pc)
                            DestroyActor SpawnActor(class, loc[, rot]) SetLifeSpan
                            ActorHasTag AddTag RemoveTag GetObjectName GetClassName

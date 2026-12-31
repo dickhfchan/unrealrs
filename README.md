@@ -157,6 +157,14 @@ camera looks to knock six simulated crates off a table before the minute is up.
 - `GetControlRotation` and `GetBaseAimRotation`, for aiming where the player looks;
 - `Character` as a script class's parent.
 
+Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes games most often need:
+- traces and overlaps: `LineTraceByChannel`, `SphereTraceByChannel` (the first blocking hit, or None),
+  `MultiLineTraceByChannel`, `MultiSphereTraceByChannel` (touches of overlap shapes up to the first
+  block, then the block) and `SphereOverlapActors` (with a class filter). A hit is a value read by
+  `FHitResult`'s field names (`hit.ImpactPoint`, `hit.HitActor`, `hit.Normal`, ...). Like the nodes'
+  default `bIgnoreSelf`, they ignore the calling actor. The queries beneath them are the ones checked
+  against UE 5.8.4; the nodes' multi-trace ordering follows Unreal's documentation and is not recorded.
+
 ## What exists
 
 | Crate | Contents |
