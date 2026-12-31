@@ -709,6 +709,12 @@ impl World {
         self.actor(id).is_some()
     }
 
+    /// Whether the actor is being destroyed: marked, its EndPlay running,
+    /// not yet gone. `is_valid` is false for it, but it still has its place.
+    pub fn is_being_destroyed(&self, id: ActorId) -> bool {
+        self.raw(id).is_some_and(|a| a.pending_kill)
+    }
+
     /// All live actors in spawn-slot order.
     pub fn actor_ids(&self) -> Vec<ActorId> {
         self.slots

@@ -2626,9 +2626,26 @@ fn pure_builtin(name: &str, a: &[BpValue]) -> Result<Option<BpValue>, String> {
     Ok(Some(out))
 }
 
+/// The nodes that only read where an actor is: they still work on one being
+/// destroyed, as in its own EndPlay.
+const READS_PLACE: &[&str] = &[
+    "getactorlocation",
+    "getactorrotation",
+    "getactortransform",
+    "getactorforwardvector",
+    "getdisplayname",
+    "getobjectname",
+];
+
 fn actor_arg(world: &World, args: &[BpValue], i: usize, fname: &str) -> Result<ActorId, String> {
     match arg(args, i, fname)? {
         BpValue::Actor(id) if world.is_valid(id) => Ok(id),
+        BpValue::Actor(id)
+            if world.is_being_destroyed(id)
+                && READS_PLACE.contains(&fname.to_ascii_lowercase().as_str()) =>
+        {
+            Ok(id)
+        }
         BpValue::Actor(_) => Err(format!("{fname}: the actor was destroyed")),
         other => Err(format!(
             "{fname}: expected an actor, got {}",

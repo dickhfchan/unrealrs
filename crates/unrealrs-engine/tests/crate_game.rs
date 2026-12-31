@@ -26,8 +26,19 @@ fn session_log(script: &str) -> (Session, Vec<String>) {
     (s, log)
 }
 
-fn crates() -> Session {
+/// The game at its menu.
+fn menu() -> Session {
     session(&std::fs::read_to_string(examples().join("crates.ues")).unwrap())
+}
+
+/// The game started from its menu.
+fn crates() -> Session {
+    let mut s = menu();
+    for line in ["run 1", "click Start", "run 1"] {
+        s.exec_line(line).unwrap();
+    }
+    assert_eq!(s.world.current_level.as_deref(), Some("Play"));
+    s
 }
 
 fn widget(s: &Session, name: &str) -> String {
@@ -164,4 +175,52 @@ spawn Aim A
 run 2",
     );
     assert!(log.iter().any(|l| l.ends_with("aim 90 -20")), "{log:?}");
+}
+
+#[test]
+fn the_menu_starts_the_game_and_a_cleared_table_bursts_and_saves_the_best_time() {
+    let mut s = menu();
+    s.exec_line("run 1").unwrap();
+    // The menu: a title, a hint while there is no best time, and Start.
+    assert_eq!(s.world.current_level.as_deref(), Some("Menu"));
+    assert_eq!(widget(&s, "Best"), "Knock all six crates off the table");
+    assert!(s.world.presentation.show_cursor);
+    assert!(s.world.find_actor("C1").is_none());
+    s.exec_line("click Start").unwrap();
+    s.exec_line("run 1").unwrap();
+    assert_eq!(s.world.current_level.as_deref(), Some("Play"));
+    assert!(
+        !s.world.presentation.show_cursor,
+        "the game takes the mouse back"
+    );
+    assert!(s.world.presentation.widget("Start").is_none());
+    // Every crate falls: each bursts, and the table is cleared in 2 s.
+    s.exec_line("run 119").unwrap();
+    for i in 1..=6 {
+        s.exec_line(&format!("destroy C{i}")).unwrap();
+        // Each falling crate bursts (and the last, clearing the table, sparks too).
+        assert_eq!(s.world.particles.emitters.len(), if i < 6 { i } else { 7 });
+    }
+    s.exec_line("run 1").unwrap();
+    assert!(s.world.particles.particles.len() >= 6 * 60);
+    assert!(
+        s.world.hud.starts_with("Cleared in 2.0 s: a new best!"),
+        "{}",
+        s.world.hud
+    );
+    assert_eq!(s.world.save_slots["Crates"]["BestTime"], "f:2");
+    // M goes back to the menu, which shows the best time.
+    s.exec_line("press Player M").unwrap();
+    s.exec_line("run 2").unwrap();
+    assert_eq!(s.world.current_level.as_deref(), Some("Menu"));
+    assert_eq!(widget(&s, "Best"), "Best time 2.0 s");
+    // A slower round keeps the best.
+    s.exec_line("click Start").unwrap();
+    s.exec_line("run 300").unwrap();
+    for i in 1..=6 {
+        s.exec_line(&format!("destroy C{i}")).unwrap();
+    }
+    s.exec_line("run 1").unwrap();
+    assert!(s.world.hud.contains("(best 2.0 s)"), "{}", s.world.hud);
+    assert_eq!(s.world.save_slots["Crates"]["BestTime"], "f:2");
 }

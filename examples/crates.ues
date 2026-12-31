@@ -1,6 +1,7 @@
 # Crate toss: knock the six crates off the table before the minute is up.
-# Run it with `unrealrs play examples/crates.ues`: WASD to move, the mouse
-# or arrows to aim, F to throw a ball, R to play again when it ends.
+# Run it with `unrealrs play examples/crates.ues`: click Start, then WASD to
+# move, the mouse or arrows to aim, F to throw a ball; when it ends, R plays
+# again and M goes back to the menu. The best time is saved (Saved/SaveGames).
 set kill_z=-2000
 spawn Actor Ground loc=0,0,-50 box=3000,3000,50 collision=block tag=color:3f5a3a
 spawn Actor Table loc=1500,0,100 box=300,300,100 collision=block tag=color:8a6a4a
@@ -9,6 +10,8 @@ class Crate : Actor
   event EndPlay(Reason)
     # Knocked into the moat or off the edge of the world.
     if Reason == "Destroyed"
+      SpawnSystemAtLocation("Explosion", GetActorLocation(self))
+      PlaySound2D("Hit")
       GetActorOfClass("CrateGame").CrateDown()
     end
   end
@@ -42,7 +45,16 @@ class CrateGame : Info
     SetWidgetText("Score", "Crates " + Down + " / " + Total, "top-left")
     if Down >= Total and not Over
       Over = true
-      SetHUDText("Cleared with " + Round(TimeLeft) + " s left! R plays again.")
+      let taken = Round((60.0 - TimeLeft) * 10) / 10.0
+      let best = LoadGameFromSlot("Crates", "BestTime", 0.0)
+      SpawnSystemAtLocation("Sparks", Vector(1500, 0, 320))
+      if best <= 0 or taken < best
+        SaveGameToSlot("Crates", "BestTime", taken)
+        SetHUDText("Cleared in " + taken + " s: a new best! R plays again, M for the menu.")
+        PlaySound2D("Coin")
+      else
+        SetHUDText("Cleared in " + taken + " s (best " + best + " s). R plays again, M for the menu.")
+      end
     end
   end
   event Tick(dt)
@@ -50,13 +62,16 @@ class CrateGame : Info
       if IsInputKeyDown(GetPlayerController(0), "R")
         RestartLevel()
       end
+      if IsInputKeyDown(GetPlayerController(0), "M")
+        OpenLevel("Menu")
+      end
       return
     end
     TimeLeft -= dt
     SetWidgetText("Clock", ToString(Round(TimeLeft)), "top-right")
     if TimeLeft <= 0
       Over = true
-      SetHUDText("Time! " + Down + " of " + Total + ". R plays again.")
+      SetHUDText("Time! " + Down + " of " + Total + ". R plays again, M for the menu.")
       return
     end
     Cooldown -= dt
@@ -72,7 +87,32 @@ class CrateGame : Info
     end
   end
 end
+class Menu : Info
+  event BeginPlay
+    SetHUDText("")
+    SetWidgetText("Title", "Crate toss", "center")
+    let best = LoadGameFromSlot("Crates", "BestTime", 0.0)
+    if best > 0
+      SetWidgetText("Best", "Best time " + best + " s", "center")
+    else
+      SetWidgetText("Best", "Knock all six crates off the table", "center")
+    end
+    SetWidgetButton("Start", "Start", "center")
+    SetShowMouseCursor(true)
+  end
+  event WidgetClicked(Name)
+    if Name == "Start"
+      OpenLevel("Play")
+    end
+  end
+end
 spawn Moat Pit loc=0,0,20
+level Menu
+spawn Menu Screen
+spawn Pawn Player loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 player=true
+camera Player arm=400 loc=0,0,80 pawncontrol=true
+endlevel
+level Play
 spawn CrateGame Game
 spawn Crate C1 loc=1500,-60,230
 spawn Crate C2 loc=1500,0,230
@@ -83,3 +123,4 @@ spawn Crate C6 loc=1500,0,350
 spawn Pawn Player loc=0,0,90.15 capsule=34,88 collision=block walk=0,0 player=true
 camera Player arm=400 loc=0,0,80 pawncontrol=true
 inputdefaults Player
+endlevel

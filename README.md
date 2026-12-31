@@ -784,8 +784,8 @@ not "a drop-in replacement for Unreal".
   flow per client; RPCs run when the next frame's net update routes them, and a packet arrives at
   the earliest the frame after it is sent. The game mode's single local player is not tied to a
   connection.
-- Blueprint script: no latent nodes (`Delay`, `MoveTo` and the like), structs, maps, enums,
-  interfaces, event dispatchers, components declared by a class, or `Cast` beyond `IsA`; a class is
+- Blueprint script: `Delay` and `RetriggerableDelay` are the only latent nodes (no latent `MoveTo`),
+  and there are no structs, maps, enums or components declared by a class; a class is
   defined for the session's world (a `reset` drops it, and `save` does not write it). The maths,
   comparison and text functions and operators are recorded against UE 5.8.4
   (`probes/bp_library.ues`: 32-bit wrapping integers, division by zero giving 0, `Round`'s halves,
