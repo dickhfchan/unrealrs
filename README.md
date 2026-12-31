@@ -208,6 +208,11 @@ Then, from a comparison of unrealrs with what Unreal offers, the Blueprint nodes
   blends `idle=` toward `walk=` by its speed, with montages on top by their weight (a clip named as the
   montage's sequence). `GetSocketLocation` and `GetSocketRotation` find bones. The view draws the bones in
   place of the actor's collision. There is no skinned mesh; the pose never moves the actor.
+- UI layout and images: `image <Name> file=icon.png` loads a picture (PNG, JPEG, GIF or WebP; not SVG,
+  which could carry script). `widget <Name> image=<Image>` shows it, `layout=row|column` makes a panel (a
+  horizontal or vertical box), `parent=<Panel>` puts a widget in one and `size=w,h` sizes it. The Blueprint
+  nodes are `SetWidgetImage`, `SetWidgetPanel`, `SetWidgetParent` and `SetWidgetSize`. There are no
+  canvas panels with free positions, grids, padding or alignment per slot, and no widget animations.
 - sound files and music: `sound <Name> file=music.ogg loop=true` defines a sound from a WAV, Ogg or MP3
   file, which the play page decodes. `SpawnSound2D` and `SpawnSoundAtLocation` start a sound and return an
   id for `StopSound`, `FadeOutSound` and `IsSoundPlaying`, as an audio component does. A looping sound

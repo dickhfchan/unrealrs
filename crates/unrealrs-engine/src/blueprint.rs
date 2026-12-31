@@ -4145,6 +4145,62 @@ pub fn call_builtin(
                 _ => world.presentation.is_playing(id),
             })
         }
+        // Images and panels: SetWidgetImage(name, image[, anchor]),
+        // SetWidgetPanel(name, "row"|"column"[, anchor]),
+        // SetWidgetParent(name, panel|""), SetWidgetSize(name, w, h).
+        "setwidgetimage" | "setwidgetpanel" => {
+            use crate::presentation::{Anchor, WidgetKind};
+            let widget = arg(&a, 0, name)?.string()?.to_string();
+            let value = arg(&a, 1, name)?.string()?.to_string();
+            let anchor = match a.get(2) {
+                Some(v) => Some(Anchor::parse(v.string()?).map_err(|e| format!("{name}: {e}"))?),
+                None => None,
+            };
+            let kind = if n == "setwidgetimage" {
+                if !world.presentation.knows_image(&value) {
+                    return Err(format!("{name}: no image '{value}' (define it with image)"));
+                }
+                WidgetKind::Image
+            } else {
+                WidgetKind::Panel
+            };
+            let w = world.presentation.widget_mut(&widget, kind, anchor);
+            if w.kind != kind {
+                return Err(format!("{name}: widget '{widget}' is a {}", w.kind.name()));
+            }
+            if kind == WidgetKind::Image {
+                w.image = Some(value);
+            } else {
+                w.row = match value.to_ascii_lowercase().as_str() {
+                    "row" | "horizontal" => true,
+                    "column" | "vertical" => false,
+                    _ => return Err(format!("{name}: \"row\" or \"column\", got '{value}'")),
+                };
+            }
+            BpValue::None
+        }
+        "setwidgetparent" => {
+            let widget = arg(&a, 0, name)?.string()?.to_string();
+            let panel = arg(&a, 1, name)?.string()?.to_string();
+            let panel = (!panel.is_empty()).then_some(panel);
+            world
+                .presentation
+                .set_parent(&widget, panel.as_deref())
+                .map_err(|e| format!("{name}: {e}"))?;
+            BpValue::None
+        }
+        "setwidgetsize" => {
+            let widget = arg(&a, 0, name)?.string()?.to_string();
+            let (x, y) = (arg(&a, 1, name)?.number()?, arg(&a, 2, name)?.number()?);
+            let w = world
+                .presentation
+                .widgets
+                .iter_mut()
+                .find(|w| w.name == widget)
+                .ok_or_else(|| format!("{name}: no widget '{widget}'"))?;
+            w.size = Some((x.max(0.0), y.max(0.0)));
+            BpValue::None
+        }
         // SetWidgetButton(name, text[, anchor]): a button; clicked, this
         // actor's WidgetClicked(Name) runs.
         "setwidgetbutton" => {

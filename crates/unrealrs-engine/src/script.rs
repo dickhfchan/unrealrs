@@ -136,6 +136,9 @@ One command per line; # starts a comment.
                            GetAttachParentActor
                            OpenLevel(\"Name\") builds a `level` block in a new world;
                            GetCurrentLevelName()
+                           SetWidgetImage(name, image[, anchor]) SetWidgetPanel(name,
+                           \"row\"|\"column\"[, anchor]) SetWidgetParent(name, panel|\"\")
+                           SetWidgetSize(name, w, h)
                            SpawnSound2D(sound[, vol, pitch]) SpawnSoundAtLocation(sound,
                            loc[, vol, pitch]) return an id for StopSound(id),
                            FadeOutSound(id, seconds) and IsSoundPlaying(id)
@@ -268,7 +271,12 @@ One command per line; # starts a comment.
     widget <Name> [kind=text|bar] [anchor=top-left|top|top-right|left|center|right|
                          bottom-left|bottom|bottom-right] [percent=0..1] [color=rrggbb]
                          [visible=true|false] [text=<the rest of the line>] | remove
-                         an on-screen text block or progress bar (UMG's), made on first use
+                         an on-screen text block or progress bar (UMG's), made on first use;
+                         also kind=button|image|panel, image=<Image> (a UImage),
+                         layout=row|column (a horizontal or vertical box), parent=<Panel>|none
+                         (put it in a panel; removing a panel removes what is in it),
+                         size=<w>,<h> in pixels
+    image <Name> file=<picture.png|jpg|gif|webp>   a picture image widgets can show
     sound <Name> [wave=sine|square|saw|triangle|noise] [freq=<Hz>] [to=<Hz>] [dur=<s>]
                          [attack=<s>] [vol=0..1] [then ...]   a synthesised sound; each
                          then starts another tone; built in: Coin, Jump, Shoot, Hit,
@@ -967,6 +975,32 @@ impl Session {
         let rest: Vec<&str> = words.collect();
         let world = &mut self.world;
         match command {
+            "image" => {
+                let [file] = rest.as_slice() else {
+                    return Err("image: expected 'image <Name> file=<picture>'".into());
+                };
+                let file = file
+                    .strip_prefix("file=")
+                    .ok_or("image: expected 'image <Name> file=<picture>'")?;
+                let lower = file.to_ascii_lowercase();
+                // Pictures only: an SVG could carry script.
+                if ![".png", ".jpg", ".jpeg", ".gif", ".webp"]
+                    .iter()
+                    .any(|e| lower.ends_with(e))
+                {
+                    return Err(format!(
+                        "image: '{file}' is not a PNG, JPEG, GIF or WebP file"
+                    ));
+                }
+                let bytes = read_file(self.allow_fs, self.base_dir.as_deref(), file)?;
+                if bytes.len() > 8 << 20 {
+                    return Err(format!("image: '{file}' is over 8 MiB"));
+                }
+                self.world
+                    .presentation
+                    .define_image(name, file, std::sync::Arc::new(bytes));
+                Ok(vec![format!("image {name} defined")])
+            }
             "sound" => {
                 let (file, looping, rest) = crate::presentation::sound_options(&rest);
                 let mut def = parse_sound(name, &rest)?;
@@ -1007,6 +1041,7 @@ impl Session {
                 let mut kind = WidgetKind::Text;
                 let mut anchor = None;
                 let (mut percent, mut color, mut visible, mut text) = (None, None, None, None);
+                let (mut image, mut size, mut parent, mut row) = (None, None, None, false);
                 for (i, word) in rest.iter().enumerate() {
                     if *word == "remove" {
                         return if world.presentation.remove_widget(name) {
@@ -1019,12 +1054,28 @@ impl Session {
                         .split_once('=')
                         .ok_or_else(|| format!("widget: expected key=value, got '{word}'"))?;
                     match k {
-                        "kind" => {
-                            kind = match v {
-                                "text" => WidgetKind::Text,
-                                "bar" => WidgetKind::Bar,
-                                _ => return Err(format!("widget: kind is text or bar, got '{v}'")),
+                        "kind" => kind = WidgetKind::parse(v)?,
+                        "image" => {
+                            if !world.presentation.knows_image(v) {
+                                return Err(format!("widget: no image '{v}' (define it with image)"));
                             }
+                            kind = WidgetKind::Image;
+                            image = Some(v.to_string());
+                        }
+                        "size" => {
+                            let (x, y) = v
+                                .split_once(',')
+                                .ok_or_else(|| format!("size: expected width,height, got '{v}'"))?;
+                            size = Some((number(k, x)?.max(0.0), number(k, y)?.max(0.0)));
+                        }
+                        "parent" => parent = Some(v.to_string()),
+                        "layout" => {
+                            kind = WidgetKind::Panel;
+                            row = match v {
+                                "row" => true,
+                                "column" => false,
+                                _ => return Err(format!("layout: row or column, got '{v}'")),
+                            };
                         }
                         "anchor" => anchor = Some(Anchor::parse(v)?),
                         "percent" => percent = Some(number(k, v)?.clamp(0.0, 1.0)),
@@ -1038,12 +1089,21 @@ impl Session {
                         }
                         _ => {
                             return Err(format!(
-                                "widget: unknown option '{k}' (kind, anchor, percent, color, visible, text)"
+                                "widget: unknown option '{k}' (kind, anchor, percent, color, visible, image, size, parent, layout, text)"
                             ))
                         }
                     }
                 }
                 let w = world.presentation.widget_mut(name, kind, anchor);
+                if image.is_some() {
+                    w.image = image;
+                }
+                if size.is_some() {
+                    w.size = size;
+                }
+                if w.kind == WidgetKind::Panel {
+                    w.row = row;
+                }
                 if let Some(p) = percent {
                     w.percent = p;
                 }
@@ -1055,6 +1115,10 @@ impl Session {
                 }
                 if let Some(t) = text {
                     w.text = t;
+                }
+                if let Some(p) = parent {
+                    let p = (!p.is_empty() && p != "none").then_some(p);
+                    world.presentation.set_parent(name, p.as_deref())?;
                 }
                 Ok(Vec::new())
             }
@@ -1127,7 +1191,7 @@ impl Session {
             return self.on_world(rest.trim());
         }
         let first = line.split_whitespace().next();
-        if matches!(first, Some("sound" | "widget" | "playsound")) {
+        if matches!(first, Some("sound" | "widget" | "playsound" | "image")) {
             return self.presentation_command(line);
         }
         if let Some(text) = line.strip_prefix("hud") {

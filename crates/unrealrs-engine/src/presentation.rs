@@ -260,6 +260,38 @@ pub enum WidgetKind {
     /// A button showing `text`; clicked, it raises `WidgetClicked(Name)` on
     /// the actor that made it (a UMG button's `OnClicked`).
     Button,
+    /// A picture (`UImage`): one of the scene's `image` files.
+    Image,
+    /// A box holding other widgets in a row or a column (`UHorizontalBox`,
+    /// `UVerticalBox`); a widget goes in one by its `parent`.
+    Panel,
+}
+
+impl WidgetKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            WidgetKind::Text => "text",
+            WidgetKind::Bar => "bar",
+            WidgetKind::Button => "button",
+            WidgetKind::Image => "image",
+            WidgetKind::Panel => "panel",
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<WidgetKind, String> {
+        Ok(match text {
+            "text" => WidgetKind::Text,
+            "bar" => WidgetKind::Bar,
+            "button" => WidgetKind::Button,
+            "image" => WidgetKind::Image,
+            "panel" => WidgetKind::Panel,
+            _ => {
+                return Err(format!(
+                    "widget kind is text, bar, button, image or panel, got '{text}'"
+                ))
+            }
+        })
+    }
 }
 
 /// An on-screen widget.
@@ -276,6 +308,14 @@ pub struct Widget {
     pub visible: bool,
     /// For a button, the actor told when it is clicked.
     pub owner: Option<crate::world::ActorId>,
+    /// For an image, the `image` it shows.
+    pub image: Option<String>,
+    /// Width and height in pixels, if set.
+    pub size: Option<(f64, f64)>,
+    /// The panel it sits in; `None` stacks it at its anchor.
+    pub parent: Option<String>,
+    /// For a panel, whether it lays its widgets out in a row (else a column).
+    pub row: bool,
 }
 
 /// A world's sounds and widgets.
@@ -291,6 +331,8 @@ pub struct Presentation {
     pub sounds_version: u64,
     /// The sounds playing that can be stopped, oldest first.
     pub active: Vec<ActiveSound>,
+    /// Images widgets may show: each one's name, file and bytes.
+    pub images: Vec<(String, String, std::sync::Arc<Vec<u8>>)>,
     next_active: u32,
     /// The game wants the mouse cursor shown (`bShowMouseCursor`), as for a
     /// menu: the play page lets go of the mouse so its buttons can be clicked.
@@ -377,6 +419,10 @@ impl Presentation {
                     color: None,
                     visible: true,
                     owner: None,
+                    image: None,
+                    size: None,
+                    parent: None,
+                    row: false,
                 });
                 self.widgets.len() - 1
             }
@@ -388,27 +434,96 @@ impl Presentation {
         w
     }
 
+    /// Removes a widget, and the widgets inside it if it is a panel.
     pub fn remove_widget(&mut self, name: &str) -> bool {
         let before = self.widgets.len();
-        self.widgets.retain(|w| w.name != name);
+        let mut gone = vec![name.to_string()];
+        while let Some(n) = gone.pop() {
+            let children: Vec<String> = self
+                .widgets
+                .iter()
+                .filter(|w| w.parent.as_deref() == Some(n.as_str()))
+                .map(|w| w.name.clone())
+                .collect();
+            self.widgets.retain(|w| w.name != n);
+            gone.extend(children);
+        }
         self.widgets.len() != before
     }
 
-    /// `[{"n":name,"k":"text"|"bar","a":anchor,"t":text,"p":percent,
-    /// "c":"rrggbb"|null,"v":visible},...]`.
+    /// Puts a widget in a panel, or back at its anchor with `None`.
+    pub fn set_parent(&mut self, name: &str, parent: Option<&str>) -> Result<(), String> {
+        if self.widget(name).is_none() {
+            return Err(format!("no widget '{name}'"));
+        }
+        if let Some(p) = parent {
+            match self.widget(p) {
+                Some(w) if w.kind == WidgetKind::Panel => {}
+                Some(_) => return Err(format!("widget '{p}' is not a panel")),
+                None => return Err(format!("no widget '{p}'")),
+            }
+            // Not inside itself.
+            let mut at = Some(p.to_string());
+            while let Some(a) = at {
+                if a == name {
+                    return Err(format!("'{name}' cannot go inside itself"));
+                }
+                at = self.widget(&a).and_then(|w| w.parent.clone());
+            }
+        }
+        if let Some(w) = self.widgets.iter_mut().find(|w| w.name == name) {
+            w.parent = parent.map(str::to_string);
+        }
+        Ok(())
+    }
+
+    /// Defines (or redefines) an image a widget may show.
+    pub fn define_image(&mut self, name: &str, file: &str, bytes: std::sync::Arc<Vec<u8>>) {
+        self.images
+            .retain(|(n, _, _)| !n.eq_ignore_ascii_case(name));
+        self.images
+            .push((name.to_string(), file.to_string(), bytes));
+    }
+
+    pub fn knows_image(&self, name: &str) -> bool {
+        self.images
+            .iter()
+            .any(|(n, _, _)| n.eq_ignore_ascii_case(name))
+    }
+
+    /// An image's file name and bytes, for a viewer.
+    pub fn image_file(&self, name: &str) -> Option<(String, std::sync::Arc<Vec<u8>>)> {
+        self.images
+            .iter()
+            .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, f, b)| (f.clone(), b.clone()))
+    }
+
+    /// `[{"n":name,"k":kind,"a":anchor,"t":text,"p":percent,
+    /// "c":"rrggbb"|null,"v":visible},...]`, with `"i":image`, `"z":[w,h]`,
+    /// `"par":panel` and `"row":true` where they are set.
     pub fn widgets_json(&self) -> String {
         let items: Vec<String> = self
             .widgets
             .iter()
             .map(|w| {
+                let mut extra = String::new();
+                if let Some(i) = &w.image {
+                    extra.push_str(&format!(",\"i\":{}", json_str(i)));
+                }
+                if let Some((x, y)) = w.size {
+                    extra.push_str(&format!(",\"z\":[{},{}]", num(x), num(y)));
+                }
+                if let Some(p) = &w.parent {
+                    extra.push_str(&format!(",\"par\":{}", json_str(p)));
+                }
+                if w.row {
+                    extra.push_str(",\"row\":true");
+                }
                 format!(
-                    "{{\"n\":{},\"k\":\"{}\",\"a\":\"{}\",\"t\":{},\"p\":{},\"c\":{},\"v\":{}}}",
+                    "{{\"n\":{},\"k\":\"{}\",\"a\":\"{}\",\"t\":{},\"p\":{},\"c\":{},\"v\":{}{extra}}}",
                     json_str(&w.name),
-                    match w.kind {
-                        WidgetKind::Text => "text",
-                        WidgetKind::Bar => "bar",
-                        WidgetKind::Button => "button",
-                    },
+                    w.kind.name(),
                     w.anchor.name(),
                     json_str(&w.text),
                     num(w.percent),

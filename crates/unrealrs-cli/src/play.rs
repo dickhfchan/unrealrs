@@ -15,6 +15,7 @@
 //! - `POST /exec` scene-script commands (no file access), answered with
 //!   their output, as the MCP server's `exec`.
 //! - `GET /audio?s=<Sound>` a file sound's audio bytes.
+//! - `GET /image?i=<Image>` an image's bytes, for image widgets.
 //! - `GET /model?f=<file>` a model a frame's shape names by `"m"`, as
 //!   `unrealrs_engine::model::Model::to_json` gives it: frames name models,
 //!   so the page fetches each one once.
@@ -260,6 +261,8 @@ enum Command {
     Model(String, Sender<Option<String>>),
     /// A sound's audio file: its name and bytes, if it has one.
     Audio(String, Sender<Option<(String, std::sync::Arc<Vec<u8>>)>>),
+    /// An image's file: its name and bytes, if the world has that image.
+    Image(String, Sender<Option<(String, std::sync::Arc<Vec<u8>>)>>),
 }
 
 impl Game {
@@ -274,6 +277,9 @@ impl Game {
             }
             Command::Sounds(reply) => {
                 let _ = reply.send(self.session.world.presentation.sounds_json());
+            }
+            Command::Image(image, reply) => {
+                let _ = reply.send(self.session.world.presentation.image_file(&image));
             }
             Command::Audio(sound, reply) => {
                 let _ = reply.send(self.session.world.presentation.audio_file(&sound));
@@ -606,6 +612,34 @@ fn handle(
             commands.send(Command::Sounds(reply)).map_err(|_| gone())?;
             let json = answer.recv().map_err(|_| gone())?;
             respond(&mut stream, "200 OK", "application/json", json.as_bytes())
+        }
+        ("GET", "/image") => {
+            let query = request.path.split_once('?').map_or("", |(_, q)| q);
+            let image = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("i="))
+                .map(percent_decode)
+                .unwrap_or_default();
+            let (reply, answer) = mpsc::channel();
+            commands
+                .send(Command::Image(image, reply))
+                .map_err(|_| gone())?;
+            match answer.recv().map_err(|_| gone())? {
+                Some((file, bytes)) => {
+                    let lower = file.to_ascii_lowercase();
+                    let kind = if lower.ends_with(".png") {
+                        "image/png"
+                    } else if lower.ends_with(".gif") {
+                        "image/gif"
+                    } else if lower.ends_with(".webp") {
+                        "image/webp"
+                    } else {
+                        "image/jpeg"
+                    };
+                    respond(&mut stream, "200 OK", kind, &bytes)
+                }
+                None => respond(&mut stream, "404 Not Found", text, b"no such image\n"),
+            }
         }
         ("GET", "/audio") => {
             let query = request.path.split_once('?').map_or("", |(_, q)| q);

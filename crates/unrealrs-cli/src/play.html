@@ -34,6 +34,9 @@ canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
   border: 1px solid rgba(230, 230, 230, 0.35); padding: 8px 16px; }
 .wbtn:hover { background: rgba(60, 70, 90, 0.8); }
 [data-a="center"] .wbtn { font-size: 22px; padding: 10px 22px; }
+.wpanel { display: flex; gap: 6px; align-items: center; white-space: normal; }
+.wpanel > .panel { background: rgba(255, 255, 255, 0.06); }
+.wimg { display: block; object-fit: contain; image-rendering: auto; }
 </style>
 </head>
 <body>
@@ -324,6 +327,13 @@ function updateWidgets(list) {
         el.className = "panel wb";
         el.appendChild(document.createElement("div")).className = "fill";
         el.appendChild(document.createElement("span"));
+      } else if (w.k === "image") {
+        el = document.createElement("img");
+        el.dataset.k = w.k;
+        el.className = "wimg";
+        el.alt = w.n;
+      } else if (w.k === "panel") {
+        el.className = "panel wpanel";
       } else if (w.k === "button") {
         el = document.createElement("button");
         el.dataset.k = w.k;
@@ -333,9 +343,15 @@ function updateWidgets(list) {
       } else el.className = "panel wt";
       widgetEls.set(w.n, el);
     }
-    const box = document.querySelector('.stack[data-a="' + w.a + '"] .w');
-    if (box) box.appendChild(el);
     el.style.display = w.v ? "" : "none";
+    if (w.z) { el.style.width = w.z[0] + "px"; el.style.height = w.z[1] + "px"; }
+    else { el.style.width = ""; el.style.height = ""; }
+    if (w.k === "image") {
+      const src = "/image?i=" + encodeURIComponent(w.i || "");
+      if (el.getAttribute("src") !== src) el.setAttribute("src", src);
+      continue;
+    }
+    if (w.k === "panel") { el.style.flexDirection = w.row ? "row" : "column"; continue; }
     const colour = w.c ? "#" + w.c : "";
     if (w.k === "bar") {
       el.firstChild.style.width = (Math.max(0, Math.min(1, w.p)) * 100).toFixed(1) + "%";
@@ -347,6 +363,13 @@ function updateWidgets(list) {
     }
   }
   for (const [name, el] of widgetEls) if (!seen.has(name)) { el.remove(); widgetEls.delete(name); }
+  // Placed once all exist: in a panel, or stacked at the anchor, in order.
+  for (const w of list) {
+    const el = widgetEls.get(w.n);
+    const panel = w.par && widgetEls.get(w.par);
+    const box = panel || document.querySelector('.stack[data-a="' + w.a + '"] .w');
+    if (box && el) box.appendChild(el);
+  }
 }
 
 // ---- scene begin: what a frame looks like (unrealrs_engine::render draws the same) ----

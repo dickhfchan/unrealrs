@@ -1249,3 +1249,65 @@ fn sound_files_play_loop_fade_and_stop() {
     assert!(s.exec_line("sound Odd file=ding.wav wave=square").is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn image_widgets_and_panels_lay_out_an_inventory() {
+    let dir = std::env::temp_dir().join(format!("unrealrs-ui-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("sword.png"), b"\x89PNG fake").unwrap();
+    let mut s = Session::new(World::new);
+    s.base_dir = Some(dir.clone());
+    let (out, err) = s.run_script(
+        "image Sword file=sword.png\n\
+         widget Bag layout=row anchor=bottom\n\
+         class Hud : Actor\n\
+         \x20 event BeginPlay\n\
+         \x20   for i in [1, 2, 3]\n\
+         \x20     let slot = \"Slot\" + i\n\
+         \x20     SetWidgetImage(slot, \"Sword\")\n\
+         \x20     SetWidgetSize(slot, 48, 48)\n\
+         \x20     SetWidgetParent(slot, \"Bag\")\n\
+         \x20   end\n\
+         \x20   SetWidgetPanel(\"Side\", \"column\", \"right\")\n\
+         \x20   SetWidgetText(\"Gold\", \"Gold 5\")\n\
+         \x20   SetWidgetParent(\"Gold\", \"Side\")\n\
+         \x20 end\n\
+         end\n\
+         spawn Hud H\n\
+         run 1\n",
+    );
+    assert_eq!(err, None, "{out:?}");
+    let json = s.world.presentation.widgets_json();
+    assert!(
+        json.contains("{\"n\":\"Bag\",\"k\":\"panel\",\"a\":\"bottom\""),
+        "{json}"
+    );
+    assert!(json.contains("\"row\":true"), "{json}");
+    assert!(
+        json.contains("\"n\":\"Slot2\",\"k\":\"image\"")
+            && json.contains("\"i\":\"Sword\",\"z\":[48,48],\"par\":\"Bag\""),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"n\":\"Gold\",\"k\":\"text\"") && json.contains("\"par\":\"Side\""),
+        "{json}"
+    );
+    assert_eq!(
+        s.world.presentation.image_file("sword").unwrap().0,
+        "sword.png"
+    );
+    // A panel cannot go inside itself, and only panels hold widgets.
+    assert!(s.world.presentation.set_parent("Bag", Some("Bag")).is_err());
+    assert!(s
+        .world
+        .presentation
+        .set_parent("Gold", Some("Slot1"))
+        .is_err());
+    // Removing the bag removes what is in it.
+    s.exec_line("widget Bag remove").unwrap();
+    assert!(s.world.presentation.widget("Slot3").is_none());
+    assert!(s.world.presentation.widget("Gold").is_some());
+    assert!(s.exec_line("widget X image=Nope").is_err());
+    assert!(s.exec_line("image Bad file=evil.svg").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
